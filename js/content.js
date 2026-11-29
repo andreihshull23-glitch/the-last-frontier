@@ -92,7 +92,8 @@ export const RELICS = {
   hollow_point: { name: 'Hollow points', desc: '+25% damage.', mod: { damage: 1.25 }, tier: 1 },
   hair_trigger: { name: 'Hair trigger', desc: '+25% rate of fire.', mod: { rate: 1.25 }, tier: 1 },
   deep_pockets: { name: 'Deep pockets', desc: '+50% magazine and cell size.', mod: { mag: 1.5 }, tier: 1 },
-  overclock: { name: 'Overclocked loader', desc: 'Reload and recharge 40% faster.', mod: { reload: 1.4 }, tier: 1 },
+  // retired: still honoured in a run that already holds it, never found again (see relicPool)
+  overclock: { name: 'Overclocked loader', desc: 'Reload and recharge 40% faster.', mod: { reload: 1.4 }, tier: 1, retired: true },
   quick_boots: { name: 'Quick boots', desc: '+15% movement speed.', mod: { speed: 1.15 }, tier: 1 },
   ghost_step: { name: 'Ghost step', desc: 'Dodge rolls protect you for longer and cost less stamina.', mod: { dodge: 1.5 }, tier: 1 },
   scrap_plating: { name: 'Scrap plating', desc: 'Take 20% less damage.', mod: { armour: 0.8 }, tier: 1 },
@@ -107,8 +108,31 @@ export const RELICS = {
   berserk: { name: 'Red mist', desc: 'Below half health you deal 50% more damage.', mod: { berserk: 1.5 }, tier: 3 },
   twin_link: { name: 'Twin link', desc: 'Every gun fires one extra projectile.', mod: { extra: 1 }, tier: 3 },
   skeleton_key: { name: 'Skeleton key', desc: 'Overrides cost 30% less charge.', mod: { hack: 0.7 }, tier: 2 },
-  heat_sink: { name: 'Heat sink', desc: 'Overclock lasts 2 seconds longer and the crash is half as long.', mod: { heat: 1 }, tier: 2 },
+  heat_sink: { name: 'Heat sink', desc: 'Overclock lasts 2 seconds longer and the crash is half as long.', mod: { heat: 1 }, tier: 2, retired: true },
   second_wind: { name: 'Second wind', desc: 'Once per floor, a killing blow leaves you at 30 health instead.', mod: { revive: 1 }, tier: 3 },
+  // relics that change how a run is played, not just its numbers (see RELIC_FX for their timings)
+  relay_cap: { name: 'Relay capacitor', desc: 'Disrupt a tower system and your overrides cost 40% less for 12 seconds.', mod: { relayCap: 1 }, tier: 2 },
+  burnout: { name: 'Burnout protocol', desc: 'Overclock runs 3 seconds longer and hits harder. The crash lasts twice as long, and hurts more.', mod: { burnout: 1 }, tier: 2 },
+  echo_relay: { name: 'Echo relay', desc: 'Your echo\'s replayed shots stagger what they hit.', mod: { echoRelay: 1 }, tier: 2 },
+  cargo_stab: { name: 'Cargo stabilizer', desc: '+4 cargo capacity, and every chute takes 3 more bulk.', mod: { cargo: 4, chute: 3 }, tier: 1 },
+  ghost_proto: { name: 'Ghost protocol', desc: 'After you work or override a tower system, the alert rises half as fast for 15 seconds.', mod: { ghost: 1 }, tier: 2 },
+  dark_adapt: { name: 'Dark-adapted optics', desc: 'A blackout no longer cuts your sight, and everything inside one shows on your map.', mod: { darkSight: 1 }, tier: 1 },
+  severance: { name: 'Severance hook', desc: 'Kill a support unit with links up: the linked units seize, and you get 25 override charge back.', mod: { severance: 1 }, tier: 2 },
+};
+/** The relics a run can still find (retired ones only live on in runs that already hold them). */
+export const relicPool = () => Object.keys(RELICS).filter((k) => !RELICS[k].retired);
+/** Timings and sizes for the relics that change how a run plays. */
+export const RELIC_FX = {
+  relayCap: { time: 12, cost: 0.6 },
+  burnout: { time: 3, boost: 1.12, crash: 2, hurt: 1.3 },
+  echoRelay: { stun: 0.35 },
+  ghost: { time: 15, mul: 0.5 },
+  darkSight: { vision: 1.05 },
+  severance: { charge: 25, stun: 1.6 },
+  // synergies
+  sabotage: { charge: 20, lower: 8 },
+  redline: { extend: 0.6, cap: 4 },
+  archive: { charge: 4, damage: 1.5 },
 };
 
 /** Two relics that work together give a third effect on top. */
@@ -119,10 +143,17 @@ export const SYNERGIES = {
   leech: { name: 'Leech', needs: ['blood_tithe', 'berserk'], desc: 'Kills heal 4 more.', mod: { lifesteal: 4 } },
   storm_caller: { name: 'Storm caller', needs: ['static_field', 'core_shard'], desc: 'Lightning arcs twice as often, and machines take more.', mod: { static: 1, robot: 1.2 } },
   fortune: { name: 'Fortune', needs: ['lucky_coin', 'magnet_coil'], desc: 'Coins worth 50% more, drops more likely still.', mod: { coin: 1.5, luck: 1.3 } },
-  overdrive: { name: 'Overdrive', needs: ['overclock', 'twin_link'], desc: 'Reload and recharge 30% faster again.', mod: { reload: 1.3 } },
+  overdrive: { name: 'Overdrive', needs: ['burnout', 'hair_trigger'], desc: 'Reload and recharge 30% faster again.', mod: { reload: 1.3 } },
   last_stand: { name: 'Last stand', needs: ['second_wind', 'scrap_plating'], desc: 'Take a further 15% less damage.', mod: { armour: 0.85 } },
   ghost_in_the_wire: { name: 'Ghost in the wire', needs: ['skeleton_key', 'static_field'], desc: 'Hacked machines fight for twice as long.', mod: { hackTime: 2 } },
   glass_cannon: { name: 'Glass cannon', needs: ['hollow_point', 'berserk'], desc: '+20% damage.', mod: { damage: 1.2 } },
+  // the three builds: the Saboteur (systems), the Overclocker (the implants), the Archivist (the echo, the cargo)
+  saboteur: { name: 'Saboteur', build: 'saboteur', needs: ['relay_cap', 'ghost_proto'], desc: 'Every system you disrupt pays 20 override charge back and takes 8 off the alert.', mod: { sabotage: 1 } },
+  lights_out: { name: 'Lights out', build: 'saboteur', needs: ['dark_adapt', 'ghost_proto'], desc: 'The alert does not rise at all while you stand in a blackout.', mod: { darkGhost: 1 } },
+  redline: { name: 'Redline', build: 'overclocker', needs: ['burnout', 'severance'], desc: 'Kills while overclocked keep it running: 0.6 seconds each, up to 4.', mod: { redline: 1 } },
+  short_circuit: { name: 'Short circuit', build: 'overclocker', needs: ['burnout', 'skeleton_key'], desc: 'Overrides are free while you are overclocked.', mod: { ocFree: 1 } },
+  archivist: { name: 'Archivist', build: 'archivist', needs: ['echo_relay', 'cargo_stab'], desc: 'Your echo hits 50% harder, and every hit it lands gives you 4 override charge.', mod: { archive: 1 } },
+  clean_manifest: { name: 'Clean manifest', build: 'archivist', needs: ['cargo_stab', 'magnet_coil'], desc: 'Finds from caches are worth 20% more.', mod: { loot: 1.2 } },
 };
 
 /** Elite enemies: a modifier, more health, better pickings. */
@@ -182,6 +213,10 @@ export const SYSTEMS = {
   // the living tower's own switches (see TOWER and BLACKOUT below)
   junction: { label: 'Power junction', verb: 'Overload the power junction', duration: 1.6, desc: 'By hand: the whole floor goes dark. Override it: only the blocks around it.' },
   checkpoint: { label: 'Security checkpoint', verb: 'Breach the checkpoint', duration: 2.0, desc: 'By hand: its records show every cache, and it opens a service exit. Security tightens. Override it to spoof it quietly.' },
+  // the stratum bosses' own systems, placed in their rooms (see BOSSES)
+  beacon: { label: 'Saint flare beacon', verb: 'Smash the flare beacon', duration: 1.2, desc: 'While it burns the Saint calls more Saints, and the alert climbs. Smash it or override it.', boss: true },
+  conduit: { label: 'Power conduit', verb: 'Tear out the conduit', duration: 1.6, desc: 'Feeds the Overseer\'s shield. Tear it out, override it, or black it out.', boss: true },
+  node: { label: 'Hollow node', verb: 'Cut the node', duration: 1.8, desc: 'Tethers the Warden: heals it and raises the Hollow. Override it, cut it, or let your echo shoot it.', boss: true },
 };
 
 /**
@@ -192,12 +227,13 @@ export const OVERRIDE = {
   max: 100, start: 25,
   gain: { hit: 0.5, kill: 9, elite: 20, hurt: 0.35 },   // hurt: per point of damage taken
   range: 360, cone: 0.32,           // sim units, radians either side of the aim
-  cost: { turret: 55, robot: 35, shield: 25, machine: 40, terminal: 45, hatch: 30, junction: 40, checkpoint: 35 },
+  cost: { turret: 55, robot: 35, shield: 25, machine: 40, terminal: 45, hatch: 30, junction: 40, checkpoint: 35, beacon: 30, conduit: 30, node: 35 },
   ally: { turret: 14, robot: 8 },    // seconds a hacked machine fights for you
   jam: 30,                           // seconds a jammed terminal holds reinforcements back
   // what each override does, one line, for the tower card in the HUD
   lines: { turret: 'Take the turret: it fires for you.', robot: 'Take control: it fights for you a while.', shield: 'Strip its shield.', machine: 'Surge: shocks everything close to it.',
-    terminal: 'Jam reinforcements, cut the network, lower the alert.', hatch: 'Open the hatch: another way out.', junction: 'Local blackout: lights, turrets and eyes out around it.', checkpoint: 'Spoof it: caches marked, security and alert down.' },
+    terminal: 'Jam reinforcements, cut the network, lower the alert.', hatch: 'Open the hatch: another way out.', junction: 'Local blackout: lights, turrets and eyes out around it.', checkpoint: 'Spoof it: caches marked, security and alert down.',
+    beacon: 'Kill the beacon: no more Saints called.', conduit: 'Cut the conduit: one less feed to the shield.', node: 'Sever the tether: one less node holding the Warden.' },
   surge: { r: 170, damage: 45, stun: 3 },
 };
 
@@ -207,7 +243,7 @@ export const OVERRIDE = {
  */
 export const OVERCLOCK = {
   cost: 70,
-  time: 6, crash: 4,
+  time: 6, crash: 4, warn: 1.5,      // warn: seconds left when the implants start to complain
   boost: { rate: 1.35, speed: 1.18, dodge: 1.6, pellet: 1.25, pulse: 1.5, swap: 0.25, reload: 1.4 },
   crashMod: { speed: 0.75, hurt: 1.15 },
 };
@@ -551,6 +587,30 @@ export const DESCENT = {
 };
 
 /**
+ * The stratum bosses each run on a system Rook can read and break (`bossSystems` in sim.js). `sys` is the
+ * SYSTEMS entry placed `count` times in the boss room (js/gen/descent.js); `phases` name the fight as the
+ * systems fall (index = how many are down), for the HUD's boss bar.
+ *   brute (the Saint): a flare beacon calls Saints every `call.every` s and raises the alert; broken, the Saint
+ *     goes into a frenzy, but a charge into a wall stuns it and it takes `stunned` damage while it is down.
+ *   overseer: shielded (takes `shield` of the damage) while any conduit is live; a blackout kills the conduits
+ *     inside it too, but blinds the Overseer (`blind` aim error) and sends its turrets wild.
+ *   warden: each live node heals it `heal` hp/s and raises the Hollow; each that falls staggers it; untethered it
+ *     takes `exposed` damage. The fight is haunted: Rook's echo walks with it, and the echo's shots cut nodes.
+ */
+export const BOSSES = {
+  brute: { title: 'THE SAINT', sys: 'beacon', count: 1, colour: '#ff5a3a',
+    call: { every: 11, kinds: ['bandit', 'gunman'], n: 2, alert: 6 }, frenzy: 0.6, stun: 2.4, stunned: 1.6,
+    phases: ['CALLING THE SAINTS', 'BEACON DOWN · FRENZY'],
+    lines: { start: 'The Saint lights a flare beacon. Every Saint on the level can see it. Smash it.', down: ['Beacon down. No one else is coming. The Saint goes berserk: make it hit a wall.'] } },
+  overseer: { sys: 'conduit', count: 2, colour: '#3fe0ff', shield: 0.15, turrets: 2, blind: 0.9, wild: 0.5,
+    phases: ['SHIELDED · 2 CONDUITS', 'SHIELDED · 1 CONDUIT', 'SHIELD DOWN'],
+    lines: { start: 'The Overseer is shielded off the floor\'s power. The conduits feed it: cut them, or kill the lights.', down: ['One conduit down. The shield flickers.', 'Last conduit down. The shield is gone.'], blind: 'Blackout. The Overseer is blind, and its turrets are firing at nothing.' } },
+  warden: { sys: 'node', count: 3, colour: '#b98cff', heal: 4, hollow: 0.35, hp: 60, stagger: 1.4, exposed: 1.25, haunt: true,
+    phases: ['TETHERED · 3 NODES', 'TETHERED · 2 NODES', 'TETHERED · 1 NODE', 'UNTETHERED'],
+    lines: { start: 'The Warden is tethered to three Hollow nodes. They heal it. Your echo is here too: what it shoots, the nodes feel.', down: ['A node dies. The Warden reels.', 'Another node gone. The Warden is slowing.', 'The last tether snaps. The Warden is only metal now.'] } },
+};
+
+/**
  * THE ROUTE: the game's core. A run is one trip down the Spire, from Mercy Deck to the Hollow, stratum by
  * stratum. Each stratum has `picks` floors chosen at the lift (story, fight, elite, safehouse), then its boss
  * floor (a Descent floor). The story's chapters are floors you reach: each lives in one stratum, and comes up
@@ -692,7 +752,11 @@ export const TRAITS = {
   coolhead: { name: 'Recoil damper', cost: 150, desc: 'Fanned and scattered shots spread 35% less.' },
   powder: { name: 'Demolition suite', cost: 160, desc: 'Explosives hit 30% harder and you start each run with one charge.' },
   backdoor: { name: 'Backdoor rig', cost: 170, desc: 'Override charge builds 50% faster and every run starts with a full meter.' },
+  jtap: { name: 'Junction tap', cost: 160, desc: 'Overrides on tower systems cost 35% less, and you can reach them from half as far again.' },
+  kickback: { name: 'Kickback loop', cost: 150, desc: 'Dodge through a hit: the stamina comes back and you gain 6 override charge. The Overclock crash is 40% shorter.' },
 };
+/** What the two tower plug-ins do, in numbers. */
+export const TRAIT_FX = { jtap: { cost: 0.65, reach: 1.5 }, kickback: { charge: 6, crash: 0.6, every: 0.5 } };
 
 export const FIRST_NAMES = ['Rook'];
 export const LAST_NAMES = [''];

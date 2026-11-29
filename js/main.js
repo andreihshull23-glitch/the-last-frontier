@@ -523,8 +523,25 @@ function musicFor(sim) {
   }
   const boss = s.boss && s.enemies.find((e) => e.id === s.boss && !e.dead);
   if (boss && (boss.state === 'engage' || Math.hypot(boss.x - p.x, boss.y - p.y) < 700)) return ['boss', 0.6 + Math.min(0.4, fighting * 0.1)];
-  const level = Math.min(1, fighting / 5 + (s.extract?.active ? 0.35 : 0));
+  // the tower's alert pushes the music too: a stage up is a notch harder
+  const level = Math.min(1, fighting / 5 + (s.extract?.active ? 0.35 : 0) + (s.alertStage || 0) * 0.12);
   return [haunted(sim) ? 'hollow' : 'run', level];
+}
+
+/** A sound that should not stack: true at most once every `gap` seconds. */
+const cueAt = {};
+function cueReady(name, gap) {
+  const now = performance.now() / 1000;
+  if (now - (cueAt[name] ?? -99) < gap) return false;
+  cueAt[name] = now;
+  return true;
+}
+/** How much of the Hollow is in the air, 0 to 1: its reading above the threshold, or a corrupted blackout. */
+function corruption(sim) {
+  const s = sim.state;
+  if (app.mode === 'town' || !s.tower) return 0;
+  const h = Math.max(0, ((s.tower.hollow ?? 0) - 55) / 45);
+  return Math.min(1, h + (s.blackout?.corrupt ? 0.6 : 0));
 }
 
 function dispatch(events) {
@@ -560,23 +577,37 @@ function dispatch(events) {
       case 'wake': audio.play('wake', vol); break;
       case 'boss_phase': audio.play('boss'); break;
       case 'loot': case 'pickup': audio.play(e.what === 'cash' || e.type === 'loot' ? 'cash' : 'loot'); break;
-      case 'alert': audio.play('alert', vol); break;
+      case 'alert': audio.play('alert', vol); if (cueReady('detect', 0.5)) audio.play('detect', vol); break;
       case 'flare': audio.play('flare'); break;
       case 'extract_start': audio.play('bell'); break;
-      case 'echo_start': audio.play('echo'); break;
+      case 'echo_start': audio.play('echo'); audio.play('echoMotif', 0.8); app.echoMotifT = 0; break;
       case 'nightfall': audio.play('night'); break;
       case 'walkers': audio.play('howl'); break;
       case 'healed': audio.play('heal'); break;
       case 'player_died': audio.play('death'); vibrate(120); break;
       case 'ended': if (e.outcome === 'extracted') audio.play('extracted'); break;
-      case 'hacked': audio.play('echo'); audio.play('zap', 0.8); break;
-      case 'hack_fail': audio.play('dry'); break;
+      case 'hacked': audio.play('overrideOn'); audio.play('zap', 0.6); break;
+      case 'hack_fail': audio.play('dry'); audio.play('denied'); break;
       case 'hack_end': audio.play('zap', 0.4); break;
       case 'surge': audio.play('explosion', 0.7); audio.play('zap'); break;
-      case 'overclock': audio.play('overcharge'); vibrate(40); break;
-      case 'overclock_end': audio.play('hurt'); break;
-      case 'system': audio.play(e.sys === 'chute' ? 'loot' : e.sys === 'fabricator' ? 'explosion' : 'clang'); break;
+      case 'overclock': audio.play('overcharge', 0.6); audio.play('ocRise'); vibrate(40); break;
+      case 'overclock_warn': audio.play('ocWarn'); break;
+      case 'overclock_end': audio.play('ocCrash'); audio.play('hurt', 0.6); break;
+      case 'system': audio.play(e.sys === 'chute' ? 'loot' : e.sys === 'fabricator' ? 'explosion' : 'clang'); if (e.sys !== 'chute') audio.play('disrupt', vol); break;
       case 'warden': audio.play('alarm', 0.6); break;
+      // WARDEN and the tower
+      case 'alert_stage': audio.play(e.up ? 'alertUp' : 'alertDown', 1, e.stage); break;
+      case 'nightfall': audio.play('lockdown'); break;
+      case 'blackout': audio.play('powerDown'); if (e.corrupt) audio.play('corrupt'); break;
+      case 'power_restored': audio.play('powerUp'); break;
+      case 'exit_sealed': audio.play('alarm', 0.5); break;
+      // the Hollow and the echo ('sync': the echo and Rook in step)
+      case 'sync': audio.play('sync'); break;
+      case 'boss_system': if (e.blind) audio.play('powerDown', 0.6); else if (!e.over && e.phase === 0) audio.play('boss'); break;
+      case 'boss_stunned': audio.play('impactBig'); audio.play('clang'); break;
+      case 'node_hit': audio.play('zap', 0.4); break;
+      case 'severed': audio.play('zap'); audio.play('disrupt', 0.6); break;
+      case 'kickback': audio.play('kick'); break;
       default: break;
     }
   }
@@ -768,8 +799,10 @@ function frameBody(ts) {
     app.ambienceT -= dt;
     if (app.ambienceT <= 0 && playing()) {
       app.ambienceT = 0.5;
-      audio.setAmbience({ on: true, night: app.mode === 'town' ? 0 : sim.level.dark ? 0.8 : nightFactor(sim.state), hollow: haunted(sim) });
+      audio.setAmbience({ on: true, night: app.mode === 'town' ? 0 : sim.level.dark ? 0.8 : nightFactor(sim.state), hollow: haunted(sim), corrupt: corruption(sim) });
       audio.setMusic(...musicFor(sim));
+      // the echo's motif comes back every few seconds while it walks behind Rook
+      if (sim.state.echo?.visible) { app.echoMotifT = (app.echoMotifT || 0) + 0.5; if (app.echoMotifT >= 8) { app.echoMotifT = 0; audio.play('echoMotif', 0.6); } }
     } else if (app.ambienceT <= 0) {
       app.ambienceT = 0.5;
       audio.setMusic('deck', 0);

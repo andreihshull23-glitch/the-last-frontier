@@ -468,7 +468,7 @@ test('tower systems: every district has some, and each one changes the floor', a
     const { sim } = ride(c, R.availableMissions(c)[0].id, seed);
     for (const it of sim.state.interactables) if (it.kind === 'infra') seen.add(it.sys);
   }
-  for (const k of Object.keys(SYSTEMS)) assert.ok(seen.has(k), `${k} turns up somewhere`);
+  for (const k of Object.keys(SYSTEMS).filter((q) => !SYSTEMS[q].boss)) assert.ok(seen.has(k), `${k} turns up somewhere`);   // boss systems: only in boss rooms
   // a relay: turrets dead, an emergency response sent
   const c = campaign();
   const { sim } = ride(c, R.availableMissions(c)[0].id);
@@ -1196,4 +1196,330 @@ test('the deck shows its opened sections, and every new campaign field survives 
   // junk is dropped
   const junk = R.fromSavePayload({ format: R.SAVE_FORMAT, version: R.SAVE_VERSION, campaign: { ...c, stash: ['nope', 'cell', 3], sections: ['x'], mods: ['long_barrel'], runs: [{ outcome: 'bad' }], scouted: [{ st: 9 }] } }).campaign;
   assert.deepEqual(junk.stash, ['cell']); assert.deepEqual(junk.sections, []); assert.deepEqual(junk.mods, []); assert.deepEqual(junk.runs, []); assert.deepEqual(junk.scouted, []);
+});
+
+// ---------------------------------------------------------------- relics that change the play, the tower plug-ins, the stratum bosses
+
+/** A bullet of Rook's (or the echo's) placed just short of `e`, heading for it. */
+function shotAt(s, e, damage, owner = 'player') {
+  const a = 0, x = e.x - 30, y = e.y;
+  s.bullets.push({ id: s.nextId++, x, y, px: x, py: y, vx: Math.cos(a) * 1000, vy: Math.sin(a) * 1000, damage, owner, life: 0.2, kind: owner, stagger: false, src: null, grazed: false,
+    pierce: 0, robotMul: 1, chain: 0, chainRange: 0, stun: 0, heavy: false, hit: [], bounce: 0, explode: null, big: false, ground: false, hollow: false, pellet: false });
+}
+/** Override what is at (x, y), standing a little way off and aiming at it. */
+function overrideAt(sim, x, y, from = 90) {
+  const p = sim.state.player;
+  p.x = x - from; p.y = y; p.hack = 100; p.aim = 0;
+  update(sim, 1 / 60, { hack: true, ax: x, ay: y });
+}
+
+test('relics that change the play: Relay capacitor, Burnout, Echo relay, Cargo stabilizer, Ghost protocol, optics, Severance', async () => {
+  const { RELIC_FX, OVERCLOCK, CARGO, relicPool } = await import('../js/content.js');
+  const { overridePreview, raiseAlert, startBlackout, visionRadius, cargoCap, towerState } = await import('../js/sim.js');
+  // Relay capacitor: a disrupted system makes the next overrides cheaper for a while
+  {
+    const { sim, s, p } = tower();
+    giveRelic(sim, 'relay_cap', true);
+    const j = infraAt(s, 'junction', p.x + 100, p.y);
+    const t = infraAt(s, 'terminal', p.x + 100, p.y);
+    overrideAt(sim, t.x, t.y);
+    assert.ok(t.done && s.fx.relay > 0, 'terminal jammed, capacitor charged');
+    j.x = t.x; j.y = t.y; t.x += 9000;
+    const cheap = overridePreview(sim).cost;
+    run(sim, RELIC_FX.relayCap.time + 0.5, {});
+    const full = overridePreview(sim).cost;
+    assert.equal(cheap, Math.round(full * RELIC_FX.relayCap.cost), 'cheaper while it holds, then it wears off');
+  }
+  // Burnout protocol: a longer overclock, a longer crash
+  {
+    const { sim, s, p } = tower();
+    giveRelic(sim, 'burnout', true);
+    p.hack = 100;
+    update(sim, 1 / 60, { overclock: true });
+    assert.ok(Math.abs(p.oc - (OVERCLOCK.time + RELIC_FX.burnout.time)) < 0.05);
+    run(sim, OVERCLOCK.time + RELIC_FX.burnout.time + 0.1, {});
+    assert.ok(p.crash > OVERCLOCK.crash * 1.5, 'the crash is harsher');
+  }
+  // Echo relay: the echo's shots stagger what they hit; without it they do not
+  for (const held of [false, true]) {
+    const { sim, s } = tower();
+    if (held) giveRelic(sim, 'echo_relay', true);
+    const [m] = lineUp(sim, ['bandit']);
+    s.player.y -= 300;
+    shotAt(s, m, 0, 'echo');
+    update(sim, 1 / 60, {});
+    assert.equal(m.stunT > 0, held, `echo relay ${held}`);
+    assert.equal(sim.cache.mods.echoRelay, held ? 1 : 0, 'the flag the echo can read');
+  }
+  // Cargo stabilizer: more room, and a bigger chute
+  {
+    const { sim, s } = tower();
+    const cap = cargoCap(s);
+    giveRelic(sim, 'cargo_stab', true);
+    assert.equal(cargoCap(s), cap + 4);
+    s.carried.loot = Array.from({ length: 9 }, (_, i) => ({ name: `find ${i}`, value: 5, bulk: 1 }));
+    const chute = infraAt(s, 'chute', s.player.x + 20, s.player.y);
+    holdUse(sim, chute);
+    assert.equal(s.secured.length, CARGO.chute + 3);
+  }
+  // Ghost protocol: after a system, the alert rises half as fast
+  for (const held of [false, true]) {
+    const { sim, s, p } = tower();
+    if (held) giveRelic(sim, 'ghost_proto', true);
+    const t = infraAt(s, 'terminal', p.x + 100, p.y);
+    overrideAt(sim, t.x, t.y);
+    s.alert = 0;
+    raiseAlert(sim, 10);
+    assert.equal(Math.round(s.alert), held ? 5 : 10);
+  }
+  // Dark-adapted optics: a blackout no longer cuts Rook's sight or the map
+  {
+    const { sim, s } = tower();
+    startBlackout(sim, 'full', s.player.x, s.player.y);
+    const dim = visionRadius(sim);
+    assert.ok(towerState(sim).dark);
+    giveRelic(sim, 'dark_adapt', true);
+    assert.ok(visionRadius(sim) > dim * 1.4);
+    assert.ok(!towerState(sim).dark, 'the map keeps its feed');
+  }
+  // Severance hook: kill a linked-up trooper and the linked units seize; charge comes back
+  {
+    const { sim, s } = tower();
+    giveRelic(sim, 'severance', true);
+    const [sup, a, b] = lineUp(sim, ['trooper', 'guard', 'guard']);
+    for (const e of [sup, a, b]) { e.state = 'engage'; e.y += 200; }
+    run(sim, 0.4, {});
+    assert.ok(a.link === sup.id, 'linked');
+    s.player.hack = 0;
+    sup.hp = 1; shotAt(s, sup, 50);
+    update(sim, 1 / 60, {});
+    assert.ok(sup.dead && a.stunT > 0 && !a.link, 'the link snapped and the guard seized');
+    assert.ok(s.player.hack >= RELIC_FX.severance.charge);
+  }
+  // retired relics are honoured but never found again; ids this build does not know are dropped
+  assert.ok(!relicPool().includes('overclock') && !relicPool().includes('heat_sink'));
+  assert.equal(runMods(['heat_sink']).heat, 1);
+  const { sim } = armed([]);
+  const old = JSON.parse(snapshot(sim));
+  old.player.relics = ['no_such_relic', 'hollow_point'];
+  const back = restoreSim(old, sim.level);
+  assert.deepEqual(back.state.player.relics, ['hollow_point']);
+  run(back, 0.5, { fire: true, fireHeld: true });
+});
+
+test('the tower plug-ins: the Junction tap reaches further and pays less; the Kickback loop pays for dodged hits', async () => {
+  const { OVERRIDE, TRAIT_FX, PLAYER: _ } = await import('../js/content.js').then((m) => ({ ...m, PLAYER: null }));
+  const { overridePreview } = await import('../js/sim.js');
+  const { TRAITS: T } = await import('../js/content.js');
+  assert.ok(T.jtap && T.kickback);
+  {
+    const { sim, s, p } = tower();
+    const j = infraAt(s, 'junction', p.x + 450, p.y);
+    p.aim = 0;
+    assert.equal(overridePreview(sim), null, 'out of reach');
+    s.config.character.trait = 'jtap';
+    assert.equal(overridePreview(sim)?.cost, Math.round(OVERRIDE.cost.junction * TRAIT_FX.jtap.cost), 'in reach, and cheaper');
+    j.x = p.x + 100;
+    const [robot] = lineUp(sim, ['guard']);
+    robot.x = p.x + 100; robot.y = p.y + 300; j.x += 9000;
+    p.aim = Math.atan2(robot.y - p.y, robot.x - p.x);
+    assert.equal(overridePreview(sim)?.cost, OVERRIDE.cost.robot, 'machines cost the same');
+  }
+  {
+    const { sim, s, p } = tower();
+    s.config.character.trait = 'kickback';
+    p.stamina = 10; p.hack = 0; p.iframes = 1;
+    s.bullets.push({ id: s.nextId++, x: p.x - 30, y: p.y, px: p.x - 30, py: p.y, vx: 900, vy: 0, damage: 10, owner: 'enemy', life: 0.3, kind: 'pistol', stagger: false, src: { kind: 'bandit', faction: 'saints', id: 0 }, grazed: false,
+      pierce: 0, robotMul: 1, chain: 0, chainRange: 0, stun: 0, heavy: false, hit: [], bounce: 0, explode: null, big: false, ground: false, hollow: false, pellet: false });
+    update(sim, 1 / 60, {}); update(sim, 1 / 60, {});
+    assert.ok(p.stamina >= 39, 'stamina back');
+    assert.ok(p.hack >= TRAIT_FX.kickback.charge, 'charge gained');
+  }
+});
+
+test('synergies: the Saboteur, the Overclocker and the Archivist builds', async () => {
+  const { SYNERGIES, RELIC_FX, RELICS: RR } = await import('../js/content.js');
+  const { synergiesOf, overridePreview, raiseAlert, startBlackout } = await import('../js/sim.js');
+  for (const [id, S] of Object.entries(SYNERGIES)) for (const r of S.needs) assert.ok(RR[r] && !RR[r].retired, `${id} needs ${r}, which can be found`);
+  const builds = new Set(Object.values(SYNERGIES).map((S) => S.build).filter(Boolean));
+  assert.deepEqual([...builds].sort(), ['archivist', 'overclocker', 'saboteur']);
+  // Saboteur: a disrupted system pays charge back and calms the tower
+  {
+    const { sim, s, p } = tower();
+    giveRelic(sim, 'relay_cap', true); giveRelic(sim, 'ghost_proto', true);
+    assert.ok(synergiesOf(p.relics).includes('saboteur'));
+    s.alert = 40;
+    const t = infraAt(s, 'terminal', p.x + 100, p.y);
+    overrideAt(sim, t.x, t.y);
+    assert.equal(Math.round(p.hack), 100 - 45 + RELIC_FX.sabotage.charge);
+    assert.ok(s.alert <= 40 - 20 - RELIC_FX.sabotage.lower + 0.1);
+  }
+  // Lights out: no alert at all in the dark
+  {
+    const { sim, s, p } = tower();
+    giveRelic(sim, 'dark_adapt', true); giveRelic(sim, 'ghost_proto', true);
+    startBlackout(sim, 'full', p.x, p.y);
+    s.alert = 10; raiseAlert(sim, 20);
+    assert.equal(s.alert, 10);
+  }
+  // Redline: kills keep the overclock going; Short circuit: overrides are free while it runs
+  {
+    const { sim, s, p } = tower();
+    for (const r of ['burnout', 'severance', 'skeleton_key']) giveRelic(sim, r, true);
+    assert.ok(synergiesOf(p.relics).includes('redline') && synergiesOf(p.relics).includes('short_circuit'));
+    p.hack = 100;
+    update(sim, 1 / 60, { overclock: true });
+    const [m] = lineUp(sim, ['bandit']);
+    m.hp = 1;
+    const oc = p.oc;
+    shotAt(s, m, 50); update(sim, 1 / 60, {});
+    assert.ok(m.dead && p.oc > oc + RELIC_FX.redline.extend * 0.9, 'the kill bought time');
+    infraAt(s, 'junction', p.x + 100, p.y); p.aim = 0;
+    assert.equal(overridePreview(sim).cost, 0);
+  }
+  // Archivist: the echo hits harder and its hits pay charge; Clean manifest: finds worth more
+  {
+    const { sim, s } = tower();
+    giveRelic(sim, 'echo_relay', true); giveRelic(sim, 'cargo_stab', true);
+    const [m] = lineUp(sim, ['bandit']);
+    s.player.y -= 300; s.player.hack = 0;
+    const hp = m.hp;
+    shotAt(s, m, 0, 'echo'); update(sim, 1 / 60, {});
+    assert.ok(hp - m.hp > 30, 'harder');
+    assert.ok(s.player.hack >= RELIC_FX.archive.charge);
+    assert.ok(Math.abs(runMods(['cargo_stab', 'magnet_coil']).loot - 1.2) < 1e-9);
+  }
+  assert.ok(Math.abs(runMods(['burnout', 'hair_trigger']).reload - 1.3) < 1e-9, 'Overdrive is reachable again');
+});
+
+/** A Descent boss floor with Rook walked into the boss room, the boss arrived and frozen in place. */
+function bossFloor(floor, seed = 5) {
+  const c = campaign(); c.chapter = 1;
+  const offer = R.availableMissions(c).find((m) => m.kind === 'descent');
+  const b = R.beginExpedition(c, offer.id, seed);
+  const F = DESCENT.floors[floor - 1];
+  const config = { ...b.config, floor, level: { ...b.config.level, floor }, objective: { kind: 'kill', enemy: F.boss, label: 'Kill it', zone: '' } };
+  const level = generateLevel(config.level);
+  const sim = createSim(config, level);
+  const s = sim.state, p = s.player;
+  p.hp = p.maxHp = 1e6;
+  const room = level.rooms.find((r) => r.role === 'boss');
+  p.x = (room.x0 + room.x1) / 2; p.y = (room.y0 + room.y1) / 2 + 90;
+  update(sim, 1 / 60, {});
+  run(sim, 1.2, {});
+  const boss = s.enemies.find((e) => e.id === s.boss);
+  return { sim, s, p, room, boss, parts: () => s.interactables.filter((i) => s.bossSys?.parts.includes(i.id)) };
+}
+
+test('boss systems: the Saint\'s beacon, the Overseer\'s conduits, the Warden\'s nodes', async () => {
+  const { BOSSES } = await import('../js/content.js');
+  const { bossState, haunted, startBlackout } = await import('../js/sim.js');
+  for (let seed = 1; seed <= 4; seed++) for (let floor = 1; floor <= 3; floor++) {
+    const L = generateLevel({ gen: 'descent', floor, seed });
+    assert.deepEqual(validateLevel(L), []);
+    const B = BOSSES[DESCENT.floors[floor - 1].boss];
+    assert.equal(L.items.filter((i) => i.sys === B.sys).length, B.count, `floor ${floor} seed ${seed}: the boss's system is in its room`);
+  }
+  // the Saint: a beacon calls more Saints and raises the alert, until it is smashed; then a frenzy, open to a wall
+  {
+    const { sim, s, boss, parts } = bossFloor(1);
+    assert.equal(boss.kind, 'brute');
+    assert.equal(s.bossSys.kind, 'brute');
+    assert.equal(bossState(sim).name, 'THE SAINT');
+    boss.stunT = 1e6;
+    const n0 = s.enemies.length, a0 = s.alert;
+    run(sim, 7.5, {});
+    assert.ok(s.enemies.length > n0, 'the beacon called Saints');
+    assert.ok(s.alert > a0 + 5);
+    holdUse(sim, parts()[0]);
+    assert.ok(parts()[0].done && boss.frenzy && boss.wallStun, 'beacon down: frenzy');
+    assert.match(bossState(sim).phase, /BEACON DOWN/);
+    const n1 = s.enemies.filter((e) => !e.dead).length;
+    run(sim, 12, {});
+    assert.ok(s.enemies.filter((e) => !e.dead).length <= n1, 'nobody else comes');
+    boss.stunT = 1; boss.x = s.player.x + 200; boss.y = s.player.y;
+    const hp = boss.hp; shotAt(s, boss, 100); update(sim, 1 / 60, {});
+    assert.ok(hp - boss.hp > 150, 'stunned, it takes more');
+  }
+  // the Overseer: shielded while a conduit is live; a blackout drops the shield, blinds it, and sends its turrets wild
+  {
+    const { sim, s, p, boss, parts } = bossFloor(2);
+    assert.equal(boss.kind, 'overseer');
+    assert.equal(parts().length, 2);
+    assert.equal(s.enemies.filter((e) => e.bossTurret && !e.dead).length, 2, 'its two turrets');
+    boss.stunT = 1e6;
+    const hit = () => { const hp = boss.hp; shotAt(s, boss, 100); update(sim, 1 / 60, {}); return hp - boss.hp; };
+    assert.ok(bossState(sim).shielded);
+    assert.ok(hit() < 20, 'shielded');
+    // a full blackout kills the conduits' feed: shield down, the Overseer blind, its turrets firing wild
+    startBlackout(sim, 'full', p.x, p.y);
+    run(sim, 0.1, {});
+    assert.ok(!bossState(sim).shielded && s.bossSys.blind && boss.blindAim > 0);
+    assert.match(bossState(sim).phase, /BLIND/);
+    assert.ok(hit() > 90, 'the shield is down in the dark');
+    const t = s.enemies.find((e) => e.bossTurret);
+    t.spawnT = 0;
+    sim.events.length = 0;
+    run(sim, 1.2, {});
+    assert.ok(sim.events.filter((ev) => ev.type === 'enemy_shot' && ev.id === t.id).length >= 2, 'the turrets fire wild');
+    s.blackout.t = 0.01; run(sim, 0.2, {});
+    assert.ok(bossState(sim).shielded, 'power back, shield back');
+    // conduits: one by Override, one by hand
+    const [c1, c2] = parts();
+    for (const e of s.enemies) if (e !== boss) { e.x = 60; e.y = 60; }
+    overrideAt(sim, c1.x, c1.y);
+    assert.ok(c1.done, 'overridden');
+    assert.match(bossState(sim).phase, /1 CONDUIT/);
+    holdUse(sim, c2);
+    assert.ok(c2.done);
+    boss.x = p.x + 200; boss.y = p.y;
+    assert.ok(!bossState(sim).shielded);
+    assert.match(bossState(sim).phase, /SHIELD DOWN/);
+    assert.ok(hit() > 90);
+  }
+  // the Warden: nodes heal it and raise the Hollow; the echo walks with the fight and its shots cut nodes
+  {
+    const { sim, s, p, boss, parts, room } = bossFloor(3);
+    assert.equal(boss.kind, 'warden');
+    assert.ok(haunted(sim), 'the fight is haunted');
+    boss.stunT = 1e6;
+    boss.hp = boss.maxHp - 300;
+    const hp = boss.hp, hollow = s.tower.hollow;
+    run(sim, 1.5, {});
+    assert.ok(boss.hp > hp + 10, 'the nodes heal it');
+    assert.ok(s.tower.hollow > hollow, 'and raise the Hollow');
+    const [n1, n2, n3] = parts();
+    p.x = n1.x; p.y = n1.y - 260;   // out of the echo's line of fire
+    for (let k = 0; k < 3 && !n1.done; k++) { shotAt(s, n1, 0, 'echo'); run(sim, 0.1, {}); }
+    assert.ok(n1.done, 'the echo cut a node');
+    shotAt(s, n2, 100); run(sim, 0.1, {});
+    assert.ok(!n2.done, 'Rook\'s own shots do not');
+    boss.stunT = 0;
+    overrideAt(sim, n2.x, n2.y);
+    assert.ok(n2.done && boss.stunT > 0, 'overridden, and the Warden staggers');
+    assert.match(bossState(sim).phase, /1 NODE/);
+    holdUse(sim, n3);
+    assert.ok(n3.done);
+    assert.match(bossState(sim).phase, /UNTETHERED/);
+    boss.stunT = 1e6; boss.x = (room.x0 + room.x1) / 2; boss.y = (room.y0 + room.y1) / 2; p.x = boss.x - 150; p.y = boss.y;
+    const h2 = boss.hp; run(sim, 1, {});
+    assert.ok(boss.hp <= h2, 'no more healing');
+    const h3 = boss.hp; shotAt(s, boss, 100); update(sim, 1 / 60, {});
+    assert.ok(h3 - boss.hp > 110, 'exposed');
+    // the boss goes down: its system goes with it
+    boss.hp = 1; shotAt(s, boss, 100); run(sim, 0.2, {});
+    assert.ok(s.bossSys.over && !haunted(sim));
+  }
+});
+
+test('a boss fight is deterministic through a snapshot', () => {
+  for (const floor of [2, 3]) {
+    const a = bossFloor(floor, 9).sim, b = bossFloor(floor, 9).sim;
+    const input = { mx: 0.3, my: -1, ax: a.state.player.x + 200, ay: a.state.player.y - 100, fireHeld: true, fire: true };
+    run(a, 3, input); run(b, 3, input);
+    assert.equal(snapshot(a), snapshot(b));
+    const c = restoreSim(JSON.parse(snapshot(a)), a.level);
+    run(a, 3, input); run(c, 3, input);
+    assert.equal(snapshot(a), snapshot(c), `floor ${floor}`);
+  }
 });
