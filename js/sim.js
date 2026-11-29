@@ -6,6 +6,7 @@
 import {
   TILE as TS, PX, MACRO, ENEMIES, WEAPONS, GUNS, GUN_ORDER, gunStats, AMMO, CARRY, DYNAMITE, ITEMS, SOLID, OPAQUE, BLOCKS_SHOT, ROCK,
   RELICS, PULSE, JUMP, START_GUN, SYNERGIES, ELITES, DEALS, WARDEN, CARGO, SYSTEMS, OVERRIDE, OVERCLOCK,
+  CONTRABAND, CONTRABAND_DROP,
 } from './content.js';
 import { makeRng } from './rng.js';
 import { buildNav, nearestNav } from './level.js';
@@ -76,7 +77,8 @@ export function createSim(config, level) {
   const pool = config.pool || [];
   const owned = carry ? Object.keys(carry.mags) : town ? GUN_ORDER.filter((g) => g === START_GUN || pool.includes(g)) : [START_GUN];
   const upgrades = config.armory?.upgrades || [];
-  const relics = carry ? [...carry.relics] : [];
+  // a trip's first floor can start with relics: the Resistance Network's drop, an investigation's payoff
+  const relics = carry ? [...carry.relics] : [...new Set((config.startRelics || []).filter((r) => RELICS[r]))];
   const mods0 = runMods(relics);
   const mags = {};
   for (const g of owned) mags[g] = carry ? carry.mags[g] : Math.round(gunStats(g, upgrades).mag * mods0.mag);
@@ -191,6 +193,7 @@ export function createSim(config, level) {
     emit(sim, 'toast', { text: config.intro || 'Go.', tone: 'story', long: true });
     if (clockStart === 'night') emit(sim, 'toast', { text: 'The district is already in lockdown. They will be moving soon.', tone: 'warn' });
     if (level.dark) emit(sim, 'toast', { text: 'No power down here. Watch the edges of the lamp.', tone: 'warn' });
+    if (!carry) for (const r of relics) emit(sim, 'toast', { text: `Waiting at the lift: ${RELICS[r].name}. ${RELICS[r].desc}`, tone: 'good', long: true });
     if (config.relicGift && RELICS[config.relicGift]) emit(sim, 'toast', { text: `Taken from the elite floor: ${RELICS[config.relicGift].name}. ${RELICS[config.relicGift].desc}`, tone: 'good', long: true });
     // WARDEN has a file on Rook from earlier runs, and says so
     const W = state.warden;
@@ -1338,6 +1341,15 @@ function completeInteract(sim, it) {
   if (it.kind === 'cache') {
     const mult = (s.config.character.trait === 'scavenger' ? 1.3 : 1) * (s.lootMul || 1) * (s.config.lootBonus || 1);
     const found = it.loot.map((l) => { const value = Math.round(l.value * mult); return { name: l.name, value, bulk: CARGO.bulkOf(value) }; });
+    // contraband: sometimes a cache holds something worth more than creds, in place of its first find
+    const C = s.config.contraband;
+    if (C?.pool?.length && found.length && sim.rng.chance(Math.min(CONTRABAND_DROP.max, (CONTRABAND_DROP.tier[Math.min(2, it.tier | 0)] || 0) * (C.mul || 1)))) {
+      const id = C.pool[sim.rng.int(0, C.pool.length - 1)], d = CONTRABAND[id];
+      if (d) {
+        found[0] = { name: d.name, value: d.sell, bulk: d.bulk, contraband: id };
+        toast(`Contraband: ${d.name}. Get it home and it is yours to sell, give away or study.`, 'story', true);
+      }
+    }
     s.carried.loot.push(...found);
     const bits = found.map((l) => `${l.name} (¢${l.value})`);
     if (it.cartridges) { const n = addAmmo(sim, 'cartridges', it.cartridges); if (n) bits.push(`${n} cartridges`); }
@@ -2601,10 +2613,11 @@ function endExpedition(sim, outcome) {
     missionId: s.config.missionId,
     outcome,
     done: objectiveDone(s),
-    carried: { loot: [...goes.map((l) => ({ name: l.name, value: l.value, bulk: l.bulk })), ...coin], items: [...s.carried.items], effects: s.carried.effects },
+    carried: { loot: [...goes.map((l) => ({ name: l.name, value: l.value, bulk: l.bulk, ...(l.contraband ? { contraband: l.contraband } : {}) })), ...coin], items: [...s.carried.items], effects: s.carried.effects },
     cargo: { ...cargo, coin },
     secured: s.secured.map((l) => ({ ...l })),
     aftermath: Object.keys(s.sys).filter((k) => s.sys[k] === true && SYSTEMS[k]?.persist),
+    systems: Object.keys(s.sys).filter((k) => s.sys[k] === true),     // every system Rook used on this floor (the Run Archive)
     warden: { level: s.warden.level, focus: s.warden.focus, stats: { ...s.warden.stats } },
     floor: s.floor,
     route: s.config.route || null, floorKind: s.config.floorKind || null, storyChapter: s.config.storyChapter || null, jobId: s.config.jobId || null,
@@ -2650,7 +2663,7 @@ export const cargoLoad = (s) => s.carried.loot.reduce((a, l) => a + (l.bulk ?? 1
 function cargoManifest(sim) {
   const s = sim.state, p = s.player, cap = cargoCap(s);
   const reserved = s.carried.items.reduce((a, k) => a + itemBulk(k), 0);
-  const offer = s.carried.loot.map((l) => ({ name: l.name, value: l.value, bulk: l.bulk ?? 1 }));
+  const offer = s.carried.loot.map((l) => ({ name: l.name, value: l.value, bulk: l.bulk ?? 1, ...(l.contraband ? { contraband: l.contraband } : {}) }));
   for (const g of Object.keys(p.mags)) {
     if (g === START_GUN) continue;
     offer.push({ name: `Salvage: ${GUNS[g].name}`, value: CARGO.salvage.gun[GUNS[g].tier || 1], bulk: CARGO.salvage.gunBulk, salvage: true });
@@ -3006,7 +3019,7 @@ export function focusPrompt(sim) {
   else if (it.kind === 'talk') label = `Talk to ${it.name}`;
   else if (it.kind === 'board') label = 'Read the job board';
   else if (it.kind === 'ride') label = 'Take the lift out';
-  else if (it.kind === 'grave') label = 'Read the name';
+  else if (it.kind === 'grave') label = 'Read the Wall: the Run Archive';
   else if (it.kind === 'uplink') label = `Black-market uplink. Hold to take ${DEALS[it.deal]?.offer}; it costs ${DEALS[it.deal]?.cost}`;
   else if (it.kind === 'log') label = 'Download the intake record';
   else if (it.kind === 'infra') label = `${SYSTEMS[it.sys]?.verb ?? 'Use'}: ${SYSTEMS[it.sys]?.desc ?? ''}`;

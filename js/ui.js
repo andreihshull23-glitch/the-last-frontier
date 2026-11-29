@@ -5,8 +5,10 @@
 import { createTitleScroll } from './titlescroll.js';
 import * as R from './rules.js';
 import { PAD_ACTIONS } from './gamepad.js';
-import { GEAR, SUPPLIES, INVESTMENTS, TRAITS, FACTIONS, GUNS, GUN_ORDER, UPGRADES, gunStats, SHOPS, TALK, ASK, CRAWL, LOGS, CHAPTERS, AMMO, PROLOGUE, HERO, WARDEN, ELITES, ROUTE, ATM } from './content.js';
+import { GEAR, SUPPLIES, INVESTMENTS, TRAITS, FACTIONS, GUNS, GUN_ORDER, UPGRADES, gunStats, SHOPS, TALK, ASK, CRAWL, LOGS, CHAPTERS, AMMO, PROLOGUE, HERO, WARDEN, ELITES, ROUTE, ATM,
+  CONTRABAND, SECTIONS, NETWORK, INVESTIGATIONS, REGISTRY, SYSTEMS, RELICS } from './content.js';
 
+const RUNS_SHOWN = R.RUNS_CAP;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const signed = (n) => (n > 0 ? `+${n}` : String(n));
@@ -165,6 +167,8 @@ export function createUI(root, panelEl, api) {
         <p class="eyebrow">${esc(S.name)} · ${esc(S.depth)} · lift stop ${r.f + 1} of ${S.picks + 1}</p>
         <h1 class="result-head">${r.f === 0 ? 'Going down' : 'Next floor'}</h1>
         ${r.cleared ? `<p class="lede">${r.cleared} floor${r.cleared === 1 ? '' : 's'} cleared${r.storyDone.length ? `, ${r.storyDone.length} chapter${r.storyDone.length === 1 ? '' : 's'}` : ''}. What you carry is only yours if you get it back up.</p>` : `<p class="lede">${esc(S.blurb)}</p>`}
+        ${r.f === 0 && r.scout ? `<p class="scout">${esc(r.scout)}</p>` : ''}
+        ${r.f === 0 && (r.assist?.length || r.relics?.length) ? `<p class="muted">The Network: ${esc([...(r.assist || []).filter((k) => k !== 'relic').map((k) => NETWORK[k]?.name), ...(r.relics || []).map((k) => `${RELICS[k]?.name} waiting at the lift`)].filter(Boolean).join(' · '))}.</p>` : ''}
         <div class="doors">${data.options.map((o, i) => `<button class="door door-${o.kind}" data-act="door" data-i="${i}">
           <span class="tag">${esc(o.tag)}</span><strong>${esc(o.title)}</strong><span class="brief">${esc(o.brief)}</span><span class="reward">${esc(o.reward)}</span></button>`).join('')}</div>
         ${data.canGoUp ? '<button class="btn ghost" data-act="goup">Ride back up to Mercy Deck<span class="btn-sub">Keep what you carry; the stratum stays as it was</span></button>' : ''}
@@ -181,8 +185,8 @@ export function createUI(root, panelEl, api) {
         <h1 class="result-head">Too much to carry</h1>
         <p class="lede">The lift takes ${room} of cargo${C.reserved ? ` (the job's own load already takes ${C.reserved})` : ''}. Pick what goes up; the rest stays here.</p>
         <p class="cargo-total ${used > room ? 'bad' : 'good'}">${used}/${room} cargo · ¢${value}</p>
-        <div class="cargo-list">${C.offer.map((o, i) => `<button class="cargo-item ${data.take[i] ? 'on' : ''}" data-act="cargo-toggle" data-i="${i}">
-          <span class="tick">${data.take[i] ? '■' : '□'}</span><span class="name">${esc(o.name)}</span><span class="bulk">${'▮'.repeat(o.bulk)}</span><span class="val">¢${o.value}</span></button>`).join('')}</div>
+        <div class="cargo-list">${C.offer.map((o, i) => `<button class="cargo-item ${data.take[i] ? 'on' : ''} ${o.contraband ? 'contra' : ''}" data-act="cargo-toggle" data-i="${i}">
+          <span class="tick">${data.take[i] ? '■' : '□'}</span><span class="name">${esc(o.name)}${o.contraband ? '<span class="contra-tag">contraband</span>' : ''}</span><span class="bulk">${'▮'.repeat(o.bulk)}</span><span class="val">¢${o.value}</span></button>`).join('')}</div>
         <button class="btn" data-act="cargo-done">Send it up</button>
       </section>`;
     },
@@ -199,6 +203,7 @@ export function createUI(root, panelEl, api) {
       return `<section class="result ${died ? 'died' : 'extracted'}">
         <p class="eyebrow">${esc(s.title)}</p>
         <h1 class="result-head">${head}</h1>
+        ${died ? `<div class="registry" role="status"><span class="reg-head">${esc(REGISTRY.head)}</span>${REGISTRY.lines.map((l) => `<span>${esc(l)}</span>`).join('')}<span class="reg-foot">${esc(REGISTRY.foot)}</span></div>` : ''}
         ${s.lines.length ? `<table class="ledger">${s.lines.map((l) => `<tr class="${l.tone || ''}"><th>${esc(l.label)}</th><td>${esc(l.value)}</td></tr>`).join('')}</table>` : ''}
         ${deltas.length ? `<div class="deltas">${deltas.join('')}</div>` : ''}
         ${s.lost?.length ? `<p class="lost">Lost: ${esc(s.lost.join(', '))}.</p>` : ''}
@@ -209,6 +214,7 @@ export function createUI(root, panelEl, api) {
         ${s.outro ? `<div class="finale"><p class="eyebrow">${s.ending ? 'The end of the story' : 'What happens next'}</p><p class="lede">${esc(s.outro)}</p>
           ${s.ending ? `<p class="lede">${s.ending === 'exposed' ? 'The ledger you leaked did the rest. Meridian is finished below level 40, and Mercy Deck is on a floor plan again, by choice.' : 'The corporation you sold the ledger to will send another director by the next quarter. But tonight every light on the deck is on.'}</p><p class="muted">The deck stays open. There is always more work on the board.</p>` : ''}</div>` : ''}
         ${s.choice ? '<p class="warn">The ledger is in your pack. Talk to the marshal to decide who reads it.</p>' : ''}
+        ${s.archive?.line ? `<p class="muted">Run Archive, entry ${s.archive.n}: “${esc(s.archive.line)}”${died && s.archive.st >= 0 ? ` ${esc(ROUTE.strata[s.archive.st].name)} is scouted: the next trip down starts knowing more.` : ''}</p>` : ''}
         <button class="btn" data-act="results-done">${'Back to the deck'}</button>
       </section>`;
     },
@@ -343,7 +349,7 @@ export function createUI(root, panelEl, api) {
             ? `<div class="item built"><div><h3>${esc(def.name)} <span class="muted">· ${esc(def.role)}</span></h3><p>${esc(def.desc)}</p><p class="have">${esc(stat(g))}</p></div><span class="have">Found on every run</span></div>`
             : buyRow(`${def.name} · ${def.role}`, def.desc, stat(g), R.canBuyGun(camp, g), 'Unlock', `data-p="gun" data-id="${g}"`);
       }).join('');
-      const work = Object.entries(UPGRADES).map(([id, u]) => (ups.includes(id)
+      const work = Object.entries(UPGRADES).filter(([, u]) => !u.blueprint).map(([id, u]) => (ups.includes(id)
         ? `<div class="item built"><div><h3>${esc(u.name)}</h3><p>${esc(u.desc)}</p></div><span class="have">Fitted</span></div>`
         : buyRow(u.name, u.desc, GUNS[u.gun].name, R.canBuyUpgrade(camp, id), 'Fit', `data-p="upgrade" data-id="${id}"`))).join('');
       return `${head(SHOPS.gunsmith.keeper, 'Gun counter')}
@@ -398,10 +404,75 @@ export function createUI(root, panelEl, api) {
         <div class="status three"><div class="stat"><span class="k">The deck</span><span class="v">${esc(R.prosperityLabel(camp.prosperity))}</span><span class="have">Standing ${camp.prosperity}</span></div>${meter('meridian')}${meter('riders')}</div>
         ${perks.length ? `<div class="perks">${perks.map((p) => `<p class="${p.bad ? 'bad' : 'good'}"><strong>${esc(p.name)}.</strong> ${esc(p.desc)}</p>`).join('')}</div>` : ''}
         ${wardenFile(camp, true)}
+        <p class="muted">Intel given to the Unlisted: <strong>${camp.intel || 0}</strong>. ${R.sectionOpen(camp, 'network') ? 'The Resistance Network has a desk at the back of the hall.' : `At ${Math.min(...Object.values(NETWORK).map((n) => n.intel))} the Resistance Network starts helping on your trips down. Hattie's trading post takes contraband; the Unlisted would rather have it for free.`}</p>
         <h3 class="section">Put creds into the deck</h3>
         <div class="items">${Object.entries(INVESTMENTS).map(([id, inv]) => (camp.investments.includes(id)
     ? `<div class="item built"><div><h3>${esc(inv.name)}</h3><p>${esc(inv.effect)}</p></div><span class="have">Done</span></div>`
     : buyRow(inv.name, inv.effect, '', R.canInvest(camp, id), 'Fund', `data-p="invest" data-id="${id}"`))).join('')}</div>${foot()}`;
+    },
+    // the Trading Post at General Supply: the stash, and what to do with each piece of it
+    trade() {
+      const camp = c(), rows = R.stashCounts(camp);
+      const act = (id, use, label, sub) => {
+        const ok = R.canUseContraband(camp, id, use);
+        if (!CONTRABAND[id].uses.includes(use)) return '';
+        return `<button class="btn ${ok.ok ? (use === 'sell' ? 'ghost' : '') : 'ghost'}" data-p="contra" data-id="${id}" data-use="${use}" ${ok.ok ? '' : 'disabled'}>${label}<span class="btn-sub">${esc(ok.ok ? sub : ok.reason)}</span></button>`;
+      };
+      const list = rows.map((r) => {
+        const next = R.researchOutcome(camp, r.id);
+        return `<div class="item contra"><div><h3>${esc(r.name)} <span class="n">×${r.n}</span></h3><p>${esc(r.desc)}</p>
+          <p class="have">Bulk ${'▮'.repeat(r.bulk)}${r.uses.includes('research') ? ` · research: ${next ? `${esc(next.title)} (${esc(next.reward)})` : 'nothing new in it'}` : ''}</p></div>
+          <div class="acts">${act(r.id, 'sell', 'Sell', `¢${r.sell}`)}${act(r.id, 'give', 'Give to the Unlisted', `intel +${r.intel || 0}, Unlisted +1`)}${act(r.id, 'research', r.id === 'blueprint' ? 'Give it to Tess' : 'Have Eli study it', 'research')}</div></div>`;
+      }).join('');
+      return `${head(SHOPS.trade.keeper, 'Trading Post')}
+        <p class="muted">“I do not want to know where it came from. I want to know what it weighs.” Contraband is not sold at the lift: it comes here. Sell it for creds, hand it to the Unlisted, or have it taken apart for what it knows.</p>
+        <dl class="kit"><div><dt>Intel given</dt><dd class="num">${camp.intel || 0}</dd></div><div><dt>Unlisted</dt><dd class="num">${signed(camp.rep.riders)}</dd></div><div><dt>In the stash</dt><dd class="num">${(camp.stash || []).length}</dd></div></dl>
+        <div class="items">${list || '<p class="muted">The stash is empty. Contraband turns up in caches down the shaft, more often in the good ones and on elite floors.</p>'}</div>${foot()}`;
+    },
+    // the Workshop at the gun counter: mods built from researched blueprints
+    workshop() {
+      const camp = c(), ups = camp.armory.upgrades;
+      const mods = Object.entries(UPGRADES).filter(([, u]) => u.blueprint).map(([id, u]) => (ups.includes(id)
+        ? `<div class="item built"><div><h3>${esc(u.name)}</h3><p>${esc(u.desc)}</p><p class="have">${esc(GUNS[u.gun].name)}</p></div><span class="have">Fitted</span></div>`
+        : (camp.mods || []).includes(id) ? buyRow(u.name, u.desc, GUNS[u.gun].name, R.canBuyUpgrade(camp, id), 'Build', `data-p="upgrade" data-id="${id}"`)
+          : `<div class="item locked"><div><h3>Blueprint missing</h3><p>Research more Manufacturing Blueprints or contraband to find out what Tess could build here.</p></div></div>`)).join('');
+      return `${head(SHOPS.workshop.keeper, 'Workshop')}
+        <p class="muted">“Numbers are for accountants. These change what the gun does.” Mods are built from blueprints you bring home and have researched, and stay fitted for good.</p>
+        <div class="items">${mods}</div>${foot()}`;
+    },
+    // the Archive at the feed terminal: investigations, opened by researching contraband
+    archive() {
+      const camp = c(), open = camp.investigations || [];
+      const entries = Object.entries(INVESTIGATIONS).map(([id, I]) => (open.includes(id)
+        ? `<div class="archive-entry"><p class="eyebrow">${esc(CONTRABAND[I.needs].name)}</p><h3>${esc(I.title)}</h3><p>${esc(I.text)}</p><p class="have">${esc(I.reward)}</p></div>`
+        : `<div class="item locked"><div><h3>Sealed entry</h3><p class="have">Research: ${esc(CONTRABAND[I.needs].name)}</p></div></div>`)).join('');
+      return `${head(SHOPS.archive.keeper, 'Archive')}
+        <p class="muted">“Everything WARDEN deleted, I keep. It is not hoarding if it is alphabetised.” ${open.length} of ${Object.keys(INVESTIGATIONS).length} entries open. Contraband researched at the Trading Post opens the rest.</p>
+        <div class="items">${entries}</div>${foot()}`;
+    },
+    // the Resistance Network at the customs hall: what intel buys on the way down
+    network() {
+      const camp = c(), have = R.networkAssists(camp);
+      const rows = Object.entries(NETWORK).map(([id, n]) => `<div class="item ${have.includes(id) ? 'built' : 'locked'}"><div><h3>${esc(n.name)}</h3><p>${esc(n.desc)}</p></div><span class="have">${have.includes(id) ? 'On every trip' : `At ${n.intel} intel`}</span></div>`).join('');
+      return `${head('The Unlisted', 'Resistance Network')}
+        <p class="muted">“Give us what you find and we will make the shaft a little shorter.” Intel given: <strong>${camp.intel || 0}</strong>. It comes from contraband given to the Unlisted at the Trading Post, and from some of what the Archive turns up.</p>
+        <div class="items">${rows}</div>
+        ${(camp.revealed || []).length ? `<p class="good">Mapped for good: ${esc(camp.revealed.map((st) => ROUTE.strata[st].name).join(', '))}.</p>` : ''}
+        ${(camp.boons || []).length ? `<p class="good">Waiting for your next trip: ${esc(camp.boons.map((r) => RELICS[r].name).join(', '))}.</p>` : ''}${foot()}`;
+    },
+    // the Wall, as the Run Archive: every trip, newest first
+    runs() {
+      const camp = c(), runs = [...(camp.runs || [])].reverse();
+      const label = { extracted: 'Came back up', fled: 'Turned back', died: 'Went down', missing: 'Stumbled home' };
+      const list = runs.map((r) => `<div class="run ${esc(r.outcome)}"><span class="no">${r.n}</span>
+        <span class="line">${esc(r.line)}</span>
+        <span class="meta">${esc([r.where, label[r.outcome], `${plural(r.cleared, 'floor')} cleared`, r.boss ? 'boss down' : '', r.chapters.length ? `chapter: ${r.chapters.join(', ')}` : '',
+          r.systems.length ? `systems: ${r.systems.map((k) => SYSTEMS[k]?.label.toLowerCase()).join(', ')}` : '', r.contraband.length ? `brought home: ${r.contraband.join(', ')}` : '',
+          r.killedBy ? `by ${r.killedBy}` : ''].filter(Boolean).join(' · '))}</span></div>`).join('');
+      return `${head('The Wall', 'Run Archive')}
+        ${pdata.text ? `<p class="muted">${esc(pdata.text)}</p>` : ''}
+        <p class="muted">The engraver keeps a plate for every trip down, whether or not you came back on your feet. The last ${RUNS_SHOWN} are here.</p>
+        <div class="runs">${list || '<p class="muted">No trips yet. The plate is blank and very clean.</p>'}</div>${foot()}`;
     },
     telegraph() {
       const wires = R.telegrams(c(), 24);
@@ -470,10 +541,12 @@ export function createUI(root, panelEl, api) {
         body += camp.fallen.length
           ? `<div class="graves">${camp.fallen.slice(-6).reverse().map((f) => `<div class="grave"><h3>${esc(f.name)}</h3><p class="epitaph">Killed by ${esc(f.killedBy)}.</p><p class="have">${plural(f.expeditions, 'run')} · ${plural(f.kills ?? 0, 'kill')}</p></div>`).join('')}</div>`
           : '<p class="muted">Nobody of yours is up there yet.</p>';
+        body += '<div class="row"><button class="btn ghost" data-p="open" data-id="runs">Read the Run Archive</button></div>';
       }
       // questions: what this person will talk about at this point in the story
       const done = camp.chapter;
-      const qs = (ASK[role] || ASK.townsfolk).map((t, i) => ({ ...t, i })).filter((t) => done >= (t.from ?? 0) && done <= (t.until ?? 99));
+      const qs = (ASK[role] || ASK.townsfolk).map((t, i) => ({ ...t, i })).filter((t) => done >= (t.from ?? 0) && done <= (t.until ?? 99)
+        && (!t.seen || (camp.found || {})[t.seen] > 0) && (!t.section || R.sectionOpen(camp, t.section)));
       if (pdata.ask !== undefined) {
         const t = (ASK[role] || ASK.townsfolk)[pdata.ask];
         const ans = Array.isArray(t.a) ? t.a[Math.min(Math.max(0, done - (t.from ?? 0)), t.a.length - 1)] : t.a;
@@ -499,7 +572,9 @@ export function createUI(root, panelEl, api) {
       const logs = (camp.logs || []).length
         ? `<h3 class="section">Intake records (${camp.logs.length} of ${LOGS.length})</h3><ol class="journal">${camp.logs.map((n) => LOGS[n]).filter(Boolean).map((l) => `<li><strong>${esc(l.title)}.</strong> ${esc(l.text)}</li>`).join('')}</ol>`
         : `<p class="muted">Intake records turn up once a run, on a terminal somewhere on the map. Carry one home and it goes here.</p>`;
-      return `<div class="bar"><div><p class="eyebrow">Journal</p><h2 id="panel-title">What is going on</h2></div></div>${next}${wardenFile(camp, false)}${past}${logs}${ahead}${foot('Close')}`;
+      const inv = (camp.investigations || []).filter((k) => INVESTIGATIONS[k]);
+      const found = inv.length ? `<h3 class="section">Investigations (${inv.length} of ${Object.keys(INVESTIGATIONS).length})</h3><ol class="journal">${inv.map((k) => `<li><strong>${esc(INVESTIGATIONS[k].title)}.</strong> ${esc(INVESTIGATIONS[k].text)}</li>`).join('')}</ol>` : '';
+      return `<div class="bar"><div><p class="eyebrow">Journal</p><h2 id="panel-title">What is going on</h2></div></div>${next}${wardenFile(camp, false)}${past}${logs}${found}${ahead}${foot('Close')}`;
     },
     pause() {
       const ride = api.inRide();
@@ -592,6 +667,11 @@ export function createUI(root, panelEl, api) {
     else if (act === 'scrub') done(R.scrubWarden(camp));
     else if (act === 'deposit') done(R.deposit(camp, id === 'all' ? camp.cash : Math.min(+id, camp.cash)), 'loot');
     else if (act === 'withdraw') done(R.withdraw(camp), 'loot');
+    else if (act === 'contra') {
+      const r = R.useContraband(camp, id, btn.dataset.use);
+      if (r.ok) { api.audio.play(btn.dataset.use === 'sell' ? 'cash' : 'chapter'); api.persist(); api.onCampaignChange(); notice = r.message; } else notice = r.reason;
+      renderPanel();
+    }
     else if (act === 'ask') { pdata.ask = +id; pdata.asked = [...new Set([...(pdata.asked || []), +id])]; renderPanel(); }
     else if (act === 'ledger') { const r = R.chooseLedger(camp, id); done(r, 'chapter'); if (r.ok) { panel = 'talk'; renderPanel(); } }
     else if (act === 'jobs') { panel = 'jobs'; pdata = {}; renderPanel(); }

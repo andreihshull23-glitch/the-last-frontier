@@ -12,6 +12,7 @@
 import {
   CHAPTERS, JOBS, GEAR, SUPPLIES, INVESTMENTS, TRAITS, PERKS, CLINIC_PRICE, GUNS, UPGRADES, AMMO, CARRY, ITEMS, SHOPS, TELEGRAMS,
   FIRST_NAMES, LAST_NAMES, BIOS, OUTLAW_FIRST, OUTLAW_NICK, OUTLAW_LAST, ENEMIES, DRIFTER_LOOKS, DESCENT, START_GUN, GUN_ORDER, HERO, LOGS, COMMS, SYSTEMS, WARDEN, ROUTE, RELICS, ATM,
+  CONTRABAND, CONTRABAND_DROP, SECTIONS, WORKSHOP, NETWORK, INVESTIGATIONS, RUN_LINES,
 } from './content.js';
 import { makeRng, mixSeed } from './rng.js';
 
@@ -38,6 +39,8 @@ function shell() {
     investments: [], armory: { guns: [], upgrades: [] }, chapter: 0,
     character: null, candidates: null, fallen: [], bounty: null, plugins: [], deaths: 0,
     ledger: [], ledgerSeq: 0, pendingChoice: null, activeExpedition: null, expeditionCount: 0, jobsDone: 0, jobsOnce: [], logs: [],
+    // contraband and what the deck grew from it (see the section "contraband" below)
+    stash: [], found: {}, sections: [], mods: [], investigations: [], intel: 0, boons: [], revealed: [], scouted: [], runs: [],
   };
 }
 
@@ -343,8 +346,9 @@ export function canBuyUpgrade(c, id) {
   const u = UPGRADES[id];
   if (!u) return fail('Unknown work');
   if (c.armory.upgrades.includes(id)) return fail('Fitted');
+  if (u.blueprint && !(c.mods || []).includes(id)) return fail('Needs a researched blueprint', u.cost);
   if (u.gun !== START_GUN && !GUNS[u.gun].base && !c.armory.guns.includes(u.gun)) return fail(`Unlock the ${GUNS[u.gun].name.toLowerCase()} first`, u.cost);
-  if (!c.investments.includes('workshop')) return fail("Needs: Tess's workbench (Customs Hall)", u.cost);
+  if (!u.blueprint && !c.investments.includes('workshop')) return fail("Needs: Tess's workbench (Customs Hall)", u.cost);
   if (c.cash < u.cost) return short(c, u.cost);
   return { ok: true, price: u.cost };
 }
@@ -424,7 +428,7 @@ export function townConfig(c, arrive = 'trail') {
     mode: 'town',
     seed: TOWN_SEED,
     level: {
-      gen: 'town', seed: TOWN_SEED, arrive, investments: [...c.investments], prosperity: c.prosperity,
+      gen: 'town', seed: TOWN_SEED, arrive, investments: [...c.investments], prosperity: c.prosperity, sections: [...(c.sections || [])],
       fallen: c.fallen.slice(-9).map((f) => ({ name: f.name, epitaph: `Killed by ${f.killedBy}. ${f.expeditions} run${f.expeditions === 1 ? '' : 's'}.` })),
     },
     objective: null,
@@ -537,6 +541,10 @@ export function routeOptions(c, route) {
   if (out.length < 3 && route.f > 0 && !route.restUsed) out.push({ kind: 'rest', id: 'rest', tag: 'Safehouse', title: 'An Unlisted safehouse', brief: 'No fight. Patch up, restock, catch your breath. Once per trip.', reward: `+${ROUTE.rest.heal} health, a dressing, ammunition, a pulse` });
   if (out.length < 3 && jobs.length) { const j = pick(); out.push({ kind: 'elite', id: `job:${j.id}`, tag: 'Elite', title: `${j.title}, under guard`, brief: `Harder: more of them, more of them elite. ${j.brief}`, reward: `¢${Math.round((pay.floor + (j.reward?.cash ?? 0) / 2) * 1.6)}, and a relic` }); }
   if (out.length < 2 && jobs.length) { const j = pick(); out.push({ kind: 'fight', id: `job:${j.id}`, tag: 'Fight', title: j.title, brief: j.brief, reward: `¢${pay.floor}` }); }
+  // the Resistance Network keeps a safehouse open on the way down
+  if ((route.assist || []).includes('safehouse') && route.f > 0 && !route.restUsed && !out.some((o) => o.kind === 'rest')) {
+    out.push({ kind: 'rest', id: 'rest', tag: 'Safehouse', title: 'A Network safehouse', brief: 'The Unlisted kept this one open for you. Patch up, restock. Once per trip.', reward: `+${ROUTE.rest.heal} health, a dressing, ammunition, a pulse` });
+  }
   return out;
 }
 
@@ -548,6 +556,20 @@ export function beginRoute(c, st, seed) {
   const id = `x${c.expeditionCount + 1}-${(seed >>> 0).toString(36)}`;
   c.activeExpedition = { id, missionId: `route:${st}`, seed: seed >>> 0, startedAt: Date.now() };
   const route = { st, f: 0, seed: seed >>> 0, storyDone: [], jobsDone: [], cleared: 0, boss: false, restUsed: false, elite: 0 };
+  // what the Unlisted do for the trip, the one-time relics investigations left, and what the last trip down here saw
+  route.assist = networkAssists(c);
+  route.relics = [...(c.boons || [])];
+  c.boons = [];
+  if (route.assist.includes('relic')) {
+    const pool = Object.keys(RELICS).filter((k) => RELICS[k].tier === 1 && !route.relics.includes(k));
+    if (pool.length) route.relics.push(pool[makeRng(mixSeed(seed, 0x7e11c)).int(0, pool.length - 1)]);
+  }
+  const sc = (c.scouted || []).find((x) => x.st === st);
+  if (sc) {
+    const F = DESCENT.floors[ROUTE.strata[st].boss - 1];
+    route.scout = `Scouted on your last trip: you went down on floor ${sc.floor}, to ${sc.by}. The boss floor is ${F.name}, held by ${F.bossName || bossLabel(F.boss).replace(/^(Kill|Destroy) /, '')}.`;
+    c.scouted = c.scouted.filter((x) => x.st !== st);
+  }
   return { ok: true, route, options: routeOptions(c, route) };
 }
 
@@ -578,6 +600,11 @@ export function routeFloor(c, route, option, carry = null) {
   }
   config.route = JSON.parse(JSON.stringify(route));
   config.floorKind = option.kind;
+  // contraband in this stratum's caches, more of it on an elite floor
+  config.contraband = { pool: contrabandPool(route.st), mul: option.kind === 'elite' ? CONTRABAND_DROP.elite : 1 };
+  // the whole map: the Network's stolen plans, or an investigation that mapped this stratum
+  if ((route.assist || []).includes('maps') || (c.revealed || []).includes(route.st)) config.intel = { ...config.intel, fullMap: true };
+  if (!carry && route.relics?.length) config.startRelics = [...route.relics];
   if (carry) {
     config.carry = JSON.parse(JSON.stringify(carry));
     // an elite floor's prize: a relic Rook does not have, carried down to this floor
@@ -600,6 +627,7 @@ export function advanceRoute(c, config, report) {
   if (config.jobId && JOBS[config.jobId]?.once) r.jobsDone.push(config.jobId);
   if (config.floorKind === 'elite') { r.elite += 1; r.relicDue = true; }
   if (config.floorKind === 'boss') r.boss = true;
+  r.systems = [...new Set([...(r.systems || []), ...(report.systems || [])])];
   return r;
 }
 
@@ -613,6 +641,106 @@ export function restRoute(route, carry, maxHpValue) {
   if (k.ammo) { k.ammo.cartridges = (k.ammo.cartridges || 0) + R0.cartridges; k.ammo.shells = (k.ammo.shells || 0) + R0.shells; }
   k.pulses = (k.pulses || 0) + R0.pulses;
   return { route: r, carry: k };
+}
+
+// ---------------------------------------------------------------- contraband, the deck's sections, investigations
+
+export const RUNS_CAP = 30;
+/** The contraband that turns up in stratum `st`'s caches (all of it when there is no stratum). */
+export const contrabandPool = (st) => Object.keys(CONTRABAND).filter((k) => st == null || st < 0 || CONTRABAND[k].strata.includes(st));
+/** The stash, counted: one row per kind held, in CONTRABAND order. */
+export const stashCounts = (c) => Object.keys(CONTRABAND).map((id) => ({ id, n: (c.stash || []).filter((x) => x === id).length, ...CONTRABAND[id] })).filter((r) => r.n > 0);
+export const sectionOpen = (c, id) => (c.sections || []).includes(id);
+/** What the Resistance Network does for Rook's trips at this much intel. */
+export const networkAssists = (c) => Object.keys(NETWORK).filter((k) => (c.intel || 0) >= NETWORK[k].intel);
+const NETWORK_MIN = Math.min(...Object.values(NETWORK).map((n) => n.intel));
+
+function openSection(c, id, lines) {
+  if (!SECTIONS[id] || sectionOpen(c, id)) return false;
+  c.sections = [...(c.sections || []), id];
+  record(c, 'SECTION_OPENED', { id, name: SECTIONS[id].name, where: SECTIONS[id].where });
+  lines?.push({ label: `New on the deck: ${SECTIONS[id].name}`, value: `at ${SECTIONS[id].where}`, tone: 'good' });
+  return true;
+}
+function addIntel(c, n) {
+  c.intel = (c.intel || 0) + n;
+  if (c.intel >= NETWORK_MIN) openSection(c, 'network');
+}
+
+/** Settlement: contraband that reached the deck goes in the stash; the first opens the Trading Post. */
+function stashContraband(c, ids, summary) {
+  for (const id of ids) {
+    c.stash = [...(c.stash || []), id];
+    c.found = { ...(c.found || {}), [id]: ((c.found || {})[id] || 0) + 1 };
+  }
+  summary.lines.push({ label: 'Contraband to your stash', value: ids.map((id) => CONTRABAND[id].name).join(', '), tone: 'good' });
+  openSection(c, 'trade', summary.lines);
+}
+
+/** What researching one of these would turn up next: an investigation, a workshop mod, or nothing new. */
+export function researchOutcome(c, id) {
+  if (id === 'blueprint') {
+    const mod = WORKSHOP.find((m) => !(c.mods || []).includes(m));
+    return mod ? { kind: 'mod', key: mod, title: `Workshop mod: ${UPGRADES[mod].name}`, reward: UPGRADES[mod].desc } : null;
+  }
+  const key = Object.keys(INVESTIGATIONS).find((k) => INVESTIGATIONS[k].needs === id && !(c.investigations || []).includes(k));
+  return key ? { kind: 'investigation', key, title: INVESTIGATIONS[key].title, reward: INVESTIGATIONS[key].reward } : null;
+}
+
+export function canUseContraband(c, id, use) {
+  const def = CONTRABAND[id];
+  if (!def) return fail('No such thing.');
+  if (c.activeExpedition) return fail('You are out on a run.');
+  if (!(c.stash || []).includes(id)) return fail('Not in your stash.');
+  if (!def.uses.includes(use)) return fail(use === 'sell' ? 'Nobody will buy it' : use === 'give' ? 'The Unlisted have no use for it' : 'Nothing to learn from it');
+  if (use === 'research' && !researchOutcome(c, id)) return fail('Nothing new in it');
+  return { ok: true, price: use === 'sell' ? def.sell : undefined };
+}
+
+/** Sell a piece of contraband, give it to the Unlisted, or have it researched. */
+export function useContraband(c, id, use) {
+  const ok = canUseContraband(c, id, use);
+  if (!ok.ok) return ok;
+  const def = CONTRABAND[id];
+  const i = c.stash.indexOf(id);
+  c.stash = [...c.stash.slice(0, i), ...c.stash.slice(i + 1)];
+  if (use === 'sell') {
+    c.cash += def.sell;
+    return { ok: true, message: `Hattie takes the ${def.name} for ¢${def.sell} and does not ask.` };
+  }
+  if (use === 'give') {
+    const had = networkAssists(c);
+    addIntel(c, def.intel || 0);
+    adjustRep(c, 'riders', 1);
+    const now = networkAssists(c).filter((k) => !had.includes(k)).map((k) => NETWORK[k].name);
+    return { ok: true, message: `The Unlisted take the ${def.name}. Intel +${def.intel || 0}, Unlisted +1.${now.length ? ` The Network can now offer: ${now.join(', ')}.` : ''}` };
+  }
+  const out = researchOutcome(c, id);
+  if (out.kind === 'mod') {
+    c.mods = [...(c.mods || []), out.key];
+    openSection(c, 'workshop');
+    return { ok: true, message: `Tess reads the blueprint twice and starts clearing a bench. New at the workshop: ${UPGRADES[out.key].name}.`, research: out };
+  }
+  const I = INVESTIGATIONS[out.key];
+  c.investigations = [...(c.investigations || []), out.key];
+  if (I.needs === 'memory') openSection(c, 'archive');
+  const P = I.payoff || {};
+  const got = [];
+  if (P.log && (c.logs || []).length < LOGS.length) { c.logs = [...(c.logs || []), (c.logs || []).length]; got.push(`intake record "${LOGS[c.logs.length - 1].title}" in the journal`); }
+  if (P.reveal !== undefined && !(c.revealed || []).includes(P.reveal)) { c.revealed = [...(c.revealed || []), P.reveal]; got.push(`${ROUTE.strata[P.reveal].name} mapped`); }
+  if (P.relic && RELICS[P.relic]) { c.boons = [...(c.boons || []), P.relic]; got.push(`${RELICS[P.relic].name} on your next trip`); }
+  if (P.scrub) { c.warden = null; got.push("WARDEN's file wiped"); }
+  if (P.cash) { c.cash += P.cash; got.push(`¢${P.cash}`); }
+  if (P.intel) { addIntel(c, P.intel); got.push(`intel +${P.intel}`); }
+  if (P.mod && UPGRADES[P.mod] && !(c.mods || []).includes(P.mod)) { c.mods = [...(c.mods || []), P.mod]; openSection(c, 'workshop'); got.push(`workshop mod: ${UPGRADES[P.mod].name}`); }
+  record(c, 'INVESTIGATED', { id: out.key, title: I.title });
+  return { ok: true, message: `Archive entry opened: ${I.title}.${got.length ? ` ${got.join('; ')}.` : ''}`, research: out };
+}
+
+/** The Run Archive's line for a trip. */
+export function runLine(entry) {
+  const t = RUN_LINES.find((x) => x.test(entry));
+  return t ? t.text(entry) : '';
 }
 
 // ---------------------------------------------------------------- the QuikCred kiosk
@@ -698,14 +826,23 @@ export function resolveExpedition(c, report) {
   c.expeditionCount += 1;
 
   const carried = report.carried ?? {};
-  const loot = carried.loot ?? [];
+  // contraband is not sold at the lift: it goes to the stash. Everything else is a find, sold on the deck.
+  const isGoods = (l) => Boolean(l.contraband && CONTRABAND[l.contraband]);
+  const allLoot = carried.loot ?? [];
+  const loot = allLoot.filter((l) => !isGoods(l)), goods = allLoot.filter(isGoods);
+  const lostName = (l) => (isGoods(l) ? `${l.name} (contraband)` : `${l.name} (¢${l.value})`);
+  const stashed = [];
   // finds sent home by cargo chute are paid whatever became of the runner
-  const secured = report.secured ?? [];
+  const securedAll = report.secured ?? [];
+  const secured = securedAll.filter((l) => !isGoods(l));
+  stashed.push(...securedAll.filter(isGoods).map((l) => l.contraband));
   if (secured.length) {
     const v = secured.reduce((a, l) => a + (l.value | 0), 0);
     c.cash += v;
     summary.lines.push({ label: `Sent home by chute: ${secured.length} find${secured.length === 1 ? '' : 's'}`, value: `+¢${v}`, tone: 'good' });
   }
+  let trip = null;
+  const chaptersDone = [];
   // WARDEN files what it learned; it starts the next run a little behind where this one ended
   if (report.warden && report.outcome !== 'missing') {
     const w = report.warden, before = c.warden;
@@ -753,6 +890,7 @@ export function resolveExpedition(c, report) {
     const r = advanceRoute(c, cfg, report) || report.route;
     const S = ROUTE.strata[r.st];
     const up = report.outcome === 'extracted';
+    trip = r;
     summary.route = { stratum: S.name, cleared: r.cleared, floors: S.picks + 1, boss: r.boss };
     // chapters finished on the way count even if Rook went down after
     for (const cid of r.storyDone) {
@@ -766,6 +904,7 @@ export function resolveExpedition(c, report) {
       for (const [f, d] of Object.entries(def2.reward?.rep ?? {})) adjustRep(c, f, d);
       c.prosperity += def2.reward?.prosperity ?? 0;
       summary.lines.push({ label: `Chapter: ${def2.title}`, value: up ? `+¢${def2.reward?.cash ?? 0}` : 'Done, though you went down', tone: 'good' });
+      chaptersDone.push(def2.title);
       if (up) c.cash += def2.reward?.cash ?? 0;
       summary.done = true;
     }
@@ -787,6 +926,7 @@ export function resolveExpedition(c, report) {
 
   if (report.outcome === 'extracted' || report.outcome === 'fled') {
     const kept = report.outcome === 'extracted';
+    if (kept) stashed.push(...goods.map((l) => l.contraband));
     // an intake record found and carried home goes in the journal: the next one in the story
     if (kept && report.logFound && (c.logs || []).length < LOGS.length) {
       c.logs = [...(c.logs || []), c.logs?.length ?? 0];
@@ -806,6 +946,7 @@ export function resolveExpedition(c, report) {
       summary.done = true;
       if (!bountyJob) summary.lines.push({ label: `${kind === 'story' ? 'Chapter' : 'Job'}: ${offer.title}`, value: `+¢${payout}`, tone: 'good' });
       if (kind === 'story') {
+        chaptersDone.push(def.title);
         c.chapter += 1;
         record(c, def.event, def.event === 'FOREMAN_DEAD' ? { exposed: has(c, 'EVIDENCE_EXPOSED') } : {});
         summary.outro = def.outro || null;
@@ -839,7 +980,7 @@ export function resolveExpedition(c, report) {
       c.bounty = null;
     }
     if (!kept) {
-      summary.lost = loot.map((l) => `${l.name} (¢${l.value})`);
+      summary.lost = allLoot.map(lostName);
       record(c, 'DRIFTER_FLED', { name: ch.name });
     }
     const cons = report.consumables ?? {};
@@ -857,7 +998,7 @@ export function resolveExpedition(c, report) {
       record(c, 'BOUNTY_SLAIN_UNCLAIMED', { outlaw: c.bounty.name });
       c.bounty = null;
     }
-    summary.lost = [...loot.map((l) => `${l.name} (¢${l.value})`), ...ch.gear.map((g) => GEAR[g]?.name ?? g)];
+    summary.lost = [...allLoot.map(lostName), ...ch.gear.map((g) => GEAR[g]?.name ?? g)];
     // the creds Rook took down stay down there; what is in the kiosk, and what this trip sent up, is safe
     const carriedCash = Math.max(0, Math.min(c.cash, before.cash));
     if (carriedCash > 0) { summary.lost.push(`¢${carriedCash} on you`); c.cash -= carriedCash; }
@@ -866,6 +1007,8 @@ export function resolveExpedition(c, report) {
     c.deaths = (c.deaths || 0) + 1;
     summary.down = { killedBy: label, times: c.deaths, lostKit: ch.gear.map((g) => GEAR[g]?.name ?? g), lostCash: carriedCash };
     record(c, 'DRIFTER_DIED', { name: ch.name, killer: label });
+    // the stratum is scouted: the next trip down it starts knowing a little more
+    if (trip) c.scouted = [...(c.scouted || []).filter((x) => x.st !== trip.st), { st: trip.st, floor: trip.f + 1, by: label }];
     if (killer && HUMAN_KILLERS.has(killer.kind) && killer.kind !== 'foreman') {
       if (c.bounty) {
         c.bounty.gear = [...new Set([...c.bounty.gear, ...ch.gear])];
@@ -888,12 +1031,26 @@ export function resolveExpedition(c, report) {
   } else {
     // 'missing': the page closed mid-ride with no snapshot to resume from. The drifter
     // limps home: loot and the supplies they carried are gone, kit and life are kept.
-    summary.lost = loot.map((l) => `${l.name} (¢${l.value})`);
+    summary.lost = allLoot.map(lostName);
     summary.lines.push({ label: 'Supplies carried', value: 'Lost', tone: 'bad' });
     ch.hp = Math.max(1, Math.round(maxHp(ch) / 2));
     ch.cartridges = Math.min(ch.cartridges, 24); ch.shells = Math.min(ch.shells, 6); ch.bandages = 0; ch.dynamite = 0;
     record(c, 'DRIFTER_FLED', { name: ch.name });
   }
+
+  // contraband that made it home (carried up, or sent by chute) goes in the stash
+  if (stashed.length) stashContraband(c, stashed, summary);
+  // the Run Archive at the Wall: every trip, whatever became of it
+  const entry = {
+    n: c.expeditionCount, outcome: report.outcome, st: trip ? trip.st : -1, where: trip ? ROUTE.strata[trip.st].name : summary.title,
+    cleared: trip ? trip.cleared : summary.floors ?? (summary.done ? 1 : 0), boss: Boolean(trip?.boss), chapters: chaptersDone,
+    systems: [...new Set([...(trip?.systems || []), ...(report.systems || [])])].filter((k) => SYSTEMS[k]),
+    contraband: stashed.map((id) => CONTRABAND[id].name), lost: report.outcome === 'extracted' ? 0 : goods.length,
+    killedBy: summary.down?.killedBy ?? null,
+  };
+  entry.line = runLine(entry);
+  c.runs = [...(c.runs || []), entry].slice(-RUNS_CAP);
+  summary.archive = entry;
 
   summary.delta = {
     cash: c.cash - before.cash,
@@ -953,6 +1110,26 @@ export function fromSavePayload(payload) {
     : null;
   c.aftermath = Array.isArray(raw.aftermath) ? raw.aftermath.filter((a) => SYSTEMS[a?.id]?.persist).map((a) => ({ id: a.id, runs: clamp(Math.round(num(a.runs, 1)), 1, 9) })) : [];
   c.vault = Array.isArray(raw.vault) ? raw.vault.filter((v) => Number.isFinite(v?.amount) && v.amount > 0).map((v) => ({ amount: Math.round(v.amount), until: Math.round(num(v.until, 0)) })) : [];
+  // contraband, the deck's sections, investigations, the Run Archive
+  const strs = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []);
+  const stratum = (v) => Number.isInteger(v) && v >= 0 && v < ROUTE.strata.length;
+  c.stash = strs(raw.stash).filter((id) => CONTRABAND[id]).slice(-60);
+  c.found = raw.found && typeof raw.found === 'object'
+    ? Object.fromEntries(Object.entries(raw.found).filter(([k, v]) => CONTRABAND[k] && Number.isFinite(v) && v > 0).map(([k, v]) => [k, Math.round(v)])) : {};
+  c.sections = [...new Set(strs(raw.sections).filter((k) => SECTIONS[k]))];
+  c.mods = [...new Set(strs(raw.mods).filter((m) => UPGRADES[m]?.blueprint))];
+  c.investigations = [...new Set(strs(raw.investigations).filter((k) => INVESTIGATIONS[k]))];
+  c.intel = Math.max(0, Math.round(num(raw.intel, 0)));
+  c.boons = strs(raw.boons).filter((r) => RELICS[r]).slice(0, 4);
+  c.revealed = [...new Set((Array.isArray(raw.revealed) ? raw.revealed : []).filter(stratum))];
+  c.scouted = (Array.isArray(raw.scouted) ? raw.scouted : []).filter((x) => x && stratum(x.st))
+    .map((x) => ({ st: x.st, floor: clamp(Math.round(num(x.floor, 1)), 1, 9), by: String(x.by ?? 'the tower') }));
+  const OUTCOMES = ['extracted', 'fled', 'died', 'missing'];
+  c.runs = (Array.isArray(raw.runs) ? raw.runs : []).filter((r) => r && OUTCOMES.includes(r.outcome)).slice(-RUNS_CAP).map((r) => ({
+    n: Math.max(0, Math.round(num(r.n, 0))), outcome: r.outcome, st: stratum(r.st) ? r.st : -1, where: String(r.where ?? ''),
+    cleared: Math.max(0, Math.round(num(r.cleared, 0))), boss: Boolean(r.boss), chapters: strs(r.chapters), systems: strs(r.systems).filter((k) => SYSTEMS[k]),
+    contraband: strs(r.contraband), lost: Math.max(0, Math.round(num(r.lost, 0))), killedBy: typeof r.killedBy === 'string' ? r.killedBy : null, line: String(r.line ?? ''),
+  }));
   // a TIN rebuilt before the side jobs existed stays rebuilt
   if (c.investments.includes('deputy') && !c.jobsOnce.includes('tin_voice')) c.jobsOnce.push('tin_core', 'tin_servos', 'tin_voice');
   c.descentBest = Math.max(0, Math.round(num(raw.descentBest, 0)));

@@ -224,6 +224,11 @@ export const UPGRADES = {
   tungsten: { gun: 'longrifle', name: 'Tungsten cores', cost: 150, mod: { pierce: 3, damage: 30 }, desc: 'Lance rounds hit for 180 and pass through six targets.' },
   big_cell: { gun: 'pulse', name: 'Double cell', cost: 140, mod: { mag: 16 }, desc: 'The pulse carbine holds 40 charges.' },
   fork_coil: { gun: 'arc', name: 'Forked coil', cost: 170, mod: { chain: 2 }, desc: 'Arc caster lightning jumps to four more enemies.' },
+  // workshop mods, built from researched blueprints (see WORKSHOP): they change what a gun does
+  ricochet_sidearm: { gun: 'revolver', name: 'Ricochet chamber', cost: 110, blueprint: true, mod: { bounce: 1 }, desc: 'Sidearm rounds glance off one wall and keep going.' },
+  shock_shells: { gun: 'shotgun', name: 'Shock shells', cost: 120, blueprint: true, mod: { stun: 0.5 }, desc: 'Breacher pellets lock machines up for half a second.' },
+  breach_carbine: { gun: 'rifle', name: 'Penetrator rounds', cost: 120, blueprint: true, mod: { pierce: 1 }, desc: 'Carbine rounds go through the first target into the one behind it.' },
+  arc_rattler: { gun: 'smg', name: 'Arc coil', cost: 140, blueprint: true, mod: { chain: 1, chainRange: 140 }, desc: 'Every Rattler round arcs to one more enemy close by.' },
 };
 
 /** Effective stats of a gun after upgrades. */
@@ -234,7 +239,7 @@ export function gunStats(id, upgrades = []) {
     if (!up || up.gun !== id) continue;
     for (const [k, v] of Object.entries(up.mod)) {
       if (k === 'spreadMul') g.spread *= v;
-      else g[k] = +(g[k] + v).toFixed(3);
+      else g[k] = +((g[k] || 0) + v).toFixed(3);
     }
   }
   return g;
@@ -636,6 +641,11 @@ export const SHOPS = {
   telegraph: { name: 'Feed Terminal', keeper: 'Unit E-7, "Eli"', verb: 'Read the feed', sign: 'FEED' },
   hall: { name: 'Customs Hall', keeper: 'Marshal Ada Quill', verb: 'Talk to the marshal', sign: 'UNLISTED' },
   stable: { name: 'Freight Lift', keeper: 'Amos Keel', verb: 'Take the lift', sign: 'LIFT' },
+  // the deck's sections that open later (SECTIONS): spots inside the stalls above, no keeper of their own
+  trade: { name: 'Trading Post', keeper: 'Hattie Pruitt', verb: 'Trade contraband', sign: 'TRADING POST' },
+  workshop: { name: 'Workshop', keeper: 'Tess Shaw', verb: 'Use the workshop', sign: 'WORKSHOP' },
+  archive: { name: 'Archive', keeper: 'Unit E-7, "Eli"', verb: 'Open the archive', sign: 'ARCHIVE' },
+  network: { name: 'Resistance Network', keeper: 'Marshal Ada Quill', verb: 'Check the Network', sign: 'NETWORK' },
 };
 
 /** What people on the deck say. Keyed by role, then by how many chapters are done (last entry repeats). */
@@ -726,6 +736,8 @@ export const TELEGRAMS = {
   BOUNTY_CLAIMED: (d) => `${String(d.outlaw).toUpperCase()} IS DEAD // THE KIT IS HOME`,
   BOUNTY_SLAIN_UNCLAIMED: (d) => `${String(d.outlaw).toUpperCase()} IS DEAD // WHAT THEY CARRIED IS STILL OUT THERE`,
   INVESTED: (d) => `${String(d.name).toUpperCase()} // DONE // THE DECK IS GRATEFUL`,
+  SECTION_OPENED: (d) => `NEW ON MERCY DECK // ${String(d.name).toUpperCase()} // ${String(d.where).toUpperCase()}`,
+  INVESTIGATED: (d) => `ARCHIVE ENTRY OPENED // ${String(d.title).toUpperCase()}`,
 };
 
 /**
@@ -749,10 +761,15 @@ export const ASK = {
       'He came down for the shard. Directors never come down. That tells you how much he has left up there.',
     ] },
     { q: 'What happens after?', from: 4, a: 'After? The machines go quiet, the top floors starve politely, and we argue about who gets the good air. Call it a win.' },
+    // `seen`: asked once that contraband has come home; `section`: once that part of the deck is open
+    { q: 'What does the Network do with intel?', section: 'network', a: 'Reads it, copies it, and hides the copies in places WARDEN would never look, like paper. Then we use it to make your trips shorter.' },
+    { q: 'That WARDEN fragment I brought up?', seen: 'warden_core', a: 'It tried to send a message the moment you put it on my desk. Eli caught it. The message was your face.' },
   ],
   rider: [
     { q: 'How did you end up Unlisted?', a: 'I asked a Meridian auditor why my mother\'s pension went to a shell account. The registry deleted me before lunch. Efficient people.' },
     { q: 'What do you actually do?', a: 'I move things from where they are not wanted to where they are paid for. Sometimes that thing is a person. Usually it is you.' },
+    { q: 'Who buys what I bring up?', section: 'trade', a: 'Hattie fences it and Ada pretends not to know. Give the good pieces to us instead. We read them. We do not sell them.' },
+    { q: 'What is this thing from the Hollow?', seen: 'artifact', a: 'Do not put it near the bar. June says the bottles hum back. Whatever it is, it was never made, and it is not finished growing.' },
     { q: 'The courier who died?', from: 1, a: [
       'Teo. Nineteen. Ran faster than anyone I had. The machines were faster.',
       'His satchel came back. He did not. I put his name on the Wall myself; the engraver charges for lettering.',
@@ -778,11 +795,13 @@ export const ASK = {
       'I used to answer to Voss. Now I answer to whoever wins. I find it simplifies my mornings.',
     ] },
     { q: 'Would you sell me out?', a: 'Instantly, if the price were right. It never is. You are not worth very much yet. Take that as a compliment.' },
+    { q: 'Does Meridian want its things back?', seen: 'blueprint', a: 'A fabrication blueprint has gone missing from a secure line. I am to report any sightings. I am, as of now, looking firmly at the ceiling.' },
   ],
   undertaker: [
     { q: 'What is the Wall?', a: 'Every name the registry deleted, put back by hand. Somebody has to keep the books. Meridian stopped.' },
     { q: 'Who were the Calloway shift?', a: 'Forty people who dug the sublevels. They went down to seal a gate and the tower listed them as "reassigned". The plate is all they have.' },
     { q: 'Will my name go up?', a: 'Not while the clinic keeps dragging you back. Doc Merritt is very bad for business.' },
+    { q: 'What is the Run Archive?', a: 'Every trip you take, on a plate. The ones you came back from, and the ones the clinic carried you back from. Somebody should remember them, and you will not.' },
   ],
   townsfolk: [
     { q: 'How is the deck?', a: [
@@ -793,6 +812,8 @@ export const ASK = {
       'They say something under the floor is getting quieter. I did not know it was loud.',
     ] },
     { q: 'Seen anything strange?', a: 'A sentry unit walked past the lift yesterday, stopped, turned round and left. Like it forgot what it came for. Or remembered.' },
+    { q: 'What is that humming?', seen: 'artifact', a: 'You brought something up from the Hollow, did you not. My teeth have been aching since the lift came in. Put it somewhere I am not.' },
+    { q: 'Is the trading post new?', section: 'trade', a: 'Hattie put a sign up. Same crates, same Hattie, better prices for things nobody should own. The deck is moving up in the world.' },
   ],
 };
 
@@ -900,3 +921,110 @@ export const COMMS = {
     wave: ['Nell', 'They seal the rooms behind you. So kill everything. Simple.'],
   },
 };
+
+// ---- contraband, the deck's new sections, investigations, the Run Archive ----------------------------
+
+/**
+ * Contraband: named finds that are worth more than creds. A cache (more often a better one, and more often
+ * on an elite floor) sometimes holds one instead of its first find. It rides home in the cargo like any find
+ * (`bulk`), is lost if Rook goes down with it, and a chute sends it home safe. At home it goes to the stash
+ * (`c.stash`), not the till: sell it to Hattie (`sell` creds), give it to the Unlisted (`intel`, and their
+ * standing), or have it researched (see INVESTIGATIONS and WORKSHOP). `uses` says which of the three each
+ * one allows; `strata` where it turns up.
+ */
+export const CONTRABAND = {
+  memory: { name: 'Employee Memory Archive', bulk: 1, sell: 45, intel: 2, uses: ['sell', 'give', 'research'], strata: [0, 1, 2],
+    desc: 'A staff recorder, still warm. Seven years of someone\'s shifts, and what they saw on them.' },
+  warden_core: { name: 'WARDEN Core Fragment', bulk: 2, sell: 90, intel: 3, uses: ['sell', 'give', 'research'], strata: [1, 2],
+    desc: 'A sliver of WARDEN\'s own hardware. It is still trying to phone home.' },
+  blueprint: { name: 'Manufacturing Blueprint', bulk: 1, sell: 60, uses: ['sell', 'research'], strata: [0, 1],
+    desc: 'Fabrication plans on a company chip. Tess would know what to build from it.' },
+  artifact: { name: 'Hollow Artifact', bulk: 2, sell: 75, intel: 2, uses: ['sell', 'give', 'research'], strata: [2],
+    desc: 'Grown, not made. It hums at a pitch you feel in your teeth.' },
+  security: { name: 'Security Module', bulk: 2, sell: 55, intel: 2, uses: ['sell', 'give'], strata: [0, 1, 2],
+    desc: 'Door codes, patrol tables, camera keys for a whole block. Out of date by the week; useful until then.' },
+  manifest: { name: 'Intake Manifest', bulk: 1, sell: 35, intel: 3, uses: ['give', 'research'], strata: [1, 2],
+    desc: 'A printed list of names, stamped INTAKE. Nobody will buy it. Somebody should read it.' },
+  ledger_chip: { name: 'Black Ledger Chip', bulk: 1, sell: 80, intel: 1, uses: ['sell', 'give', 'research'], strata: [0, 1],
+    desc: 'Off-book accounts. Somebody upstairs has been skimming, and kept receipts.' },
+  cell: { name: 'Prototype Cell', bulk: 3, sell: 70, uses: ['sell', 'research'], strata: [1, 2],
+    desc: 'A power cell nobody has finished building. Heavy, and it ticks.' },
+};
+/** How often a cache holds contraband instead of its first find, by cache tier; elite floors multiply it. */
+export const CONTRABAND_DROP = { tier: [0.05, 0.12, 0.3], elite: 2.2, max: 0.6 };
+
+/**
+ * Mercy Deck's sections that open as the campaign goes on, each with a lit sign on the deck once open.
+ * trade: the first contraband home; workshop: the first blueprint researched; archive: the first memory
+ * archive researched; network: `intel` reaches the first Resistance Network threshold.
+ */
+export const SECTIONS = {
+  trade: { name: 'Trading Post', where: 'General Supply', sign: 'TRADING POST', opens: 'Bring contraband home.' },
+  workshop: { name: 'Workshop', where: 'the gun counter', sign: 'WORKSHOP', opens: 'Research a Manufacturing Blueprint.' },
+  archive: { name: 'Archive', where: 'the feed terminal', sign: 'ARCHIVE', opens: 'Research an Employee Memory Archive.' },
+  network: { name: 'Resistance Network', where: 'the customs hall', sign: 'NETWORK', opens: 'Give the Unlisted enough intel.' },
+};
+
+/**
+ * Workshop mods: Tess builds them from researched blueprints. They are gun upgrades (UPGRADES with
+ * `blueprint: true`) that change how a gun behaves rather than its numbers. Each Manufacturing Blueprint
+ * researched unlocks the next in this order; the Prototype Cell investigation unlocks `arc_rattler` directly.
+ */
+export const WORKSHOP = ['ricochet_sidearm', 'shock_shells', 'breach_carbine', 'arc_rattler'];
+
+/** What the Unlisted do with enough intel. Applied to every trip down through the route config. */
+export const NETWORK = {
+  safehouse: { intel: 3, name: 'Safehouse runners', desc: 'A safehouse door at every lift stop after the first, until you use it.' },
+  maps: { intel: 6, name: 'Stolen floor plans', desc: 'Every floor of every trip starts with its whole map.' },
+  relic: { intel: 10, name: 'A drop at the first stop', desc: 'Each trip starts with a relic the Network left at the lift.' },
+};
+
+/**
+ * Investigations: researching contraband opens an Archive entry, in this order for each kind (`needs`).
+ * `payoff`: log (the next intake record goes in the journal), reveal (that stratum's floors start mapped,
+ * for good), relic (a one-time relic on the next trip), scrub (WARDEN's file is wiped), cash, intel, mod (a
+ * workshop mod is unlocked).
+ */
+export const INVESTIGATIONS = {
+  calloway: { needs: 'memory', title: 'The Calloway roster', payoff: { log: true }, reward: 'An intake record for the journal.',
+    text: 'The recorder belonged to a shift supervisor on the Calloway crew. Most of it is safety briefings. The last hour is forty people breathing in the dark, and one of them counting the names back.' },
+  ninth_floor: { needs: 'memory', title: 'Maintenance plans, Site 9', payoff: { reveal: 1 }, reward: 'Every floor of Site 9 and the Works starts mapped.',
+    text: 'A maintenance tech walked every corridor of Site 9 with a recorder running, for insurance reasons. Eli has stitched the walk into a floor plan. Site 9 and the Works will not surprise you with their layout again.' },
+  warden_source: { needs: 'warden_core', title: 'How WARDEN remembers', payoff: { scrub: true, intel: 2 }, reward: "WARDEN's file on you is wiped, and the Unlisted learn how it files.",
+    text: 'The fragment carries a slice of WARDEN\'s filing system. Eli found your file in it and corrupted it with what he will only describe as "a strongly worded comma".' },
+  hum: { needs: 'artifact', title: 'What the Hollow hums', payoff: { relic: 'core_shard' }, reward: 'A core shard relic on your next trip down.',
+    text: 'Played back slowly, the hum is a pattern: the same one the cores use to talk to the machines. Tess has tuned a sliver of the artifact to it. Machines will feel it on your next trip down.' },
+  names: { needs: 'manifest', title: 'Names on the manifest', payoff: { log: true, intel: 1 }, reward: 'An intake record, and intel for the Unlisted.',
+    text: 'Three hundred and twelve names, sorted by headcount saving. Ada read every one out loud in the customs hall. It took most of the night. Nobody left.' },
+  black_ledger: { needs: 'ledger_chip', title: 'Where the money went', payoff: { cash: 150 }, reward: '¢150, once.',
+    text: 'A division head upstairs was skimming the intake budget into a dormant account. The account is not dormant any more. Eli calls it a refund.' },
+  prototype: { needs: 'cell', title: 'The unfinished cell', payoff: { mod: 'arc_rattler' }, reward: 'Workshop mod: arc coil for the Rattler.',
+    text: 'The cell was built to feed an arc weapon small enough to hold in one hand. Tess finished the job, then put it in the Rattler, because she is Tess.' },
+};
+
+/** The Registry block on the death screen. */
+export const REGISTRY = {
+  head: 'REGISTRY UPDATE',
+  lines: ['UNLISTED ENTITY // TERMINATED.', 'The entity has been removed from active records.', 'Recovered equipment has been reassigned.'],
+  foot: 'Doc Merritt would like the registry to know that the entity is on her table, and complaining.',
+};
+
+/**
+ * The Run Archive at the Wall: one line for every trip, from the first template that fits. `r` is the
+ * archive entry: outcome, st (stratum index, or -1), cleared, boss, chapters, systems, contraband (names
+ * brought home), lost (contraband lost with Rook).
+ */
+export const RUN_LINES = [
+  { test: (r) => r.outcome === 'died' && r.lost > 0, text: () => 'Went down with something WARDEN wanted back. WARDEN has it back.' },
+  { test: (r) => r.outcome === 'died' && r.chapters.length > 0, text: (r) => `Went down, but not before ${r.chapters[0]} was done.` },
+  { test: (r) => r.outcome === 'died' && r.cleared === 0, text: () => 'Went down on the first floor. The recovery crew did not hurry.' },
+  { test: (r) => r.outcome === 'died', text: (r) => `Went down ${r.cleared + 1} floors deep. The Wall did not get a new name.` },
+  { test: (r) => r.systems.includes('fabricator'), text: () => 'The production line never restarted.' },
+  { test: (r) => r.boss && r.st === 2, text: () => 'Came up from under the foundations. Nobody on the deck believed it.' },
+  { test: (r) => r.boss, text: () => 'The way down was held. It is not any more.' },
+  { test: (r) => r.systems.includes('relay'), text: () => 'Security below ran on emergency power for days.' },
+  { test: (r) => r.contraband.length > 0, text: (r) => `Came back with ${r.contraband[0]}${r.contraband.length > 1 ? ' and more' : ''}. Somebody upstairs is filling in a form about it.` },
+  { test: (r) => r.chapters.length > 0, text: (r) => `${r.chapters[0]}: done.` },
+  { test: (r) => r.outcome !== 'extracted', text: () => 'Turned back. Lived. Some trips are like that.' },
+  { test: () => true, text: (r) => `Rode back up with ${r.cleared} floor${r.cleared === 1 ? '' : 's'} cleared.` },
+];
