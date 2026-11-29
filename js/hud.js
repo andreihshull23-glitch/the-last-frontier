@@ -635,6 +635,16 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     ctx.fillStyle = '#b8402e'; ctx.fillRect(bx, by + 16, bw * clamp(boss.hp / boss.maxHp, 0, 1), 8);
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     for (const f of [1 / 3, 2 / 3]) ctx.fillRect(bx + bw * f - 1, by + 16, 2, 8);
+    // the boss's system: a shield over the bar while it holds, one pip per part still working, the phase
+    if (boss.phase) {
+      if (boss.shielded) { ctx.strokeStyle = boss.colour; ctx.lineWidth = 2; ctx.globalAlpha = 0.6 + Math.sin(performance.now() / 160) * 0.3; ctx.strokeRect(bx - 3, by + 13, bw + 6, 14); ctx.globalAlpha = 1; }
+      for (let k = 0; k < boss.total; k++) {
+        ctx.fillStyle = k < boss.live ? boss.colour : 'rgba(255,255,255,0.15)';
+        ctx.fillRect(bx + k * 14, by + 30, 10, 5);
+      }
+      label(ctx, boss.phase, bx + bw, by + 37, boss.colour, `700 10px ${FONT_MONO}`, 'right');
+      if (narrow) stackY += 12; else stackY = Math.max(stackY, by + 52);
+    }
   }
 
   if (s.extract.active) {
@@ -759,7 +769,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
         const k = 18, c = ov.ok ? '#3fe0ff' : 'rgba(150,160,190,0.7)';
         ctx.strokeStyle = c; ctx.lineWidth = 2;
         for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.beginPath(); ctx.moveTo(q.x + dx * k, q.y + dy * (k - 7)); ctx.lineTo(q.x + dx * k, q.y + dy * k); ctx.lineTo(q.x + dx * (k - 7), q.y + dy * k); ctx.stroke(); }
-        const what = { turret: 'TAKE TURRET', robot: 'TAKE CONTROL', shield: 'STRIP SHIELD', machine: 'SURGE', terminal: 'JAM REINFORCEMENTS', hatch: 'OPEN HATCH', junction: 'LOCAL BLACKOUT', checkpoint: 'SPOOF CHECKPOINT' }[ov.type];
+        const what = { turret: 'TAKE TURRET', robot: 'TAKE CONTROL', shield: 'STRIP SHIELD', machine: 'SURGE', terminal: 'JAM REINFORCEMENTS', hatch: 'OPEN HATCH', junction: 'LOCAL BLACKOUT', checkpoint: 'SPOOF CHECKPOINT', beacon: 'KILL BEACON', conduit: 'CUT CONDUIT', node: 'SEVER NODE' }[ov.type];
         label(ctx, `${what} ${ov.cost}`, q.x, q.y + k + 14, c, `700 10px ${FONT_MONO}`);
       }
     }

@@ -2,7 +2,7 @@
 // drifter walks in and open again when everything inside is dead (see
 // updateRooms in sim.js). Each floor has fights, a chest room, a shop, and a
 // boss room with the lift down.
-import { TILE, PX, MACRO, SOLID, BLOCKS_SHOT, ROCK, GROUND, LOOT_NAMES, DESCENT, GUNS, RELICS, ENEMIES, DEALS } from '../content.js';
+import { TILE, PX, MACRO, SOLID, BLOCKS_SHOT, ROCK, GROUND, LOOT_NAMES, DESCENT, GUNS, RELICS, ENEMIES, DEALS, BOSSES, relicPool } from '../content.js';
 import { makeRng } from '../rng.js';
 import { createLevel, skinRock, box, cyl, paint, reserve, addFlags, setTile, validateLevel, buildNav, floodFrom, tileCentre, place, WALL } from '../level.js';
 import { TM, pickSystems } from './common.js';
@@ -301,13 +301,31 @@ function build(spec, seed) {
     const f = rect(r);
     const wave = [{ kind: F.boss, x: P(f.X + f.W / 2), y: P(f.Z + f.D / 2 - 1), target: true }];
     for (let i = 0; i < 2; i++) { const at = spot(r); if (at) wave.push({ kind: kinds[0][0], x: at[0], y: at[1] }); }
+    // the boss's own system (see BOSSES): its parts spread round the room, away from the boss and the lift
+    const B = BOSSES[F.boss];
+    if (B) {
+      const taken = [[wave[0].x, wave[0].y], liftAt];
+      const far = () => {
+        let best = null, bd = -1;
+        for (let k = 0; k < 24; k++) {
+          const at = spot(r, 4);
+          if (!at) continue;
+          const d = Math.min(...taken.map(([x, y]) => Math.hypot(at[0] - x, at[1] - y)));
+          if (d > bd) { bd = d; best = at; }
+        }
+        if (best) taken.push(best);
+        return best;
+      };
+      for (let k = 0; k < B.count; k++) { const at = far(); if (at) L.items.push({ kind: 'infra', sys: B.sys, x: at[0], y: at[1], boss: true }); }
+      for (let k = 0; k < (B.turrets || 0); k++) { const at = far(); if (at) wave.push({ kind: 'turret', x: at[0], y: at[1], bossTurret: true }); }
+    }
     entry.waves.push(wave);
   }
 
   // ---- what there is to find -------------------------------------------------------------------
   const pool = (spec.pool || []).filter((g) => GUNS[g]);
   const gunFor = (maxTier) => { const c = pool.filter((g) => (GUNS[g].tier || 1) <= maxTier); return c.length ? c[rng.int(0, c.length - 1)] : null; };
-  const relicFor = (maxTier) => { const c = Object.keys(RELICS).filter((k) => RELICS[k].tier <= maxTier); return c[rng.int(0, c.length - 1)]; };
+  const relicFor = (maxTier) => { const c = relicPool().filter((k) => RELICS[k].tier <= maxTier); return c[rng.int(0, c.length - 1)]; };
   for (const r of rooms) {
     if (r.chest) {
       const [x, y] = r.chest;

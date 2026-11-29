@@ -12,7 +12,7 @@
 import {
   CHAPTERS, JOBS, GEAR, SUPPLIES, INVESTMENTS, TRAITS, PERKS, CLINIC_PRICE, GUNS, UPGRADES, AMMO, CARRY, ITEMS, SHOPS, TELEGRAMS,
   FIRST_NAMES, LAST_NAMES, BIOS, OUTLAW_FIRST, OUTLAW_NICK, OUTLAW_LAST, ENEMIES, DRIFTER_LOOKS, DESCENT, START_GUN, GUN_ORDER, HERO, LOGS, COMMS, SYSTEMS, WARDEN, ROUTE, RELICS, ATM,
-  CONTRABAND, CONTRABAND_DROP, SECTIONS, WORKSHOP, NETWORK, INVESTIGATIONS, RUN_LINES,
+  CONTRABAND, CONTRABAND_DROP, SECTIONS, WORKSHOP, NETWORK, INVESTIGATIONS, RUN_LINES, relicPool,
 } from './content.js';
 import { makeRng, mixSeed } from './rng.js';
 
@@ -561,7 +561,7 @@ export function beginRoute(c, st, seed) {
   route.relics = [...(c.boons || [])];
   c.boons = [];
   if (route.assist.includes('relic')) {
-    const pool = Object.keys(RELICS).filter((k) => RELICS[k].tier === 1 && !route.relics.includes(k));
+    const pool = relicPool().filter((k) => RELICS[k].tier === 1 && !route.relics.includes(k));
     if (pool.length) route.relics.push(pool[makeRng(mixSeed(seed, 0x7e11c)).int(0, pool.length - 1)]);
   }
   const sc = (c.scouted || []).find((x) => x.st === st);
@@ -612,7 +612,7 @@ export function routeFloor(c, route, option, carry = null) {
     // an elite floor's prize: a relic Rook does not have, carried down to this floor
     if (route.relicDue) {
       const have = new Set(config.carry.relics || []);
-      const pool = Object.keys(RELICS).filter((k) => !have.has(k));
+      const pool = relicPool().filter((k) => !have.has(k));
       if (pool.length) { const k = pool[makeRng(seed ^ 0x51ed).int(0, pool.length - 1)]; config.carry.relics = [...(config.carry.relics || []), k]; config.relicGift = k; }
       config.route.relicDue = false;
     }

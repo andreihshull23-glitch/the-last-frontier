@@ -8,6 +8,7 @@ import {
   RELICS, PULSE, JUMP, START_GUN, SYNERGIES, ELITES, DEALS, WARDEN, CARGO, SYSTEMS, OVERRIDE, OVERCLOCK,
   CONTRABAND, CONTRABAND_DROP,
   TOWER, ALERT, BLACKOUT,
+  RELIC_FX, TRAIT_FX, BOSSES, relicPool,
 } from './content.js';
 import { makeRng } from './rng.js';
 import { buildNav, nearestNav } from './level.js';
@@ -79,7 +80,7 @@ export function createSim(config, level) {
   const owned = carry ? Object.keys(carry.mags) : town ? GUN_ORDER.filter((g) => g === START_GUN || pool.includes(g)) : [START_GUN];
   const upgrades = config.armory?.upgrades || [];
   // a trip's first floor can start with relics: the Resistance Network's drop, an investigation's payoff
-  const relics = carry ? [...carry.relics] : [...new Set((config.startRelics || []).filter((r) => RELICS[r]))];
+  const relics = carry ? carry.relics.filter((r) => RELICS[r]) : [...new Set((config.startRelics || []).filter((r) => RELICS[r]))];
   const mods0 = runMods(relics);
   const mags = {};
   for (const g of owned) mags[g] = carry ? carry.mags[g] : Math.round(gunStats(g, upgrades).mag * mods0.mag);
@@ -127,6 +128,8 @@ export function createSim(config, level) {
     jamT: 0, jammed: [],
     // the living tower: this floor's readings (carried down a trip), its alert, and any blackout
     tower: towerStart(config, level), alert: 0, alertStage: 0, blackout: null,
+    // relic and plug-in timers (Relay capacitor, Ghost protocol, Kickback loop, Redline), and the boss's system
+    fx: { relay: 0, ghost: 0, kick: 0, redline: 0 }, bossSys: null,
     burned: 0,
     targetKilled: false,
     bountyKilled: false,
@@ -212,7 +215,8 @@ export function createSim(config, level) {
 function wrap(state, level) {
   const sim = { state, level, events: [], rng: makeRng(0), cache: buildCache(level) };
   sim.rng.state = state.rngState;
-  state.player.relics ||= [];
+  state.player.relics = (state.player.relics || []).filter((r) => RELICS[r]);   // a relic id this build no longer knows
+  state.fx ||= { relay: 0, ghost: 0, kick: 0, redline: 0 }; state.bossSys ??= null;
   // runs saved before WARDEN, cargo, the tower systems, Override and Overclock existed
   state.warden ||= { level: 0, focus: null, stats: { close: 0, mid: 0, long: 0, companion: 0, dodges: 0, pulses: 0, fightT: 0 } };
   state.sys ||= {}; state.secured ||= []; state.hazards ||= []; state.jammed ||= []; state.jamT ||= 0;
@@ -246,8 +250,10 @@ export function restoreSim(data, level) {
 
 // ------------------------------------------------------------------ the run: relics, guns, drops
 
-const BASE_MODS = { damage: 1, rate: 1, mag: 1, reload: 1, speed: 1, dodge: 1, armour: 1, coin: 1, luck: 1, robot: 1, berserk: 1, magnet: 0, lifesteal: 0, pierce: 0, bounce: 0, static: 0, pulses: 0, extra: 0, revive: 0, hack: 1, heat: 0, hackTime: 1, alertMul: 1 };
-const MULTIPLY = new Set(['damage', 'rate', 'mag', 'reload', 'speed', 'dodge', 'armour', 'coin', 'luck', 'robot', 'berserk', 'hack', 'hackTime', 'alertMul']);
+const BASE_MODS = { damage: 1, rate: 1, mag: 1, reload: 1, speed: 1, dodge: 1, armour: 1, coin: 1, luck: 1, robot: 1, berserk: 1, magnet: 0, lifesteal: 0, pierce: 0, bounce: 0, static: 0, pulses: 0, extra: 0, revive: 0, hack: 1, heat: 0, hackTime: 1, alertMul: 1,
+  // the relics that change how a run plays (see RELIC_FX), and the synergies of the three builds
+  relayCap: 0, burnout: 0, echoRelay: 0, cargo: 0, chute: 0, ghost: 0, darkSight: 0, severance: 0, sabotage: 0, darkGhost: 0, redline: 0, ocFree: 0, archive: 0, loot: 1 };
+const MULTIPLY = new Set(['damage', 'rate', 'mag', 'reload', 'speed', 'dodge', 'armour', 'coin', 'luck', 'robot', 'berserk', 'hack', 'hackTime', 'alertMul', 'loot']);
 /** Synergies the relics carried complete. */
 export const synergiesOf = (relics) => Object.keys(SYNERGIES).filter((id) => SYNERGIES[id].needs.every((r) => (relics || []).includes(r)));
 /** What the relics carried add up to, synergies included. */
@@ -317,7 +323,7 @@ function rollGun(sim, luck = 1) {
 }
 function rollRelic(sim, luck = 1) {
   const p = sim.state.player;
-  const pool = Object.keys(RELICS).filter((r) => !p.relics.includes(r));
+  const pool = relicPool().filter((r) => !p.relics.includes(r));
   return weighted(sim, pool, (r) => [0, 6, 3 * luck, 1.2 * luck][RELICS[r].tier || 1]);
 }
 /** Leave a gun or a relic on the ground to be picked up with the use key. `price` makes it a shop ware. */
@@ -369,6 +375,7 @@ function spawnWave(sim, room, st) {
   for (const sp of room.waves[st.wave]) {
     const e = addEnemy(sim, sp.kind, sp.x, sp.y, { target: Boolean(sp.target), facing: Math.atan2(p.y - sp.y, p.x - sp.x), warden: true });
     e.room = room.id;
+    if (sp.bossTurret) e.bossTurret = true;
     e.spawnT = 0.7 + sim.rng.next() * 0.25;
     if (sp.target) e.known = true;
     emit(sim, 'beam_in', { x: e.x, y: e.y, id: e.id });
@@ -417,6 +424,7 @@ function updateRooms(sim) {
         wardenAdapt(sim);
         seal(sim, r, true);
         spawnWave(sim, r, st);
+        if (r.role === 'boss') bossStart(sim, r);
         emit(sim, 'room_sealed', { id: r.id, boss: r.role === 'boss' });
         raiseAlert(sim, ALERT.gain.room);
         comms(sim, 'wave');
@@ -522,11 +530,11 @@ export function visionRadius(sim) {
   const n = darkness(sim);
   const ch = s.config.character;
   const extra = (ch.gear.includes('lantern') ? VISION.lantern : 0) + (ch.trait === 'nighteyes' ? VISION.nighteyes : 0);
-  return (VISION.day + (VISION.night - VISION.day) * n + extra * n) * (inBlackout(s, s.player.x, s.player.y) ? BLACKOUT.vision : 1);
+  return (VISION.day + (VISION.night - VISION.day) * n + extra * n) * (inBlackout(s, s.player.x, s.player.y) ? (sim.cache.mods?.darkSight ? RELIC_FX.darkSight.vision : BLACKOUT.vision) : 1);
 }
 
 export function haunted(sim) {
-  return sim.level.theme === 'hollow' || sim.state.carried.items.includes('shard');
+  return sim.level.theme === 'hollow' || sim.state.carried.items.includes('shard') || Boolean(sim.state.bossSys?.haunt);
 }
 
 const hasGear = (s, id) => s.config.character.gear.includes(id);
@@ -858,6 +866,7 @@ export function update(sim, dt, input = {}) {
   updateSystems(sim, dt);
   updateTower(sim, dt);
   updateRooms(sim);
+  updateBoss(sim, dt);
   updateWaves(sim);
   updateEcho(sim);
   updateEnemies(sim, dt);
@@ -1222,10 +1231,12 @@ function damagePlayer(sim, dmg, src, fromAngle = null) {
   if (s.phase !== 'playing' || s.mode === 'town') return;
   if (p.iframes > 0) {
     emit(sim, 'dodged', { x: p.x, y: p.y });
+    kickback(sim);
     return;
   }
   const md = sim.cache.mods;
-  const amount = Math.max(1, Math.round(dmg * (hasGear(s, 'duster') ? 0.8 : 1) * md.armour * (s.dealHurt || 1) * (p.crash > 0 ? OVERCLOCK.crashMod.hurt : 1)));
+  const crashHurt = p.crash > 0 ? (md.burnout ? RELIC_FX.burnout.hurt : OVERCLOCK.crashMod.hurt) : 1;
+  const amount = Math.max(1, Math.round(dmg * (hasGear(s, 'duster') ? 0.8 : 1) * md.armour * (s.dealHurt || 1) * crashHurt));
   gainHack(sim, amount * OVERRIDE.gain.hurt);
   p.hp = Math.max(0, p.hp - amount);
   p.hurtT = 0.3;
@@ -1351,7 +1362,7 @@ function completeInteract(sim, it) {
     return;
   }
   if (it.kind === 'cache') {
-    const mult = (s.config.character.trait === 'scavenger' ? 1.3 : 1) * (s.lootMul || 1) * (s.config.lootBonus || 1);
+    const mult = (s.config.character.trait === 'scavenger' ? 1.3 : 1) * (s.lootMul || 1) * (s.config.lootBonus || 1) * (sim.cache.mods.loot || 1);
     const found = it.loot.map((l) => { const value = Math.round(l.value * mult); return { name: l.name, value, bulk: CARGO.bulkOf(value) }; });
     // contraband: sometimes a cache holds something worth more than creds, in place of its first find
     const C = s.config.contraband;
@@ -1701,6 +1712,7 @@ function updateEnemy(sim, e, dt) {
   e.hitT = Math.max(0, e.hitT - dt);
   if (def.ai === 'none') return;
   if (e.spawnT > 0) { e.spawnT -= dt; return; } // still arriving
+  if (e.bossTurret && inBlackout(s, e.x, e.y) && !(e.hackT > 0)) { wildTurret(sim, e, def, dt); return; }
   if (e.elite === 'hardened' && e.stunT > 0.4) e.stunT = 0.4;
   if (e.hackT > 0) { updateHacked(sim, e, def, dt); return; }
   if (e.stunT > 0) { // a machine locked up by lightning or a dead relay
@@ -1806,6 +1818,11 @@ function updateEnemy(sim, e, dt) {
         e.atk.phase = 'cooldown'; e.atk.t = hitWall ? w.cooldown + 0.7 : w.cooldown;
         e.vx *= 0.2; e.vy *= 0.2;
         if (hitWall) emit(sim, 'stagger', { x: e.x, y: e.y });
+        if (hitWall && e.wallStun) {   // the frenzied Saint: a charge into a wall leaves it open
+          e.stunT = e.wallStun;
+          emit(sim, 'boss_stunned', { id: e.id, x: e.x, y: e.y, t: e.wallStun });
+          emit(sim, 'toast', { text: 'The Saint hits the wall and goes down. Now.', tone: 'good' });
+        }
       }
       return;
     }
@@ -1854,7 +1871,7 @@ function strafe(sim, e, dx, dy, d, dt) {
 
 function beginWindup(sim, e, w, angle, move = 0) {
   e.atk.phase = 'windup';
-  e.atk.t = w.windup;
+  e.atk.t = w.windup * (e.frenzy || 1);   // a frenzied boss (the Saint without its beacon) winds up faster
   e.atk.angle = angle;
   e.atk.move = move;
   e.atk.w = w.kind;
@@ -1992,6 +2009,7 @@ function releaseAttack(sim, e, def, w) {
   const atk = e.atk;
   atk.phase = 'cooldown';
   atk.t = w.cooldown;
+  if (e.blindAim) atk.angle += sim.rng.range(-e.blindAim, e.blindAim);   // the Overseer in a blackout fires blind
   switch (w.kind) {
     case 'shotgun':
       if (w.burst) { atk.phase = 'burst'; atk.shots = w.burst; atk.t = 0; return; }
@@ -2113,6 +2131,7 @@ function damageEnemy(sim, e, dmg, ang, stagger = false, byId = 0) {
     return;
   }
   if (e.link) dmg *= TOWER.link.armour;   // a support unit's link soaks some of it
+  if (s.bossSys && s.bossSys.id === e.id) dmg *= bossDamageMul(sim, e);
   if (e.shieldMax) e.shieldHurtT = s.t;
   if (e.shield > 0) {
     const soak = Math.min(e.shield, dmg);
@@ -2150,7 +2169,11 @@ function killEnemy(sim, e, ang) {
   e.dead = true;
   e.hp = 0;
   s.kills += 1;
-  if (def.role === 'support') for (const o of s.enemies) if (o.link === e.id) o.link = 0;
+  if (def.role === 'support') severLinks(sim, e);
+  if (p.oc > 0 && sim.cache.mods.redline && s.fx.redline < RELIC_FX.redline.cap) {   // Redline: kills keep the overclock going
+    const add = Math.min(RELIC_FX.redline.extend, RELIC_FX.redline.cap - s.fx.redline);
+    p.oc += add; s.fx.redline += add;
+  }
   gainHack(sim, e.elite ? OVERRIDE.gain.elite : OVERRIDE.gain.kill);
   s.corpses.push({ x: e.x, y: e.y, kind: e.kind, a: ang, t: s.t, facing: e.facing });
   if (s.corpses.length > 40) s.corpses.shift();
@@ -2291,9 +2314,11 @@ function bulletHits(sim, b, x0, y0, x1, y1) {
         const ang = Math.atan2(b.vy, b.vx);
         if (e.spawnT > 0) continue;
         if (b.explode) { burst(sim, b); return true; }
-        const dealt = b.owner === 'echo' ? ECHO.toEnemy : b.damage * boost * (robot ? b.robotMul * md.robot : 1) * (b.pellet && s.player.oc > 0 ? OVERCLOCK.boost.pellet : 1);
+        const echo = b.owner === 'echo';
+        const dealt = echo ? ECHO.toEnemy * (md.archive ? RELIC_FX.archive.damage : 1) : b.damage * boost * (robot ? b.robotMul * md.robot : 1) * (b.pellet && s.player.oc > 0 ? OVERCLOCK.boost.pellet : 1) * (s.player.oc > 0 && md.burnout ? RELIC_FX.burnout.boost : 1);
         if (b.owner === 'player') noteHit(sim, b, e, dealt);
-        damageEnemy(sim, e, dealt, ang, b.stagger);
+        damageEnemy(sim, e, dealt, ang, b.stagger || (echo && md.echoRelay > 0));
+        if (echo) echoLanded(sim, e);
         if (b.stun && robot && !e.dead && !ENEMIES[e.kind].boss) e.stunT = Math.max(e.stunT || 0, b.stun);
         if (b.chain) { // lightning jumps to the nearest enemies in reach, at 60% strength
           let from = e;
@@ -2319,6 +2344,7 @@ function bulletHits(sim, b, x0, y0, x1, y1) {
       }
     }
   }
+  if (b.owner === 'echo' && echoHitsNode(sim, b, x0, y0, x1, y1)) return true;
   if (b.owner === 'enemy' && b.src?.faction) {
     for (const o of s.enemies) {
       if (o.dead || o.spawnT > 0 || o.id === b.src.id || o.hackT > 0) continue;
@@ -2332,7 +2358,7 @@ function bulletHits(sim, b, x0, y0, x1, y1) {
     const p = s.player;
     if (!(b.ground && p.jumpT > 0) && segCircle(x0, y0, x1, y1, p.x, p.y, b.big ? p.r + 4 : p.r)) {
       if (p.iframes > 0) {
-        if (!b.grazed) { b.grazed = true; emit(sim, 'dodged', { x: p.x, y: p.y }); }
+        if (!b.grazed) { b.grazed = true; emit(sim, 'dodged', { x: p.x, y: p.y }); kickback(sim); }
         return false;
       }
       damagePlayer(sim, b.owner === 'echo' ? ECHO.toPlayer : b.damage, b.owner === 'echo' ? { kind: 'echo' } : b.src, Math.atan2(-b.vy, -b.vx));
@@ -2560,6 +2586,7 @@ function updateSight(sim, dt) {
     const d = Math.hypot(e.x - p.x, e.y - p.y);
     e.spotted = (spy && d < 1440) || (d < R && hasLOS(sim, p.x, p.y, e.x, e.y));
     if (e.spotted && (e.target || e.kind === 'bounty')) e.known = true;
+    if (!e.spotted && s.blackout && sim.cache.mods.darkSight && inBlackout(s, e.x, e.y)) e.spotted = true;   // Dark-adapted optics
   }
 }
 
@@ -2672,7 +2699,7 @@ export function abandon(sim) {
 
 const itemBulk = (k) => ITEMS[k]?.bulk ?? (ITEMS[k]?.heavy ? 4 : 1);
 /** How much Rook can take home. */
-export const cargoCap = (s) => CARGO.capacity + (s.config.character.gear.includes('bandolier') ? CARGO.rig : 0);
+export const cargoCap = (s) => CARGO.capacity + (s.config.character.gear.includes('bandolier') ? CARGO.rig : 0) + runMods(s.player.relics).cargo;
 /** What Rook is carrying: finds plus job items. Guns and relics in use weigh nothing until salvaged at the lift. */
 export const cargoLoad = (s) => s.carried.loot.reduce((a, l) => a + (l.bulk ?? 1), 0) + s.carried.items.reduce((a, k) => a + itemBulk(k), 0);
 
@@ -2689,7 +2716,7 @@ function cargoManifest(sim) {
     if (g === START_GUN) continue;
     offer.push({ name: `Salvage: ${GUNS[g].name}`, value: CARGO.salvage.gun[GUNS[g].tier || 1], bulk: CARGO.salvage.gunBulk, salvage: true });
   }
-  for (const r of p.relics) offer.push({ name: `Salvage: ${RELICS[r].name}`, value: CARGO.salvage.relic[RELICS[r].tier || 1], bulk: CARGO.salvage.relicBulk, salvage: true });
+  for (const r of p.relics.filter((k) => RELICS[k])) offer.push({ name: `Salvage: ${RELICS[r].name}`, value: CARGO.salvage.relic[RELICS[r].tier || 1], bulk: CARGO.salvage.relicBulk, salvage: true });
   let room = Math.max(0, cap - reserved);
   const order = offer.map((o, i) => i).sort((a, b) => offer[b].value / offer[b].bulk - offer[a].value / offer[a].bulk || a - b);
   for (const i of order) if (offer[i].bulk <= room) { offer[i].take = true; room -= offer[i].bulk; }
@@ -2808,7 +2835,9 @@ function updateSystems(sim, dt) {
 function useSystem(sim, it) {
   const s = sim.state, p = s.player;
   const toast = (text, tone = 'warn', long = true) => emit(sim, 'toast', { text, tone, long });
+  if (DISRUPT.has(it.sys)) systemDisrupted(sim, it.sys);
   switch (it.sys) {
+    case 'beacon': case 'conduit': case 'node': bossPartDown(sim, it, 'hand'); break;
     case 'relay': {
       s.sys.relay = true;
       shiftTower(sim, TOWER.shifts.relay);
@@ -2868,7 +2897,7 @@ function useSystem(sim, it) {
     case 'checkpoint': breachCheckpoint(sim, it, false); break;
     case 'chute': {
       const order = s.carried.loot.map((l, i) => i).sort((a, b) => s.carried.loot[b].value / (s.carried.loot[b].bulk ?? 1) - s.carried.loot[a].value / (s.carried.loot[a].bulk ?? 1) || a - b);
-      let room = CARGO.chute;
+      let room = CARGO.chute + sim.cache.mods.chute;
       const send = new Set();
       for (const i of order) { const b = s.carried.loot[i].bulk ?? 1; if (b <= room) { send.add(i); room -= b; } }
       if (!send.size) { it.done = false; toast('Nothing to send. The chute takes finds from caches.', 'muted', false); return; }
@@ -2902,9 +2931,10 @@ function openHatch(sim, it) {
 function overrideTarget(sim) {
   const s = sim.state, p = s.player;
   let best = null, score = Infinity;
+  const reach = s.config.character.trait === 'jtap' ? TRAIT_FX.jtap.reach : 1;
   const consider = (x, y, what) => {
     const d = Math.hypot(x - p.x, y - p.y);
-    if (d > OVERRIDE.range) return;
+    if (d > OVERRIDE.range * (what.it ? reach : 1)) return;
     const off = Math.abs(angleDiff(p.aim, Math.atan2(y - p.y, x - p.x)));
     if (off > OVERRIDE.cone + 30 / Math.max(30, d)) return;
     if (!hasLOS(sim, p.x, p.y, x, y, BLOCKS_SHOT)) return;
@@ -2984,8 +3014,10 @@ function useOverride(sim) {
     case 'hatch': openHatch(sim, t.it); break;
     case 'junction': t.it.surged = true; startBlackout(sim, 'partial', t.it.x, t.it.y); break;
     case 'checkpoint': breachCheckpoint(sim, t.it, true); break;
+    case 'beacon': case 'conduit': case 'node': bossPartDown(sim, t.it, 'override'); break;
     default: break;
   }
+  if (t.it) systemDisrupted(sim, t.it.sys);
   emit(sim, 'hacked', { type: t.type, id: t.e?.id ?? null, x: at.x, y: at.y });
 }
 
@@ -3022,10 +3054,12 @@ function updateHacked(sim, e, def, dt) {
 function updateOverclock(sim, dt, input) {
   const s = sim.state, p = s.player, md = sim.cache.mods;
   if (p.oc > 0) {
+    const was = p.oc;
     p.oc -= dt;
+    if (was > OVERCLOCK.warn && p.oc <= OVERCLOCK.warn && p.oc > 0) emit(sim, 'overclock_warn', { t: p.oc });
     if (p.oc <= 0) {
       p.oc = 0;
-      p.crash = OVERCLOCK.crash * (md.heat ? 0.5 : 1);
+      p.crash = OVERCLOCK.crash * (md.heat ? 0.5 : 1) * (md.burnout ? RELIC_FX.burnout.crash : 1) * (s.config.character.trait === 'kickback' ? TRAIT_FX.kickback.crash : 1);
       emit(sim, 'overclock_end', { x: p.x, y: p.y });
       emit(sim, 'toast', { text: 'SYSTEM CRASH. Implants rebooting: slow, soft, and no override.', tone: 'bad' });
     }
@@ -3037,7 +3071,8 @@ function updateOverclock(sim, dt, input) {
   if (p.oc > 0 || p.crash > 0) return;
   if (p.hack < OVERCLOCK.cost) { emit(sim, 'toast', { text: `Overclocking takes ${OVERCLOCK.cost} override charge. You have ${Math.floor(p.hack)}.`, tone: 'muted' }); emit(sim, 'hack_fail', {}); return; }
   p.hack -= OVERCLOCK.cost;
-  p.oc = OVERCLOCK.time + (md.heat ? 2 : 0);
+  p.oc = OVERCLOCK.time + (md.heat ? 2 : 0) + (md.burnout ? RELIC_FX.burnout.time : 0);
+  s.fx.redline = 0;
   p.stamina = PLAYER.stamina;
   emit(sim, 'overclock', { x: p.x, y: p.y });
   emit(sim, 'toast', { text: 'OVERCLOCK. Faster hands, faster feet, harder hits. It will cost you.', tone: 'story' });
@@ -3109,7 +3144,12 @@ export function bossState(sim) {
   if (!s.boss) return null;
   const e = s.enemies.find((q) => q.id === s.boss);
   if (!e || !HOT[e.state]) return null;
-  return { name: ENEMIES[e.kind].title || 'Target', hp: e.hp, maxHp: e.maxHp };
+  const S = s.bossSys && s.bossSys.id === e.id && !s.bossSys.over ? s.bossSys : null, B = S ? BOSSES[S.kind] : null;
+  if (!B) return { name: ENEMIES[e.kind].title || 'Target', hp: e.hp, maxHp: e.maxHp };
+  const total = S.parts.length, live = bossParts(sim).length;
+  const shielded = S.kind === 'overseer' && bossShielded(sim);
+  const phase = (S.kind === 'overseer' && live && !shielded ? 'SHIELD OFF · NO POWER' : B.phases[Math.min(B.phases.length - 1, B.count - live)]) + (S.blind ? ' · BLIND' : '');
+  return { name: B.title || ENEMIES[e.kind].title || 'Target', hp: e.hp, maxHp: e.maxHp, phase, colour: B.colour, live, total, sys: SYSTEMS[B.sys]?.label, shielded };
 }
 
 // ------------------------------------------------------------------ the living tower: readings, alert, blackout, support links
@@ -3176,8 +3216,14 @@ export function alertStage(a) {
 export function raiseAlert(sim, n) {
   const s = sim.state;
   if (s.mode === 'town' || !(n > 0)) return;
-  s.alert = clamp((s.alert || 0) + n * (sim.cache.mods?.alertMul ?? 1), 0, 100);
+  s.alert = clamp((s.alert || 0) + n * alertGain(sim), 0, 100);
   alertCheck(sim);
+}
+/** How hard the alert rises: the `alertMul` mod, Ghost protocol after a system is worked, Lights out in the dark. */
+function alertGain(sim) {
+  const s = sim.state, md = sim.cache.mods || {};
+  if (md.darkGhost && inBlackout(s, s.player.x, s.player.y)) return 0;
+  return (md.alertMul ?? 1) * (md.ghost && s.fx?.ghost > 0 ? RELIC_FX.ghost.mul : 1);
 }
 /** The hook for anything that calms the tower down. */
 export function lowerAlert(sim, n) {
@@ -3302,7 +3348,7 @@ function powerMachines(sim) {
   const s = sim.state, low = towerLow(s, 'power');
   for (const e of s.enemies) {
     const def = ENEMIES[e.kind];
-    if (e.dead || !def.rooted || !def.robot || e.hackT > 0) continue;
+    if (e.dead || !def.rooted || !def.robot || e.hackT > 0 || e.bossTurret) continue;   // the Overseer's turrets run on its own power
     const off = low || inBlackout(s, e.x, e.y);
     if (off && !e.offline) { e.offline = true; e.powerOff = true; e.stunT = 1e6; }
     else if (!off && e.powerOff) { e.offline = false; e.powerOff = false; e.stunT = 0; }
@@ -3352,7 +3398,8 @@ function breachCheckpoint(sim, it, spoof) {
 /** Per step: the alert's slow rise, sealed exits, the blackout's clock, turrets and links a few times a second. */
 function updateTower(sim, dt) {
   const s = sim.state;
-  s.alert = clamp((s.alert || 0) + ALERT.rise * dt * (sim.cache.mods?.alertMul ?? 1), 0, 100);
+  s.alert = clamp((s.alert || 0) + ALERT.rise * dt * alertGain(sim), 0, 100);
+  for (const k of ['relay', 'ghost', 'kick']) if (s.fx[k] > 0) s.fx[k] = Math.max(0, s.fx[k] - dt);
   if (s.warned.night) s.alert = Math.max(s.alert, ALERT.gain.lockdown);   // the lockdown holds it at HIGH
   alertCheck(sim);
   for (const it of s.interactables) {
@@ -3368,20 +3415,29 @@ function updateTower(sim, dt) {
   updateLinks(sim);
 }
 
-const OVERRIDE_TYPE = { terminal: 'terminal', generator: 'machine', fabricator: 'machine', hatch: 'hatch', junction: 'junction', checkpoint: 'checkpoint' };
+const OVERRIDE_TYPE = { terminal: 'terminal', generator: 'machine', fabricator: 'machine', hatch: 'hatch', junction: 'junction', checkpoint: 'checkpoint', beacon: 'beacon', conduit: 'conduit', node: 'node' };
 const overrideType = (it) => OVERRIDE_TYPE[it.sys] || null;
 /** What an override costs: the relics' `hack`, and a third off with the network down. */
 function overrideCost(sim, type) {
-  return Math.round(OVERRIDE.cost[type] * sim.cache.mods.hack * (networkDown(sim.state) ? TOWER.network.discount : 1));
+  const s = sim.state, md = sim.cache.mods;
+  if (md.ocFree && s.player.oc > 0) return 0;   // Short circuit: free while overclocked
+  const infra = INFRA_TYPES.has(type);
+  return Math.round(OVERRIDE.cost[type] * md.hack * (networkDown(s) ? TOWER.network.discount : 1)
+    * (md.relayCap && s.fx?.relay > 0 ? RELIC_FX.relayCap.cost : 1)
+    * (infra && s.config.character.trait === 'jtap' ? TRAIT_FX.jtap.cost : 1));
 }
+/** Override types that are tower systems (as opposed to machines and shields): the junction tap's business. */
+const INFRA_TYPES = new Set(['terminal', 'machine', 'hatch', 'junction', 'checkpoint', 'beacon', 'conduit', 'node']);
 
-const POWERED = new Set(['relay', 'terminal', 'junction', 'checkpoint', 'chute', 'fabricator']);
-const NETWORKED = new Set(['relay', 'terminal', 'junction']);
+const POWERED = new Set(['relay', 'terminal', 'junction', 'checkpoint', 'chute', 'fabricator', 'conduit']);
+const NETWORKED = new Set(['relay', 'terminal', 'junction', 'conduit']);
 /** A tower object's status, in the tower's colours: connected, restricted, manual, corrupted, offline. */
 export function infraStatus(sim, it) {
   const s = sim.state;
   let k;
   if (it.done || (it.surged && it.sys !== 'junction') || (POWERED.has(it.sys) && inBlackout(s, it.x, it.y))) k = 'offline';
+  else if (it.sys === 'node') k = 'corrupted';
+  else if (it.sys === 'beacon') k = 'restricted';
   else if (towerHigh(s, 'hollow') && it.sys !== 'chute') k = 'corrupted';
   else if (it.sys === 'checkpoint' || it.sys === 'hatch') k = 'restricted';
   else if (NETWORKED.has(it.sys) && !networkDown(s)) k = 'connected';
@@ -3425,5 +3481,182 @@ export function towerState(sim) {
   else if (towerHigh(s, 'production')) tags.push({ text: 'PRODUCTION HIGH', colour: St.restricted.colour });
   if (towerHigh(s, 'hollow')) tags.push({ text: 'HOLLOW', colour: St.corrupted.colour });
   const stage = alertStage(s.alert || 0);
-  return { values, alert: s.alert || 0, stage, S: ALERT.stages[stage], blackout: B, tags, dark: inBlackout(s, p.x, p.y), extractTime: extractTime(s) };
+  return { values, alert: s.alert || 0, stage, S: ALERT.stages[stage], blackout: B, tags, dark: inBlackout(s, p.x, p.y) && !sim.cache.mods.darkSight, extractTime: extractTime(s) };
+}
+
+// ------------------------------------------------------------------ relics that change the play, and the stratum bosses' systems
+// See RELIC_FX, TRAIT_FX and BOSSES in content.js. `echoRelay` is a mod flag the echo can read.
+
+/** Systems whose use counts as disrupting the tower (Relay capacitor, Ghost protocol, the Saboteur). */
+const DISRUPT = new Set(['relay', 'generator', 'fabricator', 'hatch', 'junction', 'checkpoint', 'terminal', 'beacon', 'conduit', 'node']);
+/** A tower system was worked or overridden: start the timers the relics run on. */
+function systemDisrupted(sim, sys) {
+  const s = sim.state, md = sim.cache.mods;
+  if (md.relayCap) s.fx.relay = RELIC_FX.relayCap.time;
+  if (md.ghost) s.fx.ghost = RELIC_FX.ghost.time;
+  if (md.sabotage) { gainHack(sim, RELIC_FX.sabotage.charge); lowerAlert(sim, RELIC_FX.sabotage.lower); }
+  if (md.relayCap || md.ghost || md.sabotage) emit(sim, 'relic_fx', { what: 'disrupt', sys });
+}
+/** Kickback loop: a hit dodged gives the stamina back and some override charge (not more than twice a second). */
+function kickback(sim) {
+  const s = sim.state, p = s.player;
+  if (s.config.character.trait !== 'kickback' || s.mode === 'town' || s.fx.kick > 0) return;
+  s.fx.kick = TRAIT_FX.kickback.every;
+  p.stamina = Math.min(PLAYER.stamina, p.stamina + PLAYER.dodgeCost);
+  gainHack(sim, TRAIT_FX.kickback.charge);
+  emit(sim, 'kickback', { x: p.x, y: p.y });
+}
+/** A support unit died: its links drop, and with the Severance hook the linked units seize up. */
+function severLinks(sim, sup) {
+  const s = sim.state, linked = s.enemies.filter((o) => o.link === sup.id && !o.dead);
+  for (const o of linked) o.link = 0;
+  if (!sim.cache.mods.severance || !linked.length) return;
+  for (const o of linked) {
+    if (!ENEMIES[o.kind].boss) o.stunT = Math.max(o.stunT || 0, RELIC_FX.severance.stun);
+    emit(sim, 'arc', { x0: sup.x, y0: sup.y, x1: o.x, y1: o.y });
+  }
+  gainHack(sim, RELIC_FX.severance.charge);
+  emit(sim, 'severed', { x: sup.x, y: sup.y, count: linked.length });
+}
+/** One of the echo's replayed shots landed: the Echo relay staggers, the Archivist banks charge. */
+function echoLanded(sim, e) {
+  const md = sim.cache.mods;
+  if (md.echoRelay && !e.dead && !ENEMIES[e.kind].boss) e.stunT = Math.max(e.stunT || 0, RELIC_FX.echoRelay.stun);
+  if (md.archive) gainHack(sim, RELIC_FX.archive.charge);
+}
+/** The echo's shots cut the Warden's Hollow nodes (Rook's own do not). */
+function echoHitsNode(sim, b, x0, y0, x1, y1) {
+  const S = sim.state.bossSys;
+  if (!S || S.over || !BOSSES[S.kind].haunt) return false;
+  for (const it of bossParts(sim)) {
+    if (!segCircle(x0, y0, x1, y1, it.x, it.y, 18)) continue;
+    it.hp = (it.hp ?? BOSSES[S.kind].hp) - ECHO.toEnemy * (sim.cache.mods.archive ? RELIC_FX.archive.damage : 1);
+    emit(sim, 'node_hit', { x: it.x, y: it.y, id: it.id });
+    if (it.hp <= 0) bossPartDown(sim, it, 'echo');
+    return true;
+  }
+  return false;
+}
+/** The Overseer's turrets in a blackout: blind, and firing at nothing in particular. */
+function wildTurret(sim, e, def, dt) {
+  e.wildT = (e.wildT ?? 0) - dt;
+  if (e.wildT > 0) return;
+  e.wildT = BOSSES.overseer.wild;
+  const w = WEAPONS[def.weapon] || WEAPONS.e_rifle;
+  const a = sim.rng.range(0, TAU);
+  e.facing = a;
+  for (let k = -1; k <= 1; k++) fireEnemyBullet(sim, e, w, a + k * 0.25);
+  emit(sim, 'enemy_shot', { x: e.x, y: e.y, angle: a, weapon: w.kind, id: e.id });
+}
+
+/** The boss's system parts that are still working. */
+function bossParts(sim) {
+  const S = sim.state.bossSys;
+  if (!S) return [];
+  return sim.state.interactables.filter((it) => S.parts.includes(it.id) && !it.done);
+}
+/** The Overseer's shield holds while a conduit is live and powered. */
+function bossShielded(sim) {
+  const s = sim.state;
+  return bossParts(sim).some((it) => !inBlackout(s, it.x, it.y));
+}
+/** What the boss's system does to the damage it takes. */
+function bossDamageMul(sim, e) {
+  const s = sim.state, S = s.bossSys, B = BOSSES[S.kind];
+  if (S.over) return 1;
+  if (S.kind === 'overseer' && bossShielded(sim)) {
+    if (s.t - (S.shieldFxT ?? -9) > 0.25) { S.shieldFxT = s.t; emit(sim, 'shield_hit', { x: e.x, y: e.y, id: e.id, broke: false, boss: true }); }
+    return B.shield;
+  }
+  if (S.kind === 'brute' && e.stunT > 0 && S.down > 0) return B.stunned;
+  if (S.kind === 'warden' && !bossParts(sim).length) return B.exposed;
+  return 1;
+}
+/** The boss room seals: find the boss and its system, and say what to do about it. */
+function bossStart(sim, room) {
+  const s = sim.state;
+  const e = s.enemies.find((q) => !q.dead && q.room === room.id && q.target && BOSSES[q.kind]);
+  if (!e) return;
+  const B = BOSSES[e.kind];
+  const inside = (it) => it.x >= room.x0 && it.x <= room.x1 && it.y >= room.y0 && it.y <= room.y1;
+  const parts = s.interactables.filter((it) => it.kind === 'infra' && it.sys === B.sys && inside(it)).map((it) => it.id);
+  s.boss = e.id;
+  s.bossSys = { kind: e.kind, id: e.id, room: room.id, parts, down: parts.filter((id) => s.interactables.find((i) => i.id === id)?.done).length, callT: B.call ? B.call.every * 0.6 : 0, tetherT: 0, blind: false, haunt: Boolean(B.haunt), over: false };
+  for (const id of parts) { const it = s.interactables.find((i) => i.id === id); it.known = it.seen = true; if (B.hp) it.hp = B.hp; }
+  emit(sim, 'boss_system', { kind: e.kind, sys: B.sys, count: parts.length, phase: 0 });
+  emit(sim, 'toast', { text: B.lines.start, tone: 'warden', long: true });
+}
+/** Per step during a boss fight: the beacon's calls, the blackout's blindness, the nodes' healing, the tethers. */
+function updateBoss(sim, dt) {
+  const s = sim.state, S = s.bossSys;
+  if (!S || S.over) return;
+  const e = s.enemies.find((q) => q.id === S.id && !q.dead);
+  if (!e) { bossEnd(sim); return; }
+  if (e.spawnT > 0) return;
+  const B = BOSSES[S.kind], live = bossParts(sim), p = s.player;
+  if (S.kind === 'brute' && live.length) {
+    S.callT -= dt;
+    if (S.callT <= 0) {
+      S.callT = B.call.every;
+      const at = live[0];
+      for (let k = 0, tries = 0; k < B.call.n && tries < 30; tries++) {
+        const a = sim.rng.range(0, TAU), d = sim.rng.range(60, 150);
+        const ti = navIdx(sim, at.x + Math.cos(a) * d, at.y + Math.sin(a) * d);
+        if (ti < 0) continue;
+        const q = addEnemy(sim, B.call.kinds[k % B.call.kinds.length], (ti % sim.cache.w) * TS + TS / 2, Math.floor(ti / sim.cache.w) * TS + TS / 2, { noElite: true });
+        q.room = S.room; q.spawnT = 0.8;
+        alertEnemy(sim, q, p.x, p.y, false);
+        emit(sim, 'beam_in', { x: q.x, y: q.y, id: q.id });
+        k++;
+      }
+      raiseAlert(sim, B.call.alert);
+      s.lights.push({ x: at.x, y: at.y, kind: 'flare', r: 320, t: 3 });
+      emit(sim, 'flare', { x: at.x, y: at.y, boss: true });
+      emit(sim, 'toast', { text: 'The beacon flares. More Saints come over the barricade.', tone: 'bad' });
+    }
+  }
+  if (S.kind === 'overseer') {
+    const blind = inBlackout(s, e.x, e.y);
+    if (blind !== S.blind) {
+      S.blind = blind;
+      e.blindAim = blind ? B.blind : 0;
+      emit(sim, 'boss_system', { kind: S.kind, blind, phase: S.down });
+      if (blind) emit(sim, 'toast', { text: B.lines.blind, tone: 'warn' });
+    }
+  }
+  if (S.kind === 'warden' && live.length) {
+    e.hp = Math.min(e.maxHp, e.hp + B.heal * live.length * dt);
+    S.hollowT = (S.hollowT ?? 0) + dt;
+    if (S.hollowT >= 1) { S.hollowT -= 1; shiftTower(sim, { hollow: B.hollow * live.length }); }
+  }
+  // the tethers, drawn as lightning from each live part to the boss a few times a second
+  S.tetherT -= dt;
+  if (S.tetherT <= 0) {
+    S.tetherT = 0.4;
+    for (const it of live) if (!inBlackout(s, it.x, it.y)) emit(sim, 'tether', { x0: it.x, y0: it.y, x1: e.x, y1: e.y, colour: B.colour, kind: S.kind });
+  }
+}
+/** One of the boss's parts is broken (by hand, by Override, by the echo): the fight changes phase. */
+function bossPartDown(sim, it, how) {
+  const s = sim.state, S = s.bossSys;
+  it.done = true;
+  emit(sim, 'system', { sys: it.sys, x: it.x, y: it.y, how });
+  if (!S || S.over || !S.parts.includes(it.id)) return;
+  const B = BOSSES[S.kind];
+  S.down += 1;
+  const e = s.enemies.find((q) => q.id === S.id && !q.dead);
+  const live = bossParts(sim).length;
+  if (e && S.kind === 'brute') { e.frenzy = B.frenzy; e.wallStun = B.stun; }
+  if (e && S.kind === 'warden') { e.stunT = Math.max(e.stunT || 0, B.stagger); e.atk.phase = 'cooldown'; e.atk.t = 0.6; emit(sim, 'staggered', { id: e.id, x: e.x, y: e.y }); }
+  if (S.kind === 'overseer' && !live && e) emit(sim, 'shield_hit', { x: e.x, y: e.y, id: e.id, broke: true, boss: true });
+  emit(sim, 'boss_phase', { phase: S.down, kind: S.kind, x: it.x, y: it.y, label: B.phases[Math.min(B.phases.length - 1, B.count - live)], free: !live });
+  emit(sim, 'toast', { text: B.lines.down[Math.min(B.lines.down.length - 1, S.down - 1)], tone: 'good', long: !live });
+}
+/** The boss is down: its system dies with it. */
+function bossEnd(sim) {
+  const s = sim.state, S = s.bossSys;
+  S.over = true; S.haunt = false;
+  for (const it of bossParts(sim)) it.done = true;
+  for (const e of s.enemies) if (!e.dead && e.bossTurret) killEnemy(sim, e, 0);
+  emit(sim, 'boss_system', { kind: S.kind, over: true });
 }
