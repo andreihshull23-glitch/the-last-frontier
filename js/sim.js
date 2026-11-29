@@ -6,6 +6,7 @@
 import {
   TILE as TS, PX, MACRO, ENEMIES, WEAPONS, GUNS, GUN_ORDER, gunStats, AMMO, CARRY, DYNAMITE, ITEMS, SOLID, OPAQUE, BLOCKS_SHOT, ROCK,
   RELICS, PULSE, JUMP, START_GUN, SYNERGIES, ELITES, DEALS, WARDEN, CARGO, SYSTEMS, OVERRIDE, OVERCLOCK,
+  TOWER, ALERT, BLACKOUT,
 } from './content.js';
 import { makeRng } from './rng.js';
 import { buildNav, nearestNav } from './level.js';
@@ -122,6 +123,8 @@ export function createSim(config, level) {
     sys: Object.fromEntries(Object.keys({ ...(config.consequences || {}), ...(carry?.consequences || {}) }).map((k) => [k, 'carried'])),
     hazards: [],
     jamT: 0, jammed: [],
+    // the living tower: this floor's readings (carried down a trip), its alert, and any blackout
+    tower: towerStart(config, level), alert: 0, alertStage: 0, blackout: null,
     burned: 0,
     targetKilled: false,
     bountyKilled: false,
@@ -210,6 +213,9 @@ function wrap(state, level) {
   // runs saved before WARDEN, cargo, the tower systems, Override and Overclock existed
   state.warden ||= { level: 0, focus: null, stats: { close: 0, mid: 0, long: 0, companion: 0, dodges: 0, pulses: 0, fightT: 0 } };
   state.sys ||= {}; state.secured ||= []; state.hazards ||= []; state.jammed ||= []; state.jamT ||= 0;
+  // ... and before the living tower
+  state.tower ||= towerStart(state.config, level); state.alert ??= 0; state.alertStage ??= alertStage(state.alert);
+  if (typeof state.blackout !== 'object') state.blackout = null;
   const P = state.player;
   P.hack ??= OVERRIDE.start; P.oc ??= 0; P.crash ??= 0;
   rebuildGuns(sim);
@@ -237,8 +243,8 @@ export function restoreSim(data, level) {
 
 // ------------------------------------------------------------------ the run: relics, guns, drops
 
-const BASE_MODS = { damage: 1, rate: 1, mag: 1, reload: 1, speed: 1, dodge: 1, armour: 1, coin: 1, luck: 1, robot: 1, berserk: 1, magnet: 0, lifesteal: 0, pierce: 0, bounce: 0, static: 0, pulses: 0, extra: 0, revive: 0, hack: 1, heat: 0, hackTime: 1 };
-const MULTIPLY = new Set(['damage', 'rate', 'mag', 'reload', 'speed', 'dodge', 'armour', 'coin', 'luck', 'robot', 'berserk', 'hack', 'hackTime']);
+const BASE_MODS = { damage: 1, rate: 1, mag: 1, reload: 1, speed: 1, dodge: 1, armour: 1, coin: 1, luck: 1, robot: 1, berserk: 1, magnet: 0, lifesteal: 0, pierce: 0, bounce: 0, static: 0, pulses: 0, extra: 0, revive: 0, hack: 1, heat: 0, hackTime: 1, alertMul: 1 };
+const MULTIPLY = new Set(['damage', 'rate', 'mag', 'reload', 'speed', 'dodge', 'armour', 'coin', 'luck', 'robot', 'berserk', 'hack', 'hackTime', 'alertMul']);
 /** Synergies the relics carried complete. */
 export const synergiesOf = (relics) => Object.keys(SYNERGIES).filter((id) => SYNERGIES[id].needs.every((r) => (relics || []).includes(r)));
 /** What the relics carried add up to, synergies included. */
@@ -381,7 +387,7 @@ function updateWaves(sim) {
     // a jammed reinforcement terminal holds the wave back; it comes later, thinner
     if (s.jamT > 0) { s.jammed.push(i); emit(sim, 'toast', { text: 'Reinforcements jammed. They will be late.', tone: 'good' }); return; }
     wardenAdapt(sim);
-    for (const u of thinWave(sim, w.units)) {
+    for (const u of towerWave(sim, thinWave(sim, w.units))) {
       const e = addEnemy(sim, u.kind, u.x, u.y, { facing: Math.atan2(p.y - u.y, p.x - u.x), warden: true });
       e.spawnT = 0.6 + sim.rng.next() * 0.5;
       alertEnemy(sim, e, p.x, p.y, false);
@@ -391,6 +397,8 @@ function updateWaves(sim) {
     emit(sim, 'toast', { text: lines[sim.rng.int(0, lines.length - 1)], tone: 'bad' });
     emit(sim, 'wave', { x: w.x, y: w.y, count: w.units.length });
     comms(sim, 'wave');
+    raiseAlert(sim, ALERT.gain.wave);
+    if (alertStage(s.alert) >= 2) sealExit(sim);
   });
 }
 function updateRooms(sim) {
@@ -407,6 +415,7 @@ function updateRooms(sim) {
         seal(sim, r, true);
         spawnWave(sim, r, st);
         emit(sim, 'room_sealed', { id: r.id, boss: r.role === 'boss' });
+        raiseAlert(sim, ALERT.gain.room);
         comms(sim, 'wave');
         emit(sim, 'toast', { text: r.role === 'boss' ? 'The doors slam. Something big is coming up through the floor.' : 'The doors seal. Clear the room.', tone: 'bad' });
       }
@@ -474,7 +483,7 @@ function addEnemy(sim, kind, x, y, extra = {}) {
   if (def.boss) s.boss = e.id;
   // some ordinary enemies come out elite: a modifier, more health, better pickings
   const eliteOK = !def.boss && !e.target && def.ai !== 'none' && !def.rooted && kind !== 'bounty' && !extra.noElite;
-  const learned = extra.warden ? s.warden.level * WARDEN.eliteBonus : 0;
+  const learned = extra.warden ? s.warden.level * WARDEN.eliteBonus + towerElite(s) : 0;
   if (eliteOK && (extra.forceElite || sim.rng.chance((s.config.eliteChance ?? 0) + (s.eliteBonus || 0) + learned))) {
     e.elite = pickElite(sim);
     e.hp = e.maxHp = Math.round(e.maxHp * 1.5);
@@ -510,7 +519,7 @@ export function visionRadius(sim) {
   const n = darkness(sim);
   const ch = s.config.character;
   const extra = (ch.gear.includes('lantern') ? VISION.lantern : 0) + (ch.trait === 'nighteyes' ? VISION.nighteyes : 0);
-  return (VISION.day + (VISION.night - VISION.day) * n + extra * n) * (s.blackout ? 0.62 : 1);
+  return (VISION.day + (VISION.night - VISION.day) * n + extra * n) * (inBlackout(s, s.player.x, s.player.y) ? BLACKOUT.vision : 1);
 }
 
 export function haunted(sim) {
@@ -844,6 +853,7 @@ export function update(sim, dt, input = {}) {
   }
   if (s.t > 3) comms(sim, 'start');
   updateSystems(sim, dt);
+  updateTower(sim, dt);
   updateRooms(sim);
   updateWaves(sim);
   updateEcho(sim);
@@ -1295,7 +1305,8 @@ function updateInteract(sim, dt, input) {
     // press once: exits, shop counters, people, graves
     if (input.interactPressed) {
       if (it.kind === 'exit') {
-        if (it.needsClear && !objectiveDone(s)) emit(sim, 'toast', { text: 'The lift is locked down until the floor boss is dealt with.', tone: 'bad' });
+        if (it.sealT > 0) emit(sim, 'toast', { text: `Containment has this exit sealed. ${Math.ceil(it.sealT)} seconds.`, tone: 'bad' });
+        else if (it.needsClear && !objectiveDone(s)) emit(sim, 'toast', { text: 'The lift is locked down until the floor boss is dealt with.', tone: 'bad' });
         else if (!s.extract.active) startExtraction(sim, it);
       } else if (it.kind === 'gun' || it.kind === 'relic' || it.kind === 'ware') takeItem(sim, it);
       else emit(sim, 'town_interact', { kind: it.kind, shop: it.shop, role: it.role, name: it.name, text: it.text, id: it.id });
@@ -1327,6 +1338,7 @@ function completeInteract(sim, it) {
   const s = sim.state, p = s.player;
   it.done = true;
   const toast = (text, tone = 'good', long = false) => emit(sim, 'toast', { text, tone, long });
+  if (powerLocked(s, it)) { it.done = false; toast('No power. The mag-lock will not release until the lights come back.', 'bad'); emit(sim, 'locked', { x: it.x, y: it.y, id: it.id }); return; }
   if (it.kind === 'uplink') { takeDeal(sim, it); return; }
   if (it.kind === 'infra') { useSystem(sim, it); return; }
   if (it.kind === 'log') {
@@ -1338,6 +1350,7 @@ function completeInteract(sim, it) {
   if (it.kind === 'cache') {
     const mult = (s.config.character.trait === 'scavenger' ? 1.3 : 1) * (s.lootMul || 1) * (s.config.lootBonus || 1);
     const found = it.loot.map((l) => { const value = Math.round(l.value * mult); return { name: l.name, value, bulk: CARGO.bulkOf(value) }; });
+    if (towerLow(s, 'production')) found.push({ ...TOWER.production.scrap, bulk: 1 });   // the lines are idle: scrap lying about
     s.carried.loot.push(...found);
     const bits = found.map((l) => `${l.name} (¢${l.value})`);
     if (it.cartridges) { const n = addAmmo(sim, 'cartridges', it.cartridges); if (n) bits.push(`${n} cartridges`); }
@@ -1414,6 +1427,7 @@ function completeInteract(sim, it) {
         s.carried.items.push(it.item);
         toast(`${ITEMS[it.item]?.label ?? 'Item'} recovered.`);
     }
+    raiseAlert(sim, objectiveDone(s) ? ALERT.gain.objective : ALERT.gain.room);
     if (objectiveDone(s) && it.item !== 'shard' && it.item !== 'borekey') toast('Job done. Reach an exit: the lift you came in by, or the tram stop.', 'good');
   }
   emit(sim, 'interact_done', { kind: it.kind, item: it.item, x: it.x, y: it.y, id: it.id });
@@ -1460,7 +1474,7 @@ function updateExtraction(sim, dt, input) {
     return false;
   }
   x.t += dt;
-  if (x.t >= PLAYER.extractTime && p.hp > 0) {
+  if (x.t >= extractTime(s) && p.hp > 0) {
     endExpedition(sim, 'extracted');
     return true;
   }
@@ -1587,8 +1601,9 @@ function perceive(sim, e, def) {
     return;
   }
   const hot = Boolean(HOT[e.state]);
-  const range = def.sight * (1 - 0.4 * darkness(sim)) * (hot ? 1.3 : 1) * (p.sprinting ? 1.15 : 1);
+  const range = def.sight * (1 - 0.4 * darkness(sim)) * (hot ? 1.3 : 1) * (p.sprinting ? 1.15 : 1) * blackoutSight(s, e);
   const sees = d < range && hasLOS(sim, e.x, e.y, p.x, p.y);
+  if (sees) { s.seenX = p.x; s.seenY = p.y; }   // the tower's last known position for Rook
   e.seesPlayer = sees && hot;
   if (e.seesPlayer) e.foe = 0;
   if (!e.seesPlayer && !def.boss) seekFoe(sim, e, def);
@@ -2040,6 +2055,7 @@ function fireFlare(sim, e) {
   const s = sim.state, p = s.player;
   s.lights.push({ x: e.x, y: e.y, kind: 'flare', r: 320, t: 5 });
   emit(sim, 'flare', { x: e.x, y: e.y });
+  raiseAlert(sim, ALERT.gain.flare);   // a controller: its flare raises the tower's alert
   const fac = ENEMIES[e.kind].faction;
   emit(sim, 'toast', { text: fac === 'meridian' ? 'A flare! Every Meridian unit nearby knows where you are.' : 'A flare! The Saints nearby know where you are.', tone: 'bad' });
   for (const o of s.enemies) {
@@ -2084,6 +2100,7 @@ function damageEnemy(sim, e, dmg, ang, stagger = false, byId = 0) {
     emit(sim, 'target_hit', { x: e.x, y: e.y, angle: ang });
     return;
   }
+  if (e.link) dmg *= TOWER.link.armour;   // a support unit's link soaks some of it
   if (e.shieldMax) e.shieldHurtT = s.t;
   if (e.shield > 0) {
     const soak = Math.min(e.shield, dmg);
@@ -2121,6 +2138,7 @@ function killEnemy(sim, e, ang) {
   e.dead = true;
   e.hp = 0;
   s.kills += 1;
+  if (def.role === 'support') for (const o of s.enemies) if (o.link === e.id) o.link = 0;
   gainHack(sim, e.elite ? OVERRIDE.gain.elite : OVERRIDE.gain.kill);
   s.corpses.push({ x: e.x, y: e.y, kind: e.kind, a: ang, t: s.t, facing: e.facing });
   if (s.corpses.length > 40) s.corpses.shift();
@@ -2469,6 +2487,7 @@ function updateNight(sim) {
     s.nextWaveT = s.t + 6;
     emit(sim, 'toast', { text: 'Lockdown. The lights go red, and something is moving.', tone: 'bad' });
     emit(sim, 'nightfall');
+    s.alert = Math.max(s.alert, ALERT.gain.lockdown); alertCheck(sim);
   }
   if (s.warned.night && s.t >= s.nextWaveT) {
     s.nextWaveT = s.t + CLOCK.waveEvery;
@@ -2606,12 +2625,14 @@ function endExpedition(sim, outcome) {
     secured: s.secured.map((l) => ({ ...l })),
     aftermath: Object.keys(s.sys).filter((k) => s.sys[k] === true && SYSTEMS[k]?.persist),
     warden: { level: s.warden.level, focus: s.warden.focus, stats: { ...s.warden.stats } },
+    tower: { ...s.tower }, alert: Math.round(s.alert),
     floor: s.floor,
     route: s.config.route || null, floorKind: s.config.floorKind || null, storyChapter: s.config.storyChapter || null, jobId: s.config.jobId || null,
     logFound: Boolean(s.logFound), deals: s.deals || 0,
     carry: { hp: p.hp, mags: { ...p.mags }, gun: p.gun, relics: [...p.relics], pulses: p.pulses, ammo: { ...p.ammo }, bandages: p.bandages, dynamite: p.dynamite, coin: s.coin, kills: s.kills,
       hack: p.hack, loot: s.carried.loot.map((l) => ({ ...l })), secured: s.secured.map((l) => ({ ...l })), warden: s.warden,
-      consequences: Object.fromEntries(Object.keys(s.sys).filter((k) => s.sys[k] === true && SYSTEMS[k]?.persist).map((k) => [k, true])) },
+      consequences: Object.fromEntries(Object.keys(s.sys).filter((k) => s.sys[k] === true && SYSTEMS[k]?.persist).map((k) => [k, true])),
+      tower: { ...s.tower } },
     relics: [...p.relics], guns: Object.keys(p.mags),
     burned: s.burned,
     targetKilled: s.targetKilled,
@@ -2698,6 +2719,11 @@ export function wardenRead(s) {
 /** WARDEN updates its read before it sends anything: a wave, a sealed room. */
 function wardenAdapt(sim) {
   const s = sim.state, W = s.warden;
+  // with the network down WARDEN cannot see Rook, so it learns nothing on this floor
+  if (networkDown(s)) {
+    if (!s.wardenBlind) { s.wardenBlind = true; emit(sim, 'toast', { text: 'WARDEN // NO SIGNAL ON THIS FLOOR. It cannot learn what it cannot see.', tone: 'good' }); }
+    return;
+  }
   const read = wardenRead(s);
   if (!read) return;
   const changed = read !== W.focus, up = W.level < WARDEN.max;
@@ -2712,7 +2738,7 @@ function wardenAdapt(sim) {
 
 /** A wrecked fabricator means fewer machines in what comes next: every other machine is not sent. */
 function thinWave(sim, units) {
-  if (!sim.state.sys.fabricator) return units;
+  if (!sim.state.sys.fabricator && !towerLow(sim.state, 'production')) return units;
   let k = 0;
   return units.filter((u) => !ENEMIES[u.kind]?.robot || (k++ % 2 === 1));
 }
@@ -2771,7 +2797,10 @@ function useSystem(sim, it) {
   const toast = (text, tone = 'warn', long = true) => emit(sim, 'toast', { text, tone, long });
   switch (it.sys) {
     case 'relay': {
-      s.sys.relay = true; s.blackout = true;
+      s.sys.relay = true;
+      shiftTower(sim, TOWER.shifts.relay);
+      startBlackout(sim, 'full', it.x, it.y);
+      raiseAlert(sim, ALERT.gain.system);
       for (const e of s.enemies) {
         if (e.dead || !ENEMIES[e.kind].robot || ENEMIES[e.kind].boss) continue;
         if (ENEMIES[e.kind].rooted) { e.stunT = 1e6; e.offline = true; } else e.stunT = Math.max(e.stunT || 0, 6);
@@ -2792,6 +2821,9 @@ function useSystem(sim, it) {
     }
     case 'generator': {
       s.sys.generator = true;
+      shiftTower(sim, TOWER.shifts.generator);
+      raiseAlert(sim, ALERT.gain.system);
+      if (powerOut(s)) endBlackout(sim, 'The generator kicks in. Power back.');
       s.explored.fill(1);
       for (const x of s.interactables) if (x.kind === 'cache' || x.kind === 'infra' || x.kind === 'log') x.known = true;
       for (const e of s.enemies) if (!e.dead) e.known = true;
@@ -2803,6 +2835,8 @@ function useSystem(sim, it) {
     }
     case 'fabricator': {
       s.sys.fabricator = true;
+      shiftTower(sim, TOWER.shifts.fabricator);
+      raiseAlert(sim, ALERT.gain.system);
       s.hazards.push({ x: it.x, y: it.y, r: 140, t: 25, dps: 16 });
       s.lights.push({ x: it.x, y: it.y, kind: 'fire', r: 170, t: 25 });
       for (const e of s.enemies) if (!e.dead && ENEMIES[e.kind].robot && Math.hypot(e.x - it.x, e.y - it.y) < 220) damageEnemy(sim, e, 60, Math.atan2(e.y - it.y, e.x - it.x), true);
@@ -2812,6 +2846,13 @@ function useSystem(sim, it) {
       break;
     }
     case 'hatch': openHatch(sim, it); break;
+    case 'junction':
+      startBlackout(sim, 'full', it.x, it.y);
+      noise(sim, it.x, it.y, 520, 'player');
+      raiseAlert(sim, ALERT.gain.system);
+      emit(sim, 'system', { sys: 'junction', x: it.x, y: it.y });
+      break;
+    case 'checkpoint': breachCheckpoint(sim, it, false); break;
     case 'chute': {
       const order = s.carried.loot.map((l, i) => i).sort((a, b) => s.carried.loot[b].value / (s.carried.loot[b].bulk ?? 1) - s.carried.loot[a].value / (s.carried.loot[a].bulk ?? 1) || a - b);
       let room = CARGO.chute;
@@ -2836,6 +2877,8 @@ function openHatch(sim, it) {
   const s = sim.state;
   it.done = true;
   s.sys.hatch = true;
+  shiftTower(sim, TOWER.shifts.hatch);
+  raiseAlert(sim, ALERT.gain.system);
   s.interactables.push({ id: s.nextId++, kind: 'exit', variant: 'ladder', x: it.x, y: it.y, r: 70, done: false, seen: true, known: true, duration: 0 });
   noise(sim, it.x, it.y, 620, 'player');
   emit(sim, 'toast', { text: 'Hatch open: a maintenance shaft, a second way out. Everyone heard it.', tone: 'warn', long: true });
@@ -2863,10 +2906,9 @@ function overrideTarget(sim) {
     else if (e.shield > 0) consider(e.x, e.y, { type: 'shield', e });
   }
   for (const it of s.interactables) {
-    if (it.kind !== 'infra' || it.surged) continue;
-    if (it.sys === 'terminal' && !it.done) consider(it.x, it.y, { type: 'terminal', it });
-    else if ((it.sys === 'generator' || it.sys === 'fabricator') && !it.done) consider(it.x, it.y, { type: 'machine', it });
-    else if (it.sys === 'hatch' && !it.done) consider(it.x, it.y, { type: 'hatch', it });
+    if (it.kind !== 'infra' || it.surged || it.done) continue;
+    const type = overrideType(it);
+    if (type) consider(it.x, it.y, { type, it });
   }
   return best;
 }
@@ -2877,7 +2919,7 @@ export function overridePreview(sim) {
   if (s.mode === 'town' || s.phase !== 'playing') return null;
   const t = overrideTarget(sim);
   if (!t) return null;
-  const cost = Math.round(OVERRIDE.cost[t.type] * sim.cache.mods.hack);
+  const cost = overrideCost(sim, t.type);
   const at = t.e || t.it;
   return { type: t.type, x: at.x, y: at.y, cost, ok: s.player.hack >= cost && !(s.player.crash > 0) };
 }
@@ -2889,7 +2931,7 @@ function useOverride(sim) {
   if (p.crash > 0) { toast('Implants rebooting. No override until the crash clears.', 'bad'); return; }
   const t = overrideTarget(sim);
   if (!t) { toast('Nothing to override in your sights. Machines, shields, terminals and plant.', 'muted'); emit(sim, 'hack_fail', {}); return; }
-  const cost = Math.round(OVERRIDE.cost[t.type] * md.hack);
+  const cost = overrideCost(sim, t.type);
   if (p.hack < cost) { toast(`Override needs ${cost} charge. You have ${Math.floor(p.hack)}.`, 'bad'); emit(sim, 'hack_fail', {}); return; }
   p.hack -= cost;
   const at = t.e || t.it;
@@ -2922,9 +2964,13 @@ function useOverride(sim) {
     case 'terminal':
       t.it.done = true;
       s.jamT = OVERRIDE.jam;
+      shiftTower(sim, TOWER.shifts.terminalOverride);
+      lowerAlert(sim, ALERT.lower.jam);
       toast(`Reinforcements jammed for ${OVERRIDE.jam} seconds. Whatever WARDEN sends in that time comes late, and thinner.`, 'good');
       break;
     case 'hatch': openHatch(sim, t.it); break;
+    case 'junction': t.it.surged = true; startBlackout(sim, 'partial', t.it.x, t.it.y); break;
+    case 'checkpoint': breachCheckpoint(sim, t.it, true); break;
     default: break;
   }
   emit(sim, 'hacked', { type: t.type, id: t.e?.id ?? null, x: at.x, y: at.y });
@@ -2992,7 +3038,7 @@ export function focusPrompt(sim) {
   const s = sim.state;
   if (s.extract.active) {
     const it = s.interactables.find((i) => i.id === s.extract.id);
-    return { kind: 'extracting', label: 'Press again to cancel', progress: s.extract.t / PLAYER.extractTime, x: it?.x ?? 0, y: it?.y ?? 0 };
+    return { kind: 'extracting', label: 'Press again to cancel', progress: s.extract.t / extractTime(s), x: it?.x ?? 0, y: it?.y ?? 0 };
   }
   const it = s.interactables.find((i) => i.id === s.focusId);
   if (!it) return null;
@@ -3009,8 +3055,10 @@ export function focusPrompt(sim) {
   else if (it.kind === 'grave') label = 'Read the name';
   else if (it.kind === 'uplink') label = `Black-market uplink. Hold to take ${DEALS[it.deal]?.offer}; it costs ${DEALS[it.deal]?.cost}`;
   else if (it.kind === 'log') label = 'Download the intake record';
-  else if (it.kind === 'infra') label = `${SYSTEMS[it.sys]?.verb ?? 'Use'}: ${SYSTEMS[it.sys]?.desc ?? ''}`;
+  else if (it.kind === 'infra') label = SYSTEMS[it.sys]?.verb ?? 'Use';   // the tower card says the rest
   else label = 'Use';
+  if (it.kind === 'exit' && it.sealT > 0) label = `Sealed by containment (${Math.ceil(it.sealT)}s)`;
+  if (powerLocked(s, it)) label = `LOCKED, no power: ${label}`;
   return {
     kind: it.kind, label, hold: it.duration > 0,
     progress: s.interact.id === it.id && it.duration ? s.interact.t / it.duration : 0,
@@ -3049,4 +3097,320 @@ export function bossState(sim) {
   const e = s.enemies.find((q) => q.id === s.boss);
   if (!e || !HOT[e.state]) return null;
   return { name: ENEMIES[e.kind].title || 'Target', hp: e.hp, maxHp: e.maxHp };
+}
+
+// ------------------------------------------------------------------ the living tower: readings, alert, blackout, support links
+// See TOWER, ALERT and BLACKOUT in content.js. Other systems can read `s.tower` (e.g. `s.tower.hollow`) and
+// call shiftTower, raiseAlert, lowerAlert and startBlackout.
+
+const TK = TOWER.keys;
+/** A floor's readings: carried down from the floor above, else the stratum's, else the defaults for the theme. */
+function towerStart(config, level) {
+  const theme = TOWER.themes[level.theme] || (level.dark ? TOWER.themes.mine : null) || {};
+  const t = { ...TOWER.base, ...theme, ...(config.tower || {}), ...(config.carry?.tower || {}) };
+  return Object.fromEntries(TK.map((k) => [k, clamp(Math.round(Number(t[k]) || 0), 0, 100)]));
+}
+/** No power anywhere: a full blackout. */
+export const powerOut = (s) => s.blackout?.kind === 'full';
+/** A reading as the rules see it: a full blackout takes power to 0. */
+export function towerValue(s, k) {
+  if (k === 'power' && powerOut(s)) return 0;
+  return s.tower?.[k] ?? TOWER.base[k];
+}
+const towerLow = (s, k) => towerValue(s, k) < TOWER.low;
+const towerHigh = (s, k) => towerValue(s, k) >= (k === 'hollow' ? TOWER.hollow.high : TOWER.high);
+/** WARDEN's network is down: cheaper overrides, no adapting, no support links. */
+export const networkDown = (s) => towerLow(s, 'network') || powerOut(s);
+/** Is this spot dark: anywhere in a full blackout, inside the radius of a partial one. */
+export function inBlackout(s, x, y) {
+  const B = s.blackout;
+  return Boolean(B) && (B.kind === 'full' || Math.hypot(x - B.x, y - B.y) < B.r);
+}
+const blackoutSight = (s, e) => (!s.blackout ? 1 : s.blackout.kind === 'full' ? BLACKOUT.full.sight : inBlackout(s, e.x, e.y) ? BLACKOUT.partial.sight : 1);
+const towerElite = (s) => (towerHigh(s, 'security') ? TOWER.security.elite : 0) + (alertStage(s.alert || 0) >= 1 ? ALERT.elevated.elite : 0);
+/** Powered loot (the weapons cache, the cargo chute) will not open in a full blackout. */
+const powerLocked = (s, it) => powerOut(s) && ((it.kind === 'cache' && it.armory) || (it.kind === 'infra' && it.sys === 'chute'));
+/** How long the lift takes to answer: longer at CRITICAL. */
+export const extractTime = (s) => PLAYER.extractTime * (alertStage(s.alert || 0) >= 3 ? ALERT.critical.extract : 1);
+
+function towerBand(s, k) {
+  const N = TOWER.notes[k];
+  if (N.low && towerLow(s, k)) return 'low';
+  if (N.high && towerHigh(s, k)) return 'high';
+  return 'ok';
+}
+/** Change the tower's readings; crossing a threshold is announced. */
+export function shiftTower(sim, delta) {
+  const s = sim.state;
+  if (!delta || !s.tower) return;
+  const before = TK.map((k) => towerBand(s, k));
+  for (const [k, v] of Object.entries(delta)) if (k in s.tower) s.tower[k] = clamp(s.tower[k] + v, 0, 100);
+  TK.forEach((k, i) => {
+    const b = towerBand(s, k);
+    if (b === before[i]) return;
+    emit(sim, 'tower', { key: k, band: b, value: towerValue(s, k) });
+    emit(sim, 'toast', { text: TOWER.notes[k][b], tone: b === 'ok' ? 'muted' : 'warn' });
+  });
+}
+
+/** The alert's stage: 0 LOW, 1 ELEVATED, 2 HIGH, 3 CRITICAL. */
+export function alertStage(a) {
+  let i = 0;
+  ALERT.stages.forEach((S, k) => { if (a >= S.at) i = k; });
+  return i;
+}
+/** Something the tower noticed. Relics can scale it (`alertMul`). */
+export function raiseAlert(sim, n) {
+  const s = sim.state;
+  if (s.mode === 'town' || !(n > 0)) return;
+  s.alert = clamp((s.alert || 0) + n * (sim.cache.mods?.alertMul ?? 1), 0, 100);
+  alertCheck(sim);
+}
+/** The hook for anything that calms the tower down. */
+export function lowerAlert(sim, n) {
+  const s = sim.state;
+  if (!(n > 0)) return;
+  s.alert = clamp((s.alert || 0) - n, 0, 100);
+  alertCheck(sim);
+}
+function alertCheck(sim) {
+  const s = sim.state, st = alertStage(s.alert || 0), was = s.alertStage || 0;
+  if (st === was) return;
+  s.alertStage = st;
+  const S = ALERT.stages[st], up = st > was;
+  emit(sim, 'alert_stage', { stage: st, id: S.id, name: S.name, label: S.label, up });
+  emit(sim, 'toast', { text: up ? S.say : `TOWER ALERT // ${S.name}. ${S.label}.`, tone: up ? 'bad' : 'good' });
+  if (up && st >= 2) converge(sim);
+  if (st >= 3 && !s.squadSent) hunterSquad(sim);
+}
+/** HIGH: calm units walk to where Rook was last seen. */
+function converge(sim) {
+  const s = sim.state, p = s.player;
+  const x = s.seenX ?? p.x, y = s.seenY ?? p.y;
+  for (const e of s.enemies) {
+    const def = ENEMIES[e.kind];
+    if (e.dead || HOT[e.state] || e.state === 'dormant' || e.spawnT > 0 || e.hackT > 0 || e.foe) continue;
+    if (def.ai === 'swarm' || def.ai === 'none' || def.rooted || def.boss || e.target) continue;
+    e.state = 'investigate'; e.stateT = 0; e.arrivedT = 0; e.path = null;
+    e.targetX = x + sim.rng.range(-40, 40); e.targetY = y + sim.rng.range(-40, 40);
+    e.suspicion = Math.max(e.suspicion, 0.5);
+  }
+  emit(sim, 'converge', { x, y });
+}
+/** CRITICAL: one squad, once per floor, from whichever side holds the floor. */
+function hunterSquad(sim) {
+  const s = sim.state, p = s.player, kinds = ALERT.critical.squad;
+  s.squadSent = true;
+  const count = {};
+  for (const e of s.enemies) if (!e.dead) { const f = ENEMIES[e.kind].faction; if (kinds[f]) count[f] = (count[f] || 0) + 1; }
+  let fac = 'meridian', best = -1;
+  for (const f of Object.keys(kinds)) if ((count[f] || 0) > best) { best = count[f] || 0; fac = f; }
+  kinds[fac].forEach((kind, k) => {
+    const spot = findSpawn(sim, 380, 680);
+    if (!spot || !ENEMIES[kind]) return;
+    const e = addEnemy(sim, kind, spot.x, spot.y, { warden: true, forceElite: k === 0 });
+    e.spawnT = 0.8; e.hunter = true;
+    alertEnemy(sim, e, p.x, p.y, false);
+    emit(sim, 'beam_in', { x: e.x, y: e.y, id: e.id });
+  });
+  emit(sim, 'hunter_squad', { faction: fac });
+}
+/** HIGH: a wave arriving seals the exit nearest Rook for a few seconds. */
+function sealExit(sim) {
+  const s = sim.state, p = s.player;
+  let best = null, bd = Infinity;
+  for (const it of s.interactables) {
+    if (it.kind !== 'exit' || it.done) continue;
+    const d = Math.hypot(it.x - p.x, it.y - p.y);
+    if (d < bd) { bd = d; best = it; }
+  }
+  if (!best) return;
+  best.sealT = ALERT.high.seal;
+  if (s.extract.active && s.extract.id === best.id) { s.extract.active = false; emit(sim, 'extract_cancel', { reason: 'Containment sealed the exit. Wait it out.' }); }
+  emit(sim, 'exit_sealed', { id: best.id, x: best.x, y: best.y, t: best.sealT });
+  emit(sim, 'toast', { text: `CONTAINMENT. The nearest exit is sealed for ${ALERT.high.seal} seconds.`, tone: 'bad' });
+}
+
+/** What the tower adds to a wave: security and the alert send more, production more machines, the Hollow walkers. */
+function towerWave(sim, units) {
+  const s = sim.state;
+  if (!units.length) return units;
+  const out = [...units], at = units[0];
+  const extra = (towerHigh(s, 'security') ? 1 : 0) + (alertStage(s.alert || 0) >= 1 ? ALERT.elevated.extra : 0);
+  const pool = units.filter((u) => ENEMIES[u.kind] && !ENEMIES[u.kind].boss);
+  for (let k = 0; k < extra && pool.length; k++) out.push({ ...pool[sim.rng.int(0, pool.length - 1)] });
+  if (towerHigh(s, 'production')) { const m = units.find((u) => ENEMIES[u.kind]?.robot && !ENEMIES[u.kind].rooted && !ENEMIES[u.kind].boss); if (m) out.push({ ...m }); }
+  if (towerHigh(s, 'hollow')) { const n = sim.rng.int(TOWER.hollow.walkers[0], TOWER.hollow.walkers[1]); for (let k = 0; k < n; k++) out.push({ kind: 'walker', x: at.x, y: at.y }); }
+  return out;
+}
+
+/** Blackout: `partial` around (x, y), or `full` floor-wide. With the Hollow high it comes out corrupted. */
+export function startBlackout(sim, kind, x, y) {
+  const s = sim.state, B = BLACKOUT[kind], p = s.player;
+  if (!B) return false;
+  if (kind === 'partial' && powerOut(s)) return false;     // it is already dark everywhere
+  const corrupt = towerHigh(s, 'hollow');
+  s.blackout = { kind, t: B.time, max: B.time, x, y, r: kind === 'full' ? 0 : B.r, corrupt };
+  powerMachines(sim);
+  updateLinks(sim);
+  emit(sim, 'blackout', { kind, x, y, r: s.blackout.r, t: B.time, corrupt });
+  emit(sim, 'toast', { text: kind === 'full'
+    ? `BLACKOUT. Power is out floor-wide for ${B.time} seconds: turrets dead, the network down, the mag-locks shut. You see less too.`
+    : `Local blackout for ${B.time} seconds. Lights, turrets and eyes are out around the junction.`, tone: 'warn', long: true });
+  if (corrupt) {
+    const n = sim.rng.int(BLACKOUT.corrupt.walkers[0], BLACKOUT.corrupt.walkers[1]);
+    // they climb out of the dead lines near where the power went
+    for (let k = 0, tries = 0; k < n && tries < 40; tries++) {
+      const a = sim.rng.range(0, TAU), d = sim.rng.range(110, 240);
+      const ti = navIdx(sim, x + Math.cos(a) * d, y + Math.sin(a) * d);
+      if (ti < 0) continue;
+      const sx = (ti % sim.cache.w) * TS + TS / 2, sy = Math.floor(ti / sim.cache.w) * TS + TS / 2;
+      const e = addEnemy(sim, 'walker', sx, sy);
+      e.spawnT = 0.8;
+      alertEnemy(sim, e, p.x, p.y, false);
+      emit(sim, 'beam_in', { x: e.x, y: e.y, id: e.id });
+      k++;
+    }
+    emit(sim, 'toast', { text: 'The dark is not empty. Something from the Hollow came up the dead lines.', tone: 'bad' });
+  }
+  return true;
+}
+export function endBlackout(sim, text) {
+  const s = sim.state, B = s.blackout;
+  if (!B) return;
+  s.blackout = null;
+  powerMachines(sim);
+  updateLinks(sim);
+  emit(sim, 'power_restored', { kind: B.kind, x: B.x, y: B.y });
+  emit(sim, 'toast', { text: text || (towerLow(s, 'power') ? 'Power back, on emergency level. The turrets stay dark.' : 'Power restored.'), tone: 'muted' });
+}
+/** Rooted machines (turrets) run on the floor's power: offline with it low, or in the dark. */
+function powerMachines(sim) {
+  const s = sim.state, low = towerLow(s, 'power');
+  for (const e of s.enemies) {
+    const def = ENEMIES[e.kind];
+    if (e.dead || !def.rooted || !def.robot || e.hackT > 0) continue;
+    const off = low || inBlackout(s, e.x, e.y);
+    if (off && !e.offline) { e.offline = true; e.powerOff = true; e.stunT = 1e6; }
+    else if (!off && e.powerOff) { e.offline = false; e.powerOff = false; e.stunT = 0; }
+  }
+}
+/** Support units link up allies of their own side; the network, a blackout or the unit's death breaks it. */
+function updateLinks(sim) {
+  const s = sim.state, L = TOWER.link;
+  for (const e of s.enemies) if (e.link) e.link = 0;
+  if (networkDown(s)) return;
+  for (const sup of s.enemies) {
+    const def = ENEMIES[sup.kind];
+    if (def.role !== 'support' || sup.dead || sup.spawnT > 0 || sup.hackT > 0 || sup.stunT > 0 || sup.state === 'dormant' || inBlackout(s, sup.x, sup.y)) continue;
+    const near = [];
+    for (const o of s.enemies) {
+      const od = ENEMIES[o.kind];
+      if (o === sup || o.dead || o.link || o.hackT > 0 || o.spawnT > 0 || od.role === 'support' || od.boss || od.ai === 'none' || od.faction !== def.faction) continue;
+      const d = Math.hypot(o.x - sup.x, o.y - sup.y);
+      if (d < L.range) near.push([d, o]);
+    }
+    near.sort((a, b) => a[0] - b[0] || a[1].id - b[1].id);
+    for (const [, o] of near.slice(0, L.max)) o.link = sup.id;
+  }
+}
+/** The checkpoint: breached by hand (loud, security up, a service exit), or spoofed by Override (quiet, alert down). */
+function breachCheckpoint(sim, it, spoof) {
+  const s = sim.state;
+  it.done = true;
+  let n = 0;
+  for (const x of s.interactables) if (x.kind === 'cache' && !x.done && !x.known) { x.known = true; n++; }
+  if (spoof) {
+    shiftTower(sim, TOWER.shifts.checkpointOverride);
+    lowerAlert(sim, ALERT.lower.spoof);
+    emit(sim, 'toast', { text: `Checkpoint spoofed. Its records are yours: ${n} more caches on the map. Security stands down a notch.`, tone: 'good', long: true });
+  } else {
+    shiftTower(sim, TOWER.shifts.checkpoint);
+    raiseAlert(sim, ALERT.gain.system);
+    noise(sim, it.x, it.y, 520, 'player');
+    // floors of sealed rooms have one way out; elsewhere the checkpoint guards a service exit
+    const exit = !s.rooms;
+    if (exit) s.interactables.push({ id: s.nextId++, kind: 'exit', variant: 'ladder', x: it.x, y: it.y, r: 70, done: false, seen: true, known: true, duration: 0 });
+    emit(sim, 'toast', { text: `Checkpoint breached: ${n} more caches on the map${exit ? ', and the service exit behind it is open' : ''}. Security tightens.`, tone: 'warn', long: true });
+  }
+  emit(sim, 'system', { sys: 'checkpoint', x: it.x, y: it.y, spoof });
+}
+
+/** Per step: the alert's slow rise, sealed exits, the blackout's clock, turrets and links a few times a second. */
+function updateTower(sim, dt) {
+  const s = sim.state;
+  s.alert = clamp((s.alert || 0) + ALERT.rise * dt * (sim.cache.mods?.alertMul ?? 1), 0, 100);
+  if (s.warned.night) s.alert = Math.max(s.alert, ALERT.gain.lockdown);   // the lockdown holds it at HIGH
+  alertCheck(sim);
+  for (const it of s.interactables) {
+    if (!(it.sealT > 0)) continue;
+    it.sealT -= dt;
+    if (it.sealT <= 0) { it.sealT = 0; emit(sim, 'exit_open', { id: it.id, x: it.x, y: it.y }); }
+  }
+  if (s.blackout) { s.blackout.t -= dt; if (s.blackout.t <= 0) endBlackout(sim); }
+  s.towerT = (s.towerT || 0) - dt;
+  if (s.towerT > 0) return;
+  s.towerT = 0.25;
+  powerMachines(sim);
+  updateLinks(sim);
+}
+
+const OVERRIDE_TYPE = { terminal: 'terminal', generator: 'machine', fabricator: 'machine', hatch: 'hatch', junction: 'junction', checkpoint: 'checkpoint' };
+const overrideType = (it) => OVERRIDE_TYPE[it.sys] || null;
+/** What an override costs: the relics' `hack`, and a third off with the network down. */
+function overrideCost(sim, type) {
+  return Math.round(OVERRIDE.cost[type] * sim.cache.mods.hack * (networkDown(sim.state) ? TOWER.network.discount : 1));
+}
+
+const POWERED = new Set(['relay', 'terminal', 'junction', 'checkpoint', 'chute', 'fabricator']);
+const NETWORKED = new Set(['relay', 'terminal', 'junction']);
+/** A tower object's status, in the tower's colours: connected, restricted, manual, corrupted, offline. */
+export function infraStatus(sim, it) {
+  const s = sim.state;
+  let k;
+  if (it.done || (it.surged && it.sys !== 'junction') || (POWERED.has(it.sys) && inBlackout(s, it.x, it.y))) k = 'offline';
+  else if (towerHigh(s, 'hollow') && it.sys !== 'chute') k = 'corrupted';
+  else if (it.sys === 'checkpoint' || it.sys === 'hatch') k = 'restricted';
+  else if (NETWORKED.has(it.sys) && !networkDown(s)) k = 'connected';
+  else k = 'manual';
+  return { id: k, ...TOWER.status[k] };
+}
+
+/** For the HUD: the tower card for what is in the sights (an override target) or what Rook stands at. */
+export function towerCard(sim) {
+  const s = sim.state, p = s.player;
+  if (s.mode === 'town' || s.phase !== 'playing') return null;
+  const t = overrideTarget(sim);
+  const focus = s.interactables.find((i) => i.id === s.focusId && i.kind === 'infra' && !i.done);
+  const it = t?.it || (!t ? focus : null), e = t?.e || null;
+  const afford = (cost) => cost !== null && p.hack >= cost && !(p.crash > 0);
+  if (it) {
+    const S = SYSTEMS[it.sys] || {}, st = infraStatus(sim, it), type = !it.surged && !it.done ? overrideType(it) : null;
+    const cost = type ? overrideCost(sim, type) : null;
+    return { name: S.label || 'System', status: st.name, colour: st.colour, cost, ok: afford(cost), line: S.desc || '', use: !S.overrideOnly && !it.done, hold: it.duration > 0, x: it.x, y: it.y, aimed: Boolean(t) };
+  }
+  if (e) {
+    const def = ENEMIES[e.kind], cost = overrideCost(sim, t.type), up = !networkDown(s);
+    const k = def.hollow ? 'corrupted' : (e.link || def.robot || def.role === 'support') && up ? 'connected' : 'restricted';
+    const line = def.role === 'support' && up ? `Support: links up to ${TOWER.link.max} allies; they take ${Math.round((1 - TOWER.link.armour) * 100)}% less.` : OVERRIDE.lines?.[t.type] || '';
+    return { name: def.name.replace(/^./, (c) => c.toUpperCase()), status: TOWER.status[k].name, colour: TOWER.status[k].colour, cost, ok: afford(cost), line, use: false, hold: false, x: e.x, y: e.y, aimed: true };
+  }
+  return null;
+}
+
+/** For the HUD: the readings, the alert and its stage, the blackout, and short tags for what is in force. */
+export function towerState(sim) {
+  const s = sim.state, p = s.player, St = TOWER.status;
+  const values = Object.fromEntries(TK.map((k) => [k, Math.round(towerValue(s, k))]));
+  const tags = [];
+  const B = s.blackout;
+  if (B) tags.push({ text: `${B.corrupt ? 'CORRUPTED ' : ''}${B.kind === 'full' ? 'BLACKOUT' : 'LOCAL BLACKOUT'} ${Math.ceil(B.t)}s`, colour: B.corrupt ? St.corrupted.colour : '#ff4a4a' });
+  if (towerLow(s, 'power') && !powerOut(s)) tags.push({ text: 'POWER LOW', colour: St.restricted.colour });
+  if (networkDown(s)) tags.push({ text: 'NO NETWORK', colour: St.offline.colour });
+  if (towerHigh(s, 'security')) tags.push({ text: 'SECURITY HIGH', colour: St.restricted.colour });
+  if (towerLow(s, 'production')) tags.push({ text: 'PRODUCTION LOW', colour: St.manual.colour });
+  else if (towerHigh(s, 'production')) tags.push({ text: 'PRODUCTION HIGH', colour: St.restricted.colour });
+  if (towerHigh(s, 'hollow')) tags.push({ text: 'HOLLOW', colour: St.corrupted.colour });
+  const stage = alertStage(s.alert || 0);
+  return { values, alert: s.alert || 0, stage, S: ALERT.stages[stage], blackout: B, tags, dark: inBlackout(s, p.x, p.y), extractTime: extractTime(s) };
 }

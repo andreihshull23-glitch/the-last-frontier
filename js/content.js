@@ -179,6 +179,9 @@ export const SYSTEMS = {
   hatch: { label: 'Maintenance hatch', verb: 'Force the maintenance hatch', duration: 2.0, desc: 'Another way out. Loud.' },
   terminal: { label: 'Reinforcement terminal', verb: 'Override it to jam reinforcements', duration: 0, desc: 'Routes WARDEN\'s reinforcements. Override it to jam them.', overrideOnly: true },
   chute: { label: 'Cargo chute', verb: 'Send cargo home by chute', duration: 1.4, desc: 'Sends your most valuable finds home. Once per floor.' },
+  // the living tower's own switches (see TOWER and BLACKOUT below)
+  junction: { label: 'Power junction', verb: 'Overload the power junction', duration: 1.6, desc: 'By hand: the whole floor goes dark. Override it: only the blocks around it.' },
+  checkpoint: { label: 'Security checkpoint', verb: 'Breach the checkpoint', duration: 2.0, desc: 'By hand: its records show every cache, and it opens a service exit. Security tightens. Override it to spoof it quietly.' },
 };
 
 /**
@@ -189,9 +192,12 @@ export const OVERRIDE = {
   max: 100, start: 25,
   gain: { hit: 0.5, kill: 9, elite: 20, hurt: 0.35 },   // hurt: per point of damage taken
   range: 360, cone: 0.32,           // sim units, radians either side of the aim
-  cost: { turret: 55, robot: 35, shield: 25, machine: 40, terminal: 45, hatch: 30 },
+  cost: { turret: 55, robot: 35, shield: 25, machine: 40, terminal: 45, hatch: 30, junction: 40, checkpoint: 35 },
   ally: { turret: 14, robot: 8 },    // seconds a hacked machine fights for you
   jam: 30,                           // seconds a jammed terminal holds reinforcements back
+  // what each override does, one line, for the tower card in the HUD
+  lines: { turret: 'Take the turret: it fires for you.', robot: 'Take control: it fights for you a while.', shield: 'Strip its shield.', machine: 'Surge: shocks everything close to it.',
+    terminal: 'Jam reinforcements, cut the network, lower the alert.', hatch: 'Open the hatch: another way out.', junction: 'Local blackout: lights, turrets and eyes out around it.', checkpoint: 'Spoof it: caches marked, security and alert down.' },
   surge: { r: 170, damage: 45, stun: 3 },
 };
 
@@ -204,6 +210,88 @@ export const OVERCLOCK = {
   time: 6, crash: 4,
   boost: { rate: 1.35, speed: 1.18, dodge: 1.6, pellet: 1.25, pulse: 1.5, swap: 0.25, reload: 1.4 },
   crashMod: { speed: 0.75, hurt: 1.15 },
+};
+
+/**
+ * THE LIVING TOWER. Every floor has five readings, 0 to 100, that carry from floor to floor within a trip
+ * (`carry.tower`). Each stratum starts from its own (`ROUTE.strata[].tower`); runs off the route start from
+ * `base` (plus `themes` for the level's theme). A few simple rules read them (see `towerRules` in sim.js):
+ *   power < low:       turrets and other rooted machines go offline, the floor dims
+ *   network < low:     Override costs `network.discount` as much, WARDEN cannot adapt, support links fail
+ *   security >= high:  more elites (`security.elite`) and one more unit in every wave
+ *   production < low:  every other machine stays out of the waves, caches hold scrap
+ *   production >= high: one more machine in every wave
+ *   hollow >= hollow.high: one or two Hollow walkers in every wave, and blackouts come out corrupted
+ * `shifts`: what using (or overriding, `<sys>Override`) each tower system does to the readings.
+ */
+export const TOWER = {
+  keys: ['power', 'network', 'security', 'production', 'hollow'],
+  base: { power: 70, network: 65, security: 50, production: 55, hollow: 10 },
+  themes: { hollow: { power: 45, network: 35, hollow: 75 }, mine: { power: 50, network: 40, hollow: 35 } },
+  low: 40, high: 65,
+  network: { discount: 0.7 },
+  security: { elite: 0.08 },
+  production: { scrap: { name: 'Salvaged scrap', value: 5 } },
+  hollow: { high: 60, walkers: [1, 2] },
+  shifts: {
+    relay: { power: -40, network: -25 },
+    generator: { power: 30, security: 15 },
+    fabricator: { production: -35 },
+    terminalOverride: { network: -30 },
+    hatch: { security: 15 },
+    checkpoint: { security: 20 },
+    checkpointOverride: { security: -15 },
+  },
+  // the company trooper is a support unit: while the network holds it links up to `max` allies of its own
+  // side within `range`, and a linked unit takes `armour` of the damage
+  link: { range: 192, max: 3, armour: 0.75 },
+  // what the HUD and the props say about a tower object, and in what colour
+  status: {
+    connected: { name: 'Connected', colour: '#3fe0ff' },     // on WARDEN's network
+    restricted: { name: 'Restricted', colour: '#ffb43f' },   // security
+    manual: { name: 'Manual', colour: '#5dff9a' },           // can be worked by hand
+    corrupted: { name: 'Corrupted', colour: '#b98cff' },     // the Hollow is in it
+    offline: { name: 'Offline', colour: '#6a6f80' },
+  },
+  // shown in the HUD when a reading crosses a threshold
+  notes: {
+    power: { low: 'POWER LOW. Turrets offline, the lights failing.', ok: 'Power back above emergency level.' },
+    network: { low: 'NETWORK DOWN. WARDEN is blind here; overrides come cheap.', ok: 'The network is back. WARDEN can see again.' },
+    security: { high: 'SECURITY HIGH. More of them, and better.', ok: 'Security eased.' },
+    production: { low: 'PRODUCTION LOW. Fewer machines; scrap in the caches.', high: 'PRODUCTION HIGH. The lines are sending more machines.', ok: 'Production back to normal.' },
+    hollow: { high: 'THE HOLLOW IS RISING. Walkers in the waves.', ok: 'The Hollow recedes.' },
+  },
+};
+
+/**
+ * Tower Alert: one value per floor, 0 to 100, in four stages. It rises with what Rook does (`gain`) and a
+ * little with time; the lockdown pushes it to at least HIGH. It falls only for `lower` (and `lowerAlert` in
+ * sim.js). Each stage changes the floor rather than just adding enemies.
+ */
+export const ALERT = {
+  stages: [
+    { id: 'low', name: 'LOW', label: 'Observation', at: 0, colour: '#7fd6ff' },
+    { id: 'elevated', name: 'ELEVATED', label: 'Response', at: 25, colour: '#ffd23f', say: 'TOWER ALERT // ELEVATED. Response teams armed: more of them, more elite.' },
+    { id: 'high', name: 'HIGH', label: 'Containment', at: 50, colour: '#ff8a3a', say: 'TOWER ALERT // HIGH. Containment: patrols converge, exits seal when they come.' },
+    { id: 'critical', name: 'CRITICAL', label: 'Terminal response', at: 75, colour: '#ff3a4a', say: 'TOWER ALERT // CRITICAL. A hunter squad is on you. The lift will be slow to answer.' },
+  ],
+  rise: 0.05,                  // per second on the floor
+  gain: { objective: 20, system: 8, flare: 12, wave: 8, room: 4, lockdown: 50 },
+  lower: { jam: 20, spoof: 15 },
+  elevated: { elite: 0.06, extra: 1 },
+  high: { seal: 8 },           // seconds the nearest exit stays sealed when a wave arrives
+  critical: { extract: 1.4, squad: { meridian: ['enforcer', 'guard', 'grunt'], saints: ['gunman', 'bandit', 'dynamiter'], hollow: ['gazer', 'seer', 'mite'] } },
+};
+
+/**
+ * Blackout: Override and the tower's power, taken further. Overriding a junction = partial (local) blackout;
+ * a junction or relay worked by hand = full blackout, power 0 floor-wide. Both cut Rook's sight too.
+ */
+export const BLACKOUT = {
+  partial: { time: 15, r: 448, sight: 0.45 },    // r: 14 m; enemies inside see `sight` as far
+  full: { time: 25, sight: 0.6 },
+  vision: 0.62,                                  // Rook's sight inside a blackout
+  corrupt: { walkers: [1, 2] },                  // with the Hollow high (TOWER.hollow.high)
 };
 
 /** The pulse: a charge that wipes enemy fire off the screen. */
@@ -254,10 +342,10 @@ export const ENEMIES = {
   bandit: { name: "Rust Saint", hp: 60, radius: 11, speed: 100, chase: 132, sight: 340, weapon: 'e_shotgun', ai: 'skirmish', keep: 120, look: 'bandit', cash: [2, 7] },
   gunman: { name: "Saint gunhand", hp: 72, radius: 11, speed: 96, chase: 124, sight: 380, weapon: 'e_revolver', ai: 'skirmish', keep: 215, look: 'gunman', cash: [4, 10] },
   guard: { name: 'sentry unit', hp: 82, radius: 11, speed: 82, chase: 100, sight: 430, weapon: 'e_rifle', ai: 'ranged', look: 'guard', cash: [3, 9], robot: true },
-  scout: { name: 'scout walker', hp: 34, radius: 10, speed: 138, chase: 160, sight: 410, weapon: 'e_pistol', ai: 'scout', look: 'scout', cash: [1, 5], robot: true },
+  scout: { name: 'scout walker', hp: 34, radius: 10, speed: 138, chase: 160, sight: 410, weapon: 'e_pistol', ai: 'scout', look: 'scout', cash: [1, 5], robot: true, role: 'controller' },
   enforcer: { name: 'enforcer unit', hp: 105, radius: 11, speed: 104, chase: 136, sight: 400, weapon: 'e_smg', ai: 'skirmish', keep: 170, look: 'enforcer', cash: [5, 12], robot: true },
   crusher: { name: 'crusher unit', hp: 240, radius: 15, speed: 80, chase: 112, sight: 360, weapon: 'e_charge', ai: 'charger', look: 'crusher', cash: [10, 18], robot: true },
-  trooper: { name: "company trooper", hp: 78, radius: 11, speed: 96, chase: 122, sight: 440, weapon: 'e_fan', ai: 'ranged', look: 'trooper', cash: [6, 14] },
+  trooper: { name: "company trooper", hp: 78, radius: 11, speed: 96, chase: 122, sight: 440, weapon: 'e_fan', ai: 'ranged', look: 'trooper', cash: [6, 14], role: 'support' },
   turret: { name: 'sentry turret', hp: 90, radius: 13, speed: 0, chase: 0, sight: 520, weapon: 'e_ring', ai: 'ranged', look: 'turret', cash: [4, 9], robot: true, rooted: true },
   dynamiter: { name: "breacher", hp: 56, radius: 11, speed: 92, chase: 112, sight: 370, weapon: 'e_dynamite', ai: 'lobber', look: 'dynamiter', cash: [3, 8] },
   brute: { name: "the Saint", hp: 200, radius: 15, speed: 84, chase: 118, sight: 340, weapon: 'e_charge', ai: 'charger', look: 'brute', cash: [8, 16] },
@@ -467,11 +555,14 @@ export const DESCENT = {
 export const ROUTE = {
   strata: [
     { id: 'stacks', name: 'The Stacks', depth: 'Levels 11 to 9', picks: 2, boss: 1, chapters: ['shipment', 'courier'],
-      pool: ['payroll', 'medicine', 'rustlers', 'bounty'], blurb: 'Hab blocks the Saints strip for parts. Gangs, scrap, stolen freight.' },
+      pool: ['payroll', 'medicine', 'rustlers', 'bounty'], blurb: 'Hab blocks the Saints strip for parts. Gangs, scrap, stolen freight.',
+      tower: { power: 50, network: 45, security: 35, production: 30, hollow: 10 } },
     { id: 'site9', name: 'Site 9 and the Works', depth: 'Levels 8 to 3', picks: 3, boss: 2, chapters: ['site9', 'relays', 'foundry'],
-      pool: ['stakes', 'salvage', 'tin_core', 'tin_servos'], blurb: 'Meridian ground. Labs on no floor plan, relays, the foundry line.' },
+      pool: ['stakes', 'salvage', 'tin_core', 'tin_servos'], blurb: 'Meridian ground. Labs on no floor plan, relays, the foundry line.',
+      tower: { power: 80, network: 75, security: 65, production: 75, hollow: 20 } },
     { id: 'hollow', name: 'The Hollow', depth: 'Below the foundations', picks: 3, boss: 3, chapters: ['mine', 'hollow', 'foreman'],
-      pool: ['deep_claim', 'hollow_return', 'tin_voice'], blurb: 'The sublevels, the old works, and what Meridian dug up.' },
+      pool: ['deep_claim', 'hollow_return', 'tin_voice'], blurb: 'The sublevels, the old works, and what Meridian dug up.',
+      tower: { power: 45, network: 35, security: 40, production: 50, hollow: 75 } },
   ],
   pay: { floor: 30, boss: 110, finish: 400 },      // creds per floor cleared, per boss floor, for reaching the bottom
   elite: { threat: 1.35, eliteChance: 0.3, loot: 1.7 },

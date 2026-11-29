@@ -332,7 +332,7 @@ function build(spec, seed) {
     // a cargo chute in the fence's room, and the floor's own systems in two of the fighting rooms
     if (shop) { const at = spot(shop, 2); if (at) L.items.push({ kind: 'infra', sys: 'chute', x: at[0], y: at[1] }); }
     const fights = rooms.filter((q) => q.role === 'combat');
-    pickSystems(rng, ['relay', 'generator', 'fabricator', 'terminal'], 2).forEach((sys, k) => {
+    pickSystems(rng, ['relay', 'generator', 'fabricator', 'terminal', 'junction', 'checkpoint'], 3).forEach((sys, k) => {
       const room = fights[(k * 2 + rng.int(0, 1)) % Math.max(1, fights.length)];
       const at = room && spot(room, 2);
       if (at) L.items.push({ kind: 'infra', sys, x: at[0], y: at[1] });

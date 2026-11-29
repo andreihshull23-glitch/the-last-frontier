@@ -552,7 +552,7 @@ test('a run saved before the new systems still resumes', () => {
   const c = campaign();
   const { sim } = ride(c, R.availableMissions(c)[0].id);
   const old = JSON.parse(snapshot(sim));
-  for (const k of ['warden', 'sys', 'secured', 'hazards', 'jammed', 'jamT']) delete old[k];
+  for (const k of ['warden', 'sys', 'secured', 'hazards', 'jammed', 'jamT', 'tower', 'alert', 'alertStage', 'blackout']) delete old[k];
   for (const k of ['hack', 'oc', 'crash']) delete old.player[k];
   const back = restoreSim(old, sim.level);
   run(back, 2, { mx: 1, fireHeld: true, fire: true, hack: true, overclock: true });
@@ -705,4 +705,312 @@ test('the QuikCred kiosk: a fee, locked for a few trips, then it pays out', asyn
   const back = R.fromSavePayload(JSON.parse(JSON.stringify(R.toSavePayload ? R.toSavePayload(c) : { format: R.SAVE_FORMAT, version: R.SAVE_VERSION, campaign: c })));
   const cc = back.campaign || back;
   assert.equal(cc.depth, 2); assert.equal(cc.vault[0].amount, 50); assert.equal(cc.warden.focus, 'close'); assert.equal(cc.aftermath[0].id, 'relay');
+});
+
+// ---------------------------------------------------------------- the living tower
+
+const NEUTRAL = { power: 70, network: 65, security: 50, production: 55, hollow: 10 };
+/** A district sim with Rook unkillable, the enemies parked in a corner, and the tower at neutral readings. */
+function tower(readings = {}) {
+  const { sim, s } = armed([]);
+  for (const e of s.enemies) { e.x = 60; e.y = 60; e.state = 'idle'; }
+  s.tower = { ...NEUTRAL, ...readings };
+  s.alert = 0; s.alertStage = 0;
+  return { sim, s, p: s.player };
+}
+/** Put a tower object of kind `sys` at (x, y) and move everything else of its kind out of the way. */
+function infraAt(s, sys, x, y) {
+  for (const o of s.interactables) if (o.kind === 'infra') o.x += 9000;
+  const it = { id: 9000 + s.nextId++, kind: 'infra', sys, x, y, done: false, seen: true, known: true, duration: 0.1, r: 64 };
+  s.interactables.push(it);
+  return it;
+}
+/** Trigger one district wave by walking into it; returns how many enemies it brought. */
+function triggerWave(sim, units) {
+  const s = sim.state, w = sim.level.waves[0];
+  if (units) w.units = units;
+  const i = 0;
+  s.waves[i] = false; w.on = 'enter';
+  const n0 = s.enemies.length;
+  s.player.x = w.x; s.player.y = w.y;
+  update(sim, 1 / 60, {});
+  return s.enemies.length - n0;
+}
+
+test('the living tower: each stratum starts its own readings, and they carry floor to floor', async () => {
+  const { ROUTE, TOWER } = await import('../js/content.js');
+  for (const S of ROUTE.strata) for (const k of TOWER.keys) assert.ok(S.tower[k] >= 0 && S.tower[k] <= 100, `${S.id} ${k}`);
+  const c = campaign();
+  const b = R.beginRoute(c, 0, 5);
+  const story = b.options.find((o) => o.kind === 'story');
+  const cfg = R.routeFloor(c, b.route, story);
+  assert.deepEqual(cfg.tower, ROUTE.strata[0].tower);
+  const sim = createSim(cfg, generateLevel(cfg.level));
+  const s = sim.state;
+  assert.deepEqual(s.tower, ROUTE.strata[0].tower, 'the floor starts from its stratum');
+  s.tower.power = 12; s.tower.security = 90;
+  s.carried.items.push('strongbox');
+  const exit = s.interactables.find((i) => i.kind === 'exit');
+  for (const e of s.enemies) { e.x = 60; e.y = 60; }
+  s.player.hp = s.player.maxHp = 1e6; s.player.x = exit.x; s.player.y = exit.y;
+  update(sim, 1 / 60, { interactPressed: true });
+  run(sim, 14, {});
+  assert.equal(s.report.outcome, 'extracted');
+  assert.equal(s.report.carry.tower.power, 12, 'the readings go down with Rook');
+  const next = R.advanceRoute(c, cfg, s.report);
+  const o2 = R.routeOptions(c, next).find((o) => o.kind !== 'rest');
+  const cfg2 = R.routeFloor(c, next, o2, s.report.carry);
+  const sim2 = createSim(cfg2, generateLevel(cfg2.level));
+  assert.equal(sim2.state.tower.power, 12, 'carried to the next floor');
+  assert.equal(sim2.state.tower.security, 90);
+  // off the route: the defaults
+  const { s: off } = armed([]);
+  assert.deepEqual(Object.keys(off.tower), TOWER.keys);
+});
+
+test('tower rules: power runs the turrets, the network the overrides and WARDEN, security and production the waves', async () => {
+  const { OVERRIDE } = await import('../js/content.js');
+  const { overridePreview } = await import('../js/sim.js');
+  // power
+  {
+    const { sim, s, p } = tower();
+    const [turret] = lineUp(sim, ['turret']);
+    turret.x = p.x - 200;
+    s.tower.power = 20; run(sim, 0.3, {});
+    assert.ok(turret.offline, 'no power, no turret');
+    s.tower.power = 80; run(sim, 0.3, {});
+    assert.ok(!turret.offline && !(turret.stunT > 0), 'power back, turret back');
+  }
+  // network: overrides cost less, WARDEN cannot adapt
+  {
+    const { sim, s, p } = tower();
+    const [robot] = lineUp(sim, ['guard']);
+    p.aim = 0; robot.x = p.x + 120; robot.y = p.y;
+    const full = overridePreview(sim).cost;
+    assert.equal(full, OVERRIDE.cost.robot);
+    s.tower.network = 20;
+    assert.equal(overridePreview(sim).cost, Math.round(OVERRIDE.cost.robot * 0.7), 'a third off with the network down');
+    s.warden.stats.close = 600; const lv = s.warden.level;
+    robot.x = 60; robot.y = 60;
+    triggerWave(sim);
+    assert.equal(s.warden.level, lv, 'WARDEN learned nothing');
+    assert.ok(s.wardenBlind);
+  }
+  // security, production and the Hollow change what a wave brings
+  const units = [{ kind: 'bandit', x: 0, y: 0 }, { kind: 'guard', x: 0, y: 0 }, { kind: 'grunt', x: 0, y: 0 }, { kind: 'gunman', x: 0, y: 0 }];
+  const count = (readings) => { const { sim } = tower(readings); const w = sim.level.waves[0]; return triggerWave(sim, units.map((u) => ({ ...u, x: w.x + 60, y: w.y }))); };
+  assert.equal(count({}), 4, 'neutral: the wave as built');
+  assert.equal(count({ security: 80 }), 5, 'high security: one more');
+  assert.equal(count({ production: 20 }), 3, 'low production: every other machine stays home');
+  assert.equal(count({ production: 90 }), 5, 'high production: one more machine');
+  assert.ok(count({ hollow: 80 }) >= 5, 'the Hollow high: walkers in the wave');
+  // low production: scrap in the caches
+  {
+    const { sim, s, p } = tower({ production: 20 });
+    const cache = s.interactables.find((i) => i.kind === 'cache' && !i.armory);
+    p.x = cache.x; p.y = cache.y + 20;
+    for (const o of s.interactables) if (o !== cache && Math.hypot(o.x - p.x, o.y - p.y) < 120) o.x += 9000;
+    run(sim, 1.2, { interactHeld: true });
+    assert.ok(cache.done && s.carried.loot.some((l) => l.name === 'Salvaged scrap'));
+  }
+});
+
+test('tower alert: stages, sources, reductions, and what each stage does to the floor', async () => {
+  const { ALERT } = await import('../js/content.js');
+  const { raiseAlert, lowerAlert, alertStage, extractTime, PLAYER } = await import('../js/sim.js');
+  assert.deepEqual([0, 24, 25, 49, 50, 74, 75, 100].map(alertStage), [0, 0, 1, 1, 2, 2, 3, 3]);
+  const { sim, s, p } = tower();
+  const calm = s.enemies.filter((e) => !e.dead && ['bandit', 'gunman'].includes(e.kind));
+  for (const e of calm) { e.x = p.x + 900; e.y = p.y; }
+  raiseAlert(sim, 30);
+  assert.equal(s.alertStage, 1);
+  assert.ok(sim.events.some((e) => e.type === 'alert_stage' && e.id === 'elevated' && e.up));
+  // ELEVATED: one more unit per wave
+  const w = sim.level.waves[0];
+  const units = [{ kind: 'bandit', x: w.x + 60, y: w.y }, { kind: 'gunman', x: w.x + 60, y: w.y }];
+  const wsim = tower();
+  raiseAlert(wsim.sim, 30);
+  assert.equal(triggerWave(wsim.sim, units), 3, 'elevated: an extra unit');
+  // HIGH: patrols converge on where Rook was last seen; a wave seals the nearest exit
+  s.seenX = p.x; s.seenY = p.y;
+  raiseAlert(sim, 25);
+  assert.equal(s.alertStage, 2);
+  assert.ok(calm.some((e) => e.state === 'investigate' && Math.hypot(e.targetX - p.x, e.targetY - p.y) < 80), 'converging');
+  w.units = units;
+  triggerWave(sim);
+  const sealed = s.interactables.filter((i) => i.kind === 'exit' && i.sealT > 0);
+  assert.equal(sealed.length, 1, 'one exit sealed');
+  p.x = sealed[0].x; p.y = sealed[0].y;
+  update(sim, 1 / 60, { interactPressed: true });
+  assert.ok(!s.extract.active, 'cannot leave by a sealed exit');
+  run(sim, ALERT.high.seal + 0.5, {});
+  assert.ok(!(sealed[0].sealT > 0), 'the seal lifts');
+  // CRITICAL: one hunter squad, and the lift takes longer
+  const n0 = s.enemies.length;
+  raiseAlert(sim, 40);
+  assert.equal(s.alertStage, 3);
+  assert.ok(s.squadSent && s.enemies.length > n0 && s.enemies.some((e) => e.hunter), 'hunters sent');
+  const n1 = s.enemies.length;
+  lowerAlert(sim, 30); raiseAlert(sim, 30);
+  assert.ok(s.enemies.length <= n1 + 1, 'only once a floor');
+  assert.ok(extractTime(s) > PLAYER.extractTime);
+  // reductions: the hook, and jamming the terminal (which also cuts the network)
+  lowerAlert(sim, 100);
+  assert.equal(s.alertStage, 0);
+  assert.ok(sim.events.some((e) => e.type === 'alert_stage' && !e.up));
+  {
+    const t = tower();
+    t.s.alert = 40; t.s.alertStage = 1;
+    const term = infraAt(t.s, 'terminal', t.p.x + 120, t.p.y);
+    t.p.aim = 0; t.p.hack = 100;
+    update(t.sim, 1 / 60, { hack: true });
+    assert.ok(term.done && t.s.jamT > 0);
+    assert.ok(t.s.alert < 40 - ALERT.lower.jam + 1, 'jamming calms the tower');
+    assert.equal(t.s.tower.network, NEUTRAL.network - 30, 'and cuts the network');
+  }
+  // sources: a flare, the objective, the lockdown
+  {
+    const t = tower();
+    const [scout] = lineUp(t.sim, ['scout']);
+    scout.state = 'flare'; scout.flared = true; scout.atk.t = 0.01;
+    const a0 = t.s.alert;
+    run(t.sim, 0.2, {});
+    assert.ok(t.s.alert >= a0 + ALERT.gain.flare, 'the scout\'s flare raises the alert');
+    const { CLOCK } = await import('../js/sim.js');
+    t.s.clockOffset = CLOCK.night + 1 - t.s.t;
+    run(t.sim, 0.1, {});
+    assert.ok(t.s.alert >= ALERT.gain.lockdown, 'lockdown: at least HIGH');
+  }
+});
+
+test('blackout: a junction overridden goes dark locally, one worked by hand floor-wide; both cut Rook\'s sight', async () => {
+  const { BLACKOUT } = await import('../js/content.js');
+  const { visionRadius, towerValue, networkDown, startBlackout } = await import('../js/sim.js');
+  // partial: override the junction
+  {
+    const { sim, s, p } = tower();
+    const [turret] = lineUp(sim, ['turret']);
+    turret.x = p.x - 150; turret.y = p.y;
+    const j = infraAt(s, 'junction', p.x + 150, p.y);
+    p.aim = 0; p.hack = 100;
+    const v0 = visionRadius(sim);
+    update(sim, 1 / 60, { hack: true });
+    assert.equal(s.blackout?.kind, 'partial');
+    assert.ok(j.surged && !j.done, 'it can still be worked by hand');
+    assert.ok(turret.offline, 'turrets in reach go dark');
+    assert.ok(Math.abs(visionRadius(sim) / v0 - BLACKOUT.vision) < 0.01, 'Rook sees less in it too');
+    assert.ok(sim.events.some((e) => e.type === 'blackout' && e.kind === 'partial'));
+    run(sim, BLACKOUT.partial.time + 0.5, {});
+    assert.equal(s.blackout, null);
+    assert.ok(sim.events.some((e) => e.type === 'power_restored'));
+    assert.ok(!turret.offline, 'the turret comes back');
+  }
+  // full: by hand. Power 0, network down, the weapons cache on a mag-lock until the power is back
+  {
+    const { sim, s, p } = tower();
+    const j = infraAt(s, 'junction', p.x, p.y + 4);
+    run(sim, 0.3, { interactHeld: true });
+    assert.ok(j.done && s.blackout?.kind === 'full');
+    assert.equal(towerValue(s, 'power'), 0);
+    assert.equal(s.tower.power, NEUTRAL.power, 'the reading itself comes back after');
+    assert.ok(networkDown(s));
+    const armory = s.interactables.find((i) => i.armory);
+    p.x = armory.x; p.y = armory.y + 20;
+    for (const o of s.interactables) if (o !== armory && o.kind !== 'exit' && Math.hypot(o.x - p.x, o.y - p.y) < 120) o.x += 9000;
+    run(sim, 1.2, { interactHeld: true });
+    assert.ok(!armory.done, 'locked without power');
+    run(sim, BLACKOUT.full.time, {});
+    assert.equal(s.blackout, null);
+    run(sim, 1.2, { interactHeld: true });
+    assert.ok(armory.done, 'opens once the power is back');
+  }
+  // corrupted: with the Hollow high the dark brings walkers
+  {
+    const { sim, s, p } = tower({ hollow: 80 });
+    const w0 = s.enemies.filter((e) => e.kind === 'walker').length;
+    startBlackout(sim, 'full', p.x, p.y);
+    assert.ok(s.blackout.corrupt);
+    assert.ok(s.enemies.filter((e) => e.kind === 'walker').length > w0, 'something came up the dead lines');
+  }
+  // the relay by hand is a full blackout too, and its shifts stay
+  {
+    const { sim, s, p } = tower();
+    infraAt(s, 'relay', p.x, p.y + 4);
+    run(sim, 0.3, { interactHeld: true });
+    assert.equal(s.blackout?.kind, 'full');
+    assert.ok(s.tower.power < NEUTRAL.power && s.tower.network < NEUTRAL.network);
+  }
+});
+
+test('support: a company trooper links nearby allies of its side, until the network, a blackout or a bullet ends it', async () => {
+  const { TOWER } = await import('../js/content.js');
+  const { startBlackout, endBlackout } = await import('../js/sim.js');
+  const { sim, s } = tower();
+  const [trooper, guard, enforcer, bandit] = lineUp(sim, ['trooper', 'guard', 'enforcer', 'bandit']);
+  for (const e of [trooper, guard, enforcer, bandit]) { e.stunT = 1e5; }   // hold still
+  trooper.stunT = 0; trooper.state = 'idle';
+  run(sim, 0.3, {});
+  assert.equal(guard.link, trooper.id);
+  assert.equal(enforcer.link, trooper.id);
+  assert.ok(!bandit.link, 'not the other side');
+  const burn = (e) => { const hp = e.hp; s.hazards.push({ x: e.x, y: e.y, r: 12, t: 0.05, dps: 100 }); update(sim, 1 / 60, {}); s.hazards = []; return hp - e.hp; };
+  const linked = burn(guard);
+  s.tower.network = 20; run(sim, 0.3, {});
+  assert.ok(!guard.link, 'no network, no link');
+  const bare = burn(guard);
+  assert.ok(Math.abs(linked / bare - TOWER.link.armour) < 0.02, 'a linked unit takes a quarter less');
+  s.tower.network = 65; trooper.stunT = 0; run(sim, 0.3, {});
+  assert.equal(guard.link, trooper.id);
+  startBlackout(sim, 'full', 0, 0);
+  assert.ok(!guard.link, 'a blackout breaks it');
+  endBlackout(sim);
+  trooper.stunT = 0; run(sim, 0.3, {});
+  assert.equal(guard.link, trooper.id);
+  trooper.hp = 1;
+  burn(trooper);
+  assert.ok(trooper.dead && !guard.link, 'killing the trooper breaks it');
+});
+
+test('the checkpoint: breached by hand opens a service exit and tightens security; spoofed, it calms the tower', async () => {
+  {
+    const { sim, s, p } = tower();
+    for (const i of s.interactables) if (i.kind === 'cache') i.known = false;
+    const exits = s.interactables.filter((i) => i.kind === 'exit').length;
+    const cp = infraAt(s, 'checkpoint', p.x, p.y + 4);
+    run(sim, 0.3, { interactHeld: true });
+    assert.ok(cp.done);
+    assert.equal(s.tower.security, NEUTRAL.security + 20);
+    assert.ok(s.interactables.filter((i) => i.kind === 'cache').every((i) => i.known), 'every cache on the map');
+    assert.equal(s.interactables.filter((i) => i.kind === 'exit').length, exits + 1, 'a service exit');
+    assert.ok(s.alert > 0);
+  }
+  {
+    const { sim, s, p } = tower();
+    s.alert = 30; s.alertStage = 1;
+    const cp = infraAt(s, 'checkpoint', p.x + 120, p.y);
+    p.aim = 0; p.hack = 100;
+    update(sim, 1 / 60, { hack: true });
+    assert.ok(cp.done);
+    assert.equal(s.tower.security, NEUTRAL.security - 15);
+    assert.ok(s.alert < 30 - 10);
+  }
+});
+
+test('the living tower is deterministic through a snapshot, mid-blackout with links up', async () => {
+  const { startBlackout, raiseAlert } = await import('../js/sim.js');
+  const play = () => {
+    const t = tower({ hollow: 80 });
+    lineUp(t.sim, ['trooper', 'guard', 'turret']);
+    raiseAlert(t.sim, 55);
+    startBlackout(t.sim, 'partial', t.p.x + 100, t.p.y);
+    return t.sim;
+  };
+  const a = play(), b = play();
+  const input = { mx: 1, my: 0.3, ax: 1, ay: 0, fireHeld: true, fire: true };
+  run(a, 3, input); run(b, 3, input);
+  assert.equal(snapshot(a), snapshot(b));
+  const c = restoreSim(JSON.parse(snapshot(a)), a.level);
+  run(a, 3, input); run(c, 3, input);
+  assert.equal(snapshot(a), snapshot(c));
+  assert.ok(a.state.blackout === null || a.state.blackout.kind === 'partial');
 });

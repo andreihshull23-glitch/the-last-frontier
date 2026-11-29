@@ -578,6 +578,8 @@ export function routeFloor(c, route, option, carry = null) {
   }
   config.route = JSON.parse(JSON.stringify(route));
   config.floorKind = option.kind;
+  // the stratum's tower readings for its first floor; later floors carry theirs down (carry.tower)
+  if (S.tower) config.tower = { ...S.tower };
   if (carry) {
     config.carry = JSON.parse(JSON.stringify(carry));
     // an elite floor's prize: a relic Rook does not have, carried down to this floor

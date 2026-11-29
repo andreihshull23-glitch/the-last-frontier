@@ -1,8 +1,8 @@
 // Screen-space HUD drawn on a 2D canvas above the 3D view: objectives, map,
 // vitals, weapons, markers over things in the world, prompts and toasts.
-import { TILE as TS, PX, MACRO, ENEMIES, GUNS, GUN_ORDER, ITEMS, SOLID, ROCK, WATER, INDOOR, GROUND, RELICS, ELITES, SYNERGIES, WARDEN, OVERRIDE, OVERCLOCK, SYSTEMS } from './content.js';
+import { TILE as TS, PX, MACRO, ENEMIES, GUNS, GUN_ORDER, ITEMS, SOLID, ROCK, WATER, INDOOR, GROUND, RELICS, ELITES, SYNERGIES, WARDEN, OVERRIDE, OVERCLOCK, SYSTEMS, TOWER } from './content.js';
 import { edgeBlood } from './gfx/gore.js';
-import { PLAYER, CLOCK, clockTime, nightFactor, objectiveList, objectiveDone, unsecuredValue, focusPrompt, bossState, currentGun, angleDiff, overridePreview, cargoCap, cargoLoad } from './sim.js';
+import { PLAYER, CLOCK, clockTime, nightFactor, objectiveList, objectiveDone, unsecuredValue, focusPrompt, bossState, currentGun, angleDiff, overridePreview, cargoCap, cargoLoad, towerState, towerCard, infraStatus } from './sim.js';
 
 export const FONT_DISPLAY = '"Jersey 15", "Arial Narrow", "Helvetica Neue", sans-serif';
 export const FONT_MONO = '"IBM Plex Mono", ui-monospace, Menlo, monospace';
@@ -130,15 +130,16 @@ function drawMapMarkers(ctx, sim, x, y, sc, big, ui) {
       ctx.strokeStyle = SAGE; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(mx, my, big ? 6 : 3.5, 0, TAU); ctx.stroke();
     } else if (it.kind === 'infra' && (it.seen || big)) {
-      const c = it.sys === 'chute' ? '#5dff9a' : it.sys === 'terminal' ? '#3fe0ff' : '#ffb43f';
+      const c = infraStatus(sim, it).colour;
       ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.strokeRect(mx - 3, my - 3, 6, 6);
       if (big) label(ctx, SYSTEMS[it.sys]?.label.toUpperCase() ?? '', mx, my - 9, c, `700 10px ${FONT_MONO}`);
     } else if (it.kind === 'talk' && ui?.town?.giver === it.role) {
       label(ctx, '!', mx, my + 4, LAMP, `900 ${big ? 18 : 13}px ${FONT_DISPLAY}`);
     }
   }
+  const blind = !big && s.mode !== 'town' && towerState(sim).dark;   // the blackout takes the map's live feed
   for (const e of s.enemies) {
-    if (e.dead || ENEMIES[e.kind].ai === 'none') continue;
+    if (e.dead || ENEMIES[e.kind].ai === 'none' || (blind && !(e.target || e.kind === 'bounty'))) continue;
     const [mx, my] = at(e.x, e.y);
     if (e.target || e.kind === 'bounty') {
       if (!e.known) continue;
@@ -167,6 +168,12 @@ function drawMinimap(r, ctx, sim, right, top, maxW, maxH, ui) {
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(foggedMap(r, sim), x, y, w, h);
   drawMapMarkers(ctx, sim, x, y, sc, false, ui);
+  // in a blackout the feed breaks up: static over the map, and no enemy contacts
+  if (sim.state.mode !== 'town' && towerState(sim).dark) {
+    ctx.fillStyle = 'rgba(8,6,14,0.55)'; ctx.fillRect(x, y, w, h);
+    for (let i = 0; i < 26; i++) { ctx.fillStyle = `rgba(255,${60 + Math.random() * 80},${60 + Math.random() * 60},${Math.random() * 0.3})`; ctx.fillRect(x + Math.random() * w, y + Math.random() * h, 2 + Math.random() * 16, 1 + Math.random() * 1.5); }
+    label(ctx, 'NO FEED', x + w / 2, y + h - 6, '#ff5a4a', `700 9px ${FONT_MONO}`);
+  }
   return { x, y, w, h };
 }
 
@@ -193,6 +200,10 @@ function drawBigMap(r, ctx, sim, ui) {
   label(ctx, (L.name || 'MAP').toUpperCase(), w / 2, y - 22, LAMP, `900 ${w < 640 ? 22 : 30}px ${FONT_DISPLAY}`);
   const legend = s.mode === 'town' ? 'YOU ▸   SHOPS ■   FREIGHT LIFT ○' : 'YOU ▸   OBJECTIVE ◆   EXIT ○   CACHE ▪   ENEMY ●';
   label(ctx, legend, w / 2, y + mh + 26, DUST, `600 ${w < 640 ? 9.5 : 11}px ${FONT_MONO}`);
+  if (s.mode !== 'town') {
+    const T = towerState(sim);
+    label(ctx, TOWER.keys.map((k) => `${k.toUpperCase()} ${T.values[k]}`).join('   ') + `   ALERT ${T.S.name}`, w / 2, y - 6, T.S.colour, `600 ${w < 640 ? 9 : 10.5}px ${FONT_MONO}`);
+  }
   label(ctx, r.touch ? 'TAP MAP TO CLOSE' : 'M OR TAB TO CLOSE', w / 2, y + mh + 44, DUST, `500 10px ${FONT_MONO}`);
 }
 
@@ -264,6 +275,14 @@ function drawWorldOverlays(r, ctx, sim, dt, b, ui) {
       ctx.fillStyle = ELITES[e.elite].colour; ctx.fillText(ELITES[e.elite].name.toUpperCase(), q.x, q.y - 10);
       top -= 12;
     }
+    if (visible && dist < 40 && (e.link || (def.role === 'support' && s.enemies.some((o) => o.link === e.id)))) {
+      // a cyan diamond: linked to a support unit (filled), or the support unit itself (outline)
+      const c = TOWER.status.connected.colour, k = 4.5, yy = top - 8;
+      ctx.fillStyle = c; ctx.strokeStyle = c; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(q.x, yy - k); ctx.lineTo(q.x + k, yy); ctx.lineTo(q.x, yy + k); ctx.lineTo(q.x - k, yy); ctx.closePath();
+      if (e.link) ctx.fill(); else ctx.stroke();
+      top -= 12;
+    }
     if (visible && e.shield > 0 && dist < 46) {
       const bw = 38, f = clamp(e.shield / (e.shieldMax || 1), 0, 1);
       ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(q.x - bw / 2 - 1, q.y + 2, bw + 2, 4);
@@ -307,6 +326,7 @@ function drawWorldOverlays(r, ctx, sim, dt, b, ui) {
     if (!it.known || it.done) continue;
     const dist = Math.round(Math.hypot(it.x - p.x, it.y - p.y) * U);
     if (it.kind === 'objective') marker(r, ctx, it.x, it.y, 1.6, b, LAMP, 'diamond', `${dist}m`);
+    else if (it.kind === 'exit' && it.sealT > 0) marker(r, ctx, it.x, it.y, 2.4, b, BLOOD, 'ring', `SEALED ${Math.ceil(it.sealT)}s`, 1);
     else if (it.kind === 'exit') marker(r, ctx, it.x, it.y, 2.4, b, SAGE, 'ring', done ? `EXIT ${dist}m` : `${dist}m`, done ? 1 : 0.55);
     else if (it.kind === 'ride' && ui.town?.canRide) marker(r, ctx, it.x, it.y, 2.6, b, SAGE, 'ring', dist > 6 ? `FREIGHT LIFT ${dist}m` : '', 0.9);
     else if (it.kind === 'talk' && ui.town?.giver === it.role) marker(r, ctx, it.x, it.y, 2.75, b, LAMP, 'bang', dist > 9 ? `${dist}m` : '');
@@ -329,6 +349,54 @@ function drawWorldOverlays(r, ctx, sim, dt, b, ui) {
 }
 
 // ---- panels ----------------------------------------------------------------------
+
+/** The tower's alert: stage and bar, coloured by stage, and a line of tags for the readings that are in force. */
+function drawAlert(ctx, sim, x, y, compact, align) {
+  const T = towerState(sim);
+  const w = compact ? 96 : 150;
+  const x0 = align === 'right' ? x - w : x - w / 2;
+  const tx = align === 'right' ? x0 + w : x0 + w / 2, ta = align === 'right' ? 'right' : 'center';
+  label(ctx, `ALERT ${T.S.name}${compact ? '' : ` · ${T.S.label.toUpperCase()}`}`, tx, y + 8, T.S.colour, `700 ${compact ? 9 : 10}px ${FONT_MONO}`, ta);
+  ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fillRect(x0, y + 12, w, 3);
+  ctx.fillStyle = T.S.colour; ctx.fillRect(x0, y + 12, w * clamp(T.alert / 100, 0, 1), 3);
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  for (const f of [0.25, 0.5, 0.75]) ctx.fillRect(x0 + w * f - 0.5, y + 12, 1, 3);
+  if (!T.tags.length) return;
+  ctx.font = `600 ${compact ? 8.5 : 9.5}px ${FONT_MONO}`;
+  const tags = T.tags.slice(0, compact ? 2 : 4), gap = 8;
+  const widths = tags.map((g) => ctx.measureText(g.text).width);
+  const total = widths.reduce((a, v) => a + v, 0) + gap * (tags.length - 1);
+  let cx = align === 'right' ? x0 + w - total : x0 + w / 2 - total / 2;
+  ctx.textAlign = 'left';
+  tags.forEach((g, i) => { ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillText(g.text, cx + 1, y + 27); ctx.fillStyle = g.colour; ctx.fillText(g.text, cx, y + 26); cx += widths[i] + gap; });
+}
+
+/** The tower card: what is in the sights or underfoot, its status, what an override costs and does. */
+function drawTowerCard(r, ctx, sim, cross, compact) {
+  const C = towerCard(sim);
+  if (!C) return;
+  const key = r.pad ? r.pad.hack : 'T', use = r.touch ? 'ACT' : r.pad ? r.pad.use : 'E';
+  const cw = compact ? 190 : 230;
+  ctx.font = `500 ${compact ? 9.5 : 10.5}px ${FONT_MONO}`;
+  const line = wrap(ctx, C.line, cw - 18).slice(0, 3);
+  const keys = r.touch ? '' : [C.cost !== null ? `[${key}] override` : '', C.use ? `[${use}] ${C.hold ? 'hold to use' : 'use'}` : ''].filter(Boolean).join('   ');
+  const ch = 50 + line.length * 13 + (keys ? 14 : 0);
+  const x = Math.min(r.view.w - cw - 10, cross.x + 46), y = cross.y - ch - 18;
+  ctx.fillStyle = 'rgba(10,9,24,0.84)'; ctx.fillRect(x, y, cw, ch);
+  ctx.fillStyle = C.colour; ctx.fillRect(x, y, 3, ch);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = C.colour; ctx.font = `700 ${compact ? 11 : 12}px ${FONT_MONO}`;
+  ctx.fillText(truncate(ctx, C.name.toUpperCase(), cw - 18), x + 10, y + 15);
+  ctx.font = `600 ${compact ? 9.5 : 10.5}px ${FONT_MONO}`;
+  ctx.fillStyle = DUST; ctx.fillText('Status', x + 10, y + 29);
+  ctx.fillStyle = C.colour; ctx.fillText(C.status, x + 62, y + 29);
+  ctx.fillStyle = DUST; ctx.fillText('Override', x + 10, y + 42);
+  ctx.fillStyle = C.cost === null ? 'rgba(150,160,190,0.7)' : C.ok ? LAMP : BLOOD;
+  ctx.fillText(C.cost === null ? 'unavailable' : `${C.cost}${C.ok ? '' : ' (not enough)'}`, x + 72, y + 42);
+  ctx.fillStyle = INK; ctx.font = `500 ${compact ? 9.5 : 10.5}px ${FONT_MONO}`;
+  line.forEach((l, i) => ctx.fillText(l, x + 10, y + 56 + i * 13));
+  if (keys) { ctx.fillStyle = DUST; ctx.fillText(keys, x + 10, y + 58 + line.length * 13); }
+}
 
 function drawClock(ctx, s, x, y, compact, align) {
   const bonus = s.config.sundownBonus ?? 0;
@@ -543,20 +611,24 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     if (narrow) drawClock(ctx, s, right, top + mm.h + 12, true, 'right');
     else drawClock(ctx, s, w / 2, top + 4, false, 'center');
   }
-  if (!r.touch && r.keyHints && !compact) label(ctx, `[${r.pad ? r.pad.map : 'M'}] MAP`, right, top + mm.h + (narrow && !town && !s.noClock ? 54 : 20), DUST, `500 10px ${FONT_MONO}`, 'right');
+  if (!r.touch && r.keyHints && !compact) label(ctx, `[${r.pad ? r.pad.map : 'M'}] MAP`, right, top + mm.h + (narrow && !town ? (s.noClock ? 52 : 84) : 20), DUST, `500 10px ${FONT_MONO}`, 'right');
 
   // ---- vitals ----
   const barW = compact ? 118 : r.touch ? 160 : 210;
   const vitalsX = left, vitalsY = r.touch ? top + panelH + 10 : bottom - 58;
-  let stackY = narrow ? Math.max(top + panelH, r.touch ? vitalsY + 58 : 0, top + mm.h + 34) + 12 : top + 44;
-  const bounds = { left: left + 14, right: right - 14, top: narrow ? stackY + 8 : top + 74, bottom: r.touch ? bottom - 16 : bottom - 78 };
+  // the tower's alert under the lockdown clock (or where the clock would be)
+  const alertY = town ? 0 : narrow ? top + mm.h + (s.noClock ? 12 : 44) : top + (s.noClock ? 4 : 34);
+  if (!town) drawAlert(ctx, sim, narrow ? right : w / 2, alertY, narrow, narrow ? 'right' : 'center');
+  const head = town ? 0 : 36;
+  let stackY = narrow ? Math.max(top + panelH, r.touch ? vitalsY + 58 : 0, top + mm.h + 34 + head) + 12 : top + 44 + head;
+  const bounds = { left: left + 14, right: right - 14, top: narrow ? stackY + 8 : top + 74 + head, bottom: r.touch ? bottom - 16 : bottom - 78 };
 
   drawWorldOverlays(r, ctx, sim, dt, bounds, ui);
 
   // boss
   const boss = bossState(sim);
   if (boss) {
-    const bw = Math.min(460, w - 60), bx = w / 2 - bw / 2, by = narrow ? stackY : top + 44;
+    const bw = Math.min(460, w - 60), bx = w / 2 - bw / 2, by = narrow ? stackY : top + 44 + head;
     if (narrow) stackY += 40; else stackY = Math.max(stackY, by + 40);
     label(ctx, boss.name.toUpperCase(), w / 2, by + 10, BLOOD, `800 14px ${FONT_DISPLAY}`);
     ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(bx - 1, by + 15, bw + 2, 10);
@@ -569,10 +641,11 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     const bw = Math.min(330, w - 40), bx = w / 2 - bw / 2, by = stackY;
     stackY += 44;
     panel(ctx, bx, by, bw, 34);
-    const left2 = Math.max(0, PLAYER.extractTime - s.extract.t);
+    const xt = towerState(sim).extractTime;
+    const left2 = Math.max(0, xt - s.extract.t);
     label(ctx, `LEAVING · ${left2.toFixed(1)}s · STAY IN THE CIRCLE`, w / 2, by + 15, SAGE, `800 14px ${FONT_DISPLAY}`);
     ctx.fillStyle = 'rgba(169,201,143,0.25)'; ctx.fillRect(bx + 10, by + 22, bw - 20, 5);
-    ctx.fillStyle = SAGE; ctx.fillRect(bx + 10, by + 22, (bw - 20) * (s.extract.t / PLAYER.extractTime), 5);
+    ctx.fillStyle = SAGE; ctx.fillRect(bx + 10, by + 22, (bw - 20) * clamp(s.extract.t / xt, 0, 1), 5);
   }
 
   // comms: a voice in your ear, typed out, bottom left above the vitals
@@ -675,7 +748,8 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     if (W && W.level > 0 && W.focus) {
       const P = WARDEN.patterns[W.focus];
       const txt = `WARDEN ${'▮'.repeat(W.level)}${'▯'.repeat(WARDEN.max - W.level)}  ${ELITES[P.counter]?.name.toUpperCase() ?? ''}`;
-      label(ctx, txt, w / 2, top + (s.noClock ? 10 : 46), TONE.warden, `700 11px ${FONT_MONO}`);
+      if (narrow) label(ctx, txt, right, alertY + 40, TONE.warden, `700 10px ${FONT_MONO}`, 'right');
+      else label(ctx, txt, w / 2, alertY + 40, TONE.warden, `700 11px ${FONT_MONO}`);
     }
     // the bracket on whatever Override would hit, with its cost
     const ov = overridePreview(sim);
@@ -685,7 +759,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
         const k = 18, c = ov.ok ? '#3fe0ff' : 'rgba(150,160,190,0.7)';
         ctx.strokeStyle = c; ctx.lineWidth = 2;
         for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.beginPath(); ctx.moveTo(q.x + dx * k, q.y + dy * (k - 7)); ctx.lineTo(q.x + dx * k, q.y + dy * k); ctx.lineTo(q.x + dx * (k - 7), q.y + dy * k); ctx.stroke(); }
-        const what = { turret: 'TAKE TURRET', robot: 'TAKE CONTROL', shield: 'STRIP SHIELD', machine: 'SURGE', terminal: 'JAM REINFORCEMENTS', hatch: 'OPEN HATCH' }[ov.type];
+        const what = { turret: 'TAKE TURRET', robot: 'TAKE CONTROL', shield: 'STRIP SHIELD', machine: 'SURGE', terminal: 'JAM REINFORCEMENTS', hatch: 'OPEN HATCH', junction: 'LOCAL BLACKOUT', checkpoint: 'SPOOF CHECKPOINT' }[ov.type];
         label(ctx, `${what} ${ov.cost}`, q.x, q.y + k + 14, c, `700 10px ${FONT_MONO}`);
       }
     }
@@ -730,6 +804,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
 
   const cross = ui.freeCursor ?? { x: w / 2, y: h / 2 };
   if (s.phase === 'playing' && !r.mapOpen) drawCrosshair(ctx, cross, r, sim);
+  if (!town && s.phase === 'playing' && !r.mapOpen) drawTowerCard(r, ctx, sim, cross, compact);
 
   // what the action key does here
   const fp = focusPrompt(sim);
