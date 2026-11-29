@@ -274,6 +274,38 @@ export function generateTown(spec = {}) {
     prop('cyber/antenna-2', F.x1 - 1.4, F.zm - F.out * 0.3, { y: WALL_H + 0.7, solid: false });
   }
 
+  // ---- the deck's sections that open later (SECTIONS): a sign hung under the stall's header, a lit spot to stand on ----
+  // `spec.sections` lists the open ones; a section that is not open yet leaves no trace.
+  {
+    const open = spec.sections || [];
+    const SPOTS = [
+      ['trade', 'store', 12 - 2.6, 2.6, 12 - 2.2, NEON.gold],
+      ['workshop', 'gunsmith', 2.0, 5.2, 2.4, NEON.amber],
+      ['archive', 'telegraph', 1.1, 2.0, 1.7, NEON.violet],
+      ['network', 'hall', 11.2, 3.2, 11.6, NEON.green],
+    ];
+    for (const [id, bay, u, v, su, col] of SPOTS) {
+      if (!open.includes(id)) continue;
+      const F = frames[bay];
+      const [sx, sz] = F.T(su, 0.62);
+      box(L, sx, 2.2, sz - F.out * 0.04, 2.5, 0.62, 0.08, DARK, { c2: DARK2 });
+      for (const d of [-1.05, 1.05]) box(L, sx + d, 2.8, sz, 0.03, 0.45, 0.03, '#2a2c3a');
+      sign(SHOPS[id].sign, sx, 2.51, sz + F.out * 0.02, 2.3, 0.5, 0, F.out, col);
+      glow(sx, 2.17, sz + F.out * 0.02, 2.4, 0.04, 0.05, col);
+      light(sx, 2.3, sz + F.out * 0.7, col, 6);
+      const [x, z] = F.T(u, v);
+      const ring = cyl(L, x, 0.02, z, 0.75, 0.03, col, { seg: 16 }); ring.glow = true;
+      light(x, 1.2, z, col, 5);
+      shopSpot(id, x, z, 52);
+    }
+    if (open.includes('workshop')) {
+      const F = frames.gunsmith;
+      const [bx, bz] = F.T(1.1, F.D - 1.4);
+      glow(bx, 0.9, bz + F.out * 0.42, 1.5, 0.04, 0.04, NEON.amber);
+      lit('cyber/collectible-gear', bx + 0.5, bz, { y: 1.1, s: 0.6, r: F.r });
+    }
+  }
+
   // ---- customers: people standing at the bar, browsing, waiting -------------------------------
   const looksFor = ['townsman', 'townswoman', 'towns2', 'towns3', 'towns5', 'towns6', 'towns7'];
   const patrons = [

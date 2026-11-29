@@ -175,7 +175,7 @@ function leaveStage() {
 }
 
 /** What the town depends on. When it changes, the town is rebuilt (a watchtower goes up, a grave is dug). */
-const townKeyOf = (c) => `${c.investments.join(',')}|${c.prosperity}|${c.fallen.length}`;
+const townKeyOf = (c) => `${c.investments.join(',')}|${c.prosperity}|${c.fallen.length}|${(c.sections || []).join(',')}`;
 
 function townUI() {
   const c = app.campaign;
@@ -397,7 +397,7 @@ function cargoDone(take) {
   const used = rep.cargo.offer.reduce((a, o, i) => a + (take[i] ? o.bulk : 0), 0);
   if (used > room) return { ok: false, reason: `That is ${used} of ${room}. Leave something.` };
   rep.cargo.offer.forEach((o, i) => { o.take = Boolean(take[i]); });
-  rep.carried.loot = [...rep.cargo.offer.filter((o) => o.take).map((o) => ({ name: o.name, value: o.value, bulk: o.bulk })), ...(rep.cargo.coin || [])];
+  rep.carried.loot = [...rep.cargo.offer.filter((o) => o.take).map((o) => ({ name: o.name, value: o.value, bulk: o.bulk, ...(o.contraband ? { contraband: o.contraband } : {}) })), ...(rep.cargo.coin || [])];
   settleRide();
   return { ok: true };
 }
@@ -505,7 +505,7 @@ function townInteract(e) {
   if (e.kind === 'shop') openPanel(e.shop === 'stable' ? 'jobs' : e.shop);
   else if (e.kind === 'board' || e.kind === 'ride') openPanel('descent');
   else if (e.kind === 'talk') openPanel('talk', { role: e.role, name: e.name });
-  else if (e.kind === 'grave') toast(renderer, e.text || 'A wooden marker.', 'info', true);
+  else if (e.kind === 'grave') openPanel('runs', { text: e.text });
 }
 
 const SHOT_SOUND = { revolver: 'precise', fan: 'fan', rifle: 'rifleShot', shotgun: 'shotgunShot', smg: 'smgShot', longrifle: 'longShot', pulse: 'pulseShot', arc: 'arcShot', overcharge: 'overcharge' };

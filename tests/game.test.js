@@ -706,3 +706,186 @@ test('the QuikCred kiosk: a fee, locked for a few trips, then it pays out', asyn
   const cc = back.campaign || back;
   assert.equal(cc.depth, 2); assert.equal(cc.vault[0].amount, 50); assert.equal(cc.warden.focus, 'close'); assert.equal(cc.aftermath[0].id, 'relay');
 });
+
+// ---------------------------------------------------------------- contraband, the deck's sections, the Run Archive
+
+/** Use one interactable by holding use on it, with everything else moved out of the way. */
+function holdUse(sim, it) {
+  const s = sim.state, p = s.player;
+  for (const e of s.enemies) { e.x = 60; e.y = 60; }
+  p.hp = p.maxHp = 1e6; p.x = it.x; p.y = it.y + 4;
+  for (const o of s.interactables) if (o !== it && Math.hypot(o.x - it.x, o.y - it.y) < 160) o.x += 4000;
+  for (let i = 0; i < 120 && !it.done; i++) update(sim, 1 / 60, { interactHeld: true });
+}
+function extract(sim) {
+  const s = sim.state, exit = s.interactables.find((i) => i.kind === 'exit');
+  for (const e of s.enemies) { e.x = 60; e.y = 60; }
+  s.player.hp = s.player.maxHp = 1e6; s.player.x = exit.x; s.player.y = exit.y;
+  update(sim, 1 / 60, { interactPressed: true });
+  run(sim, 12, {});
+}
+const die = (sim) => { sim.state.player.hp = 0; run(sim, 3, {}); };
+
+test('contraband: a cache can hold it; it rides home as cargo and goes to the stash, not the till', async () => {
+  const { CONTRABAND, CONTRABAND_DROP } = await import('../js/content.js');
+  const c = campaign();
+  const b = R.beginRoute(c, 0, 5);
+  const story = b.options.find((o) => o.kind === 'story');
+  const cfg = R.routeFloor(c, b.route, story);
+  assert.ok(cfg.contraband.pool.length && cfg.contraband.pool.every((id) => CONTRABAND[id].strata.includes(0)), 'the stratum\'s own contraband');
+  assert.ok(R.routeFloor(c, b.route, { ...story, kind: 'elite' }).contraband.mul > 1, 'more on an elite floor');
+  const keep = { ...CONTRABAND_DROP, tier: [...CONTRABAND_DROP.tier] };
+  CONTRABAND_DROP.tier = [1, 1, 1]; CONTRABAND_DROP.max = 1;
+  try {
+    const sim = createSim(cfg, generateLevel(cfg.level));
+    const s = sim.state;
+    const cache = s.interactables.find((i) => i.kind === 'cache' && !i.armory) || s.interactables.find((i) => i.kind === 'cache');
+    holdUse(sim, cache);
+    const got = s.carried.loot.find((l) => l.contraband);
+    assert.ok(got && CONTRABAND[got.contraband] && got.bulk === CONTRABAND[got.contraband].bulk, 'a contraband find, with its bulk');
+    s.carried.items.push('strongbox');
+    extract(sim);
+    assert.equal(s.report.outcome, 'extracted');
+    assert.ok(s.report.carried.loot.some((l) => l.contraband === got.contraband), 'the report carries it');
+    assert.ok(s.report.cargo.offer.some((o) => o.contraband === got.contraband), 'the cargo screen knows it');
+    const cash = c.cash;
+    const sum = R.resolveExpedition(c, s.report);
+    assert.ok(sum.ok);
+    assert.deepEqual(c.stash, [got.contraband], 'in the stash');
+    assert.equal(c.found[got.contraband], 1);
+    assert.ok(R.sectionOpen(c, 'trade'), 'the first contraband opens the Trading Post');
+    const sold = s.report.carried.loot.filter((l) => !l.contraband).reduce((a, l) => a + l.value, 0);
+    assert.ok(c.cash - cash >= sold && !sum.lines.some((l) => /^Sold/.test(l.label) && l.value === `+¢${sold + got.value}`), 'not sold at the lift');
+    assert.equal(c.runs.length, 1);
+    assert.deepEqual(c.runs[0].contraband, [CONTRABAND[got.contraband].name]);
+    assert.deepEqual(c.runs[0].chapters, [CHAPTERS[0].title]);
+  } finally { Object.assign(CONTRABAND_DROP, keep); }
+});
+
+test('contraband: lost if Rook goes down with it, safe if a chute sent it home', () => {
+  const c = campaign();
+  const b = R.beginRoute(c, 0, 5);
+  const cfg = R.routeFloor(c, b.route, b.options.find((o) => o.kind === 'fight') || b.options[0]);
+  const sim = createSim(cfg, generateLevel(cfg.level));
+  const s = sim.state;
+  s.carried.loot.push({ name: 'Black Ledger Chip', value: 80, bulk: 1, contraband: 'ledger_chip' });
+  die(sim);
+  const sum = R.resolveExpedition(c, s.report);
+  assert.equal(sum.outcome, 'died');
+  assert.deepEqual(c.stash, [], 'gone');
+  assert.ok(sum.lost.some((l) => l.includes('Black Ledger Chip')));
+  assert.equal(c.runs[0].outcome, 'died');
+  assert.equal(c.runs[0].lost, 1);
+  assert.match(c.runs[0].line, /WARDEN/);
+  // a failed trip scouts the stratum: the next trip down it says so, once
+  assert.equal(c.scouted[0].st, 0);
+  const again = R.beginRoute(c, 0, 6);
+  assert.match(again.route.scout, /Scouted/);
+  assert.equal(c.scouted.length, 0);
+  R.abortExpedition(c, c.activeExpedition.id);
+
+  // the chute: sent home, then Rook goes down; it still reaches the stash, and is not paid out as creds
+  const c2 = campaign();
+  const { sim: sim2 } = ride(c2, R.availableMissions(c2)[0].id);
+  const s2 = sim2.state;
+  s2.carried.loot.push({ name: 'WARDEN Core Fragment', value: 90, bulk: 2, contraband: 'warden_core' });
+  const chute = s2.interactables.find((i) => i.kind === 'infra' && i.sys === 'chute');
+  holdUse(sim2, chute);
+  assert.ok(s2.secured.some((l) => l.contraband === 'warden_core'), 'the chute takes it');
+  c2.cash = 0;
+  die(sim2);
+  R.resolveExpedition(c2, s2.report);
+  assert.deepEqual(c2.stash, ['warden_core']);
+  assert.equal(c2.cash, 0, 'not paid as creds');
+});
+
+test('contraband: sell, give, research; the workshop, the archive, the Network', async () => {
+  const { gunStats } = await import('../js/content.js');
+  const c = campaign();
+  c.stash = ['security', 'security', 'blueprint', 'memory', 'memory', 'memory', 'manifest', 'artifact', 'cell', 'ledger_chip', 'warden_core'];
+  c.cash = 0;
+  assert.ok(R.useContraband(c, 'security', 'sell').ok);
+  assert.equal(c.cash, 55);
+  assert.equal(R.useContraband(c, 'security', 'research').ok, false, 'a security module cannot be researched');
+  assert.equal(R.useContraband(c, 'manifest', 'sell').ok, false, 'nobody buys an intake manifest');
+  const rep = c.rep.riders;
+  assert.ok(R.useContraband(c, 'security', 'give').ok);
+  assert.equal(c.intel, 2); assert.equal(c.rep.riders, rep + 1);
+  assert.ok(!R.sectionOpen(c, 'network'));
+  assert.ok(R.useContraband(c, 'manifest', 'research').ok, 'manifest: names');
+  assert.equal(c.intel, 3);
+  assert.ok(R.sectionOpen(c, 'network'), 'intel opens the Network');
+  assert.deepEqual(R.networkAssists(c), ['safehouse']);
+  assert.equal(c.logs.length, 1, 'an intake record');
+  // the first blueprint opens the workshop with a mod that changes how a gun behaves
+  assert.equal(R.canBuyUpgrade(c, 'ricochet_sidearm').ok, false);
+  assert.ok(R.useContraband(c, 'blueprint', 'research').ok);
+  assert.ok(R.sectionOpen(c, 'workshop')); assert.deepEqual(c.mods, ['ricochet_sidearm']);
+  c.cash = 500;
+  assert.ok(R.buyUpgrade(c, 'ricochet_sidearm').ok, 'built without the workbench investment');
+  assert.equal(gunStats('revolver', c.armory.upgrades).bounce, 1);
+  assert.equal(gunStats('smg', ['arc_rattler']).chain, 1);
+  // memory archives open the archive and its investigations, in order, until there is nothing new
+  assert.ok(R.useContraband(c, 'memory', 'research').ok);
+  assert.ok(R.sectionOpen(c, 'archive'));
+  assert.ok(c.investigations.includes('calloway'));
+  assert.ok(R.useContraband(c, 'memory', 'research').ok);
+  assert.deepEqual(c.revealed, [1], 'Site 9 mapped');
+  assert.equal(R.canUseContraband(c, 'memory', 'research').ok, false, 'nothing new');
+  assert.ok(R.useContraband(c, 'memory', 'give').ok, 'but it can still be given');
+  // the other investigations' payoffs
+  c.warden = { level: 2, focus: 'close', stats: {}, runs: 1 };
+  assert.ok(R.useContraband(c, 'warden_core', 'research').ok); assert.equal(c.warden, null);
+  const cash = c.cash;
+  assert.ok(R.useContraband(c, 'ledger_chip', 'research').ok); assert.equal(c.cash, cash + 150);
+  assert.ok(R.useContraband(c, 'cell', 'research').ok); assert.ok(c.mods.includes('arc_rattler'));
+  assert.ok(R.useContraband(c, 'artifact', 'research').ok); assert.deepEqual(c.boons, ['core_shard']);
+  assert.equal(c.stash.length, 0);
+  // the trip: the Network's help and the boon reach the route config and the sim
+  c.intel = 10;
+  const b = R.beginRoute(c, 0, 21);
+  assert.deepEqual(b.route.assist, ['safehouse', 'maps', 'relic']);
+  assert.ok(b.route.relics.includes('core_shard') && b.route.relics.length === 2, 'the boon and the Network drop');
+  assert.deepEqual(c.boons, [], 'a boon is used once');
+  const cfg = R.routeFloor(c, b.route, b.options[0]);
+  assert.equal(cfg.intel.fullMap, true);
+  const sim = createSim(cfg, generateLevel(cfg.level));
+  assert.deepEqual([...sim.state.player.relics].sort(), [...b.route.relics].sort(), 'Rook starts with them');
+  const stop = { ...b.route, f: 1 };
+  assert.ok(R.routeOptions(c, stop).some((o) => o.kind === 'rest'), 'a safehouse is always offered');
+  assert.ok(!R.routeOptions(c, { ...stop, restUsed: true }).some((o) => o.kind === 'rest'));
+});
+
+test('the Run Archive: every trip recorded, a line from the first template that fits, the last 30 kept', () => {
+  const base = { outcome: 'extracted', st: 1, cleared: 2, boss: false, chapters: [], systems: [], contraband: [], lost: 0 };
+  assert.equal(R.runLine({ ...base, systems: ['fabricator'] }), 'The production line never restarted.');
+  assert.match(R.runLine({ ...base, outcome: 'died', cleared: 0 }), /first floor/);
+  assert.match(R.runLine({ ...base, boss: true }), /held/);
+  assert.match(R.runLine({ ...base, contraband: ['Hollow Artifact'] }), /Hollow Artifact/);
+  assert.match(R.runLine(base), /2 floors/);
+  const c = campaign();
+  for (let i = 0; i < 34; i++) { assert.ok(R.beginRoute(c, 0, 100 + i).ok); R.resolveMissing(c); }
+  assert.equal(c.runs.length, 30);
+  assert.equal(c.runs[29].n, 34, 'newest last, numbered by trip');
+  assert.ok(c.runs.every((r) => r.line));
+});
+
+test('the deck shows its opened sections, and every new campaign field survives a save', () => {
+  const c = campaign();
+  c.sections = ['trade', 'workshop', 'archive', 'network'];
+  const L = generateLevel(R.townConfig(c).level);
+  assert.deepEqual(validateLevel(L), []);
+  for (const id of c.sections) assert.ok(L.items.some((i) => i.kind === 'shop' && i.shop === id), id);
+  const plain = generateLevel(R.townConfig(campaign()).level);
+  assert.ok(!plain.items.some((i) => i.shop === 'trade'), 'closed sections leave no trace');
+  Object.assign(c, {
+    stash: ['memory', 'cell'], found: { memory: 2, cell: 1 }, mods: ['ricochet_sidearm'], investigations: ['calloway'], intel: 7, boons: ['core_shard'],
+    revealed: [1], scouted: [{ st: 0, floor: 2, by: 'a Rust Saint' }],
+    runs: [{ n: 3, outcome: 'died', st: 0, where: 'The Stacks', cleared: 1, boss: false, chapters: ['The Missing Shipment'], systems: ['relay'], contraband: [], lost: 1, killedBy: 'a Rust Saint', line: 'x' }],
+  });
+  const back = R.fromSavePayload(JSON.parse(JSON.stringify(R.toSavePayload(c)))).campaign;
+  for (const k of ['stash', 'found', 'sections', 'mods', 'investigations', 'intel', 'boons', 'revealed', 'scouted', 'runs']) assert.deepEqual(back[k], c[k], k);
+  // junk is dropped
+  const junk = R.fromSavePayload({ format: R.SAVE_FORMAT, version: R.SAVE_VERSION, campaign: { ...c, stash: ['nope', 'cell', 3], sections: ['x'], mods: ['long_barrel'], runs: [{ outcome: 'bad' }], scouted: [{ st: 9 }] } }).campaign;
+  assert.deepEqual(junk.stash, ['cell']); assert.deepEqual(junk.sections, []); assert.deepEqual(junk.mods, []); assert.deepEqual(junk.runs, []); assert.deepEqual(junk.scouted, []);
+});
