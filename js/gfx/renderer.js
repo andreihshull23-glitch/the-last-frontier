@@ -2,7 +2,8 @@
 // plane is the ground (sim x -> world x, sim y -> world z, 32 units = 1 m).
 // This module reads the sim and never writes it.
 import { TILE as TS, PX, ENEMIES, WEAPONS, GUNS, RELICS, JUMP, SOLID, OPAQUE, BLOCKS_SHOT, ITEMS, ELITES } from '../content.js';
-import { castRay, isVisible, visionRadius, nightFactor, darkness, clockTime, CLOCK, PLAYER, haunted, focusPrompt } from '../sim.js';
+import { castRay, isVisible, visionRadius, nightFactor, darkness, clockTime, CLOCK, PLAYER, haunted, focusPrompt, infraStatus, inBlackout, towerValue, extractTime } from '../sim.js';
+import { TOWER } from '../content.js';
 import { buildWorld } from './world.js';
 import { createActors, LOOKS, drifterLook } from './actors.js';
 import { Merger } from './assets.js';
@@ -416,8 +417,17 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       else if (it.sys === 'hatch') { const h = procMesh((m) => { m.addBox(0, 0, 0, 1.3, 0.12, 1.3, 0.1, C('#3a3f4a'), C('#22262e')); m.addBox(0, 0.12, 0, 1.0, 0.04, 1.0, 0.2, C('#c9a23a'), C('#8a6e28')); }); g.add(h); }
       else if (it.sys === 'terminal') add('cyber/computer-large', 0.7);
       else if (it.sys === 'chute') add('station/container-flat-open', 0.75, 'deckprop');
+      else if (it.sys === 'junction') {
+        // a breaker cabinet with a hazard band and a throw lever
+        g.add(procMesh((m) => { m.addBox(0, 0, 0, 0.95, 1.7, 0.55, 0.1, C('#4a4f5a'), C('#2a2e36')); m.addBox(0, 1.25, 0.28, 0.8, 0.12, 0.02, 0, C('#d9a83a')); m.addBox(0, 0.4, 0.28, 0.5, 0.5, 0.02, 0, C('#1a1d24')); }));
+        const lv = add('cyber/lever', 0.9); lv.position.set(0.7, 0, 0);
+      } else if (it.sys === 'checkpoint') {
+        // a gate terminal and its barrier arm, striped
+        add('cyber/computer', 0.8);
+        g.add(procMesh((m) => { m.addBox(0.75, 0, 0, 0.22, 1.05, 0.22, 0, C('#3a3f4a')); for (let k = 0; k < 5; k++) m.addBox(1.05 + k * 0.4, 0.95, 0, 0.4, 0.1, 0.1, 0, C(k % 2 ? '#1a1d24' : '#ffb43f')); }));
+      }
       const lamp = new THREE.Mesh(G.box, basic(lampCol, { opacity: 0.95 }));
-      lamp.scale.set(0.3, 0.08, 0.3); lamp.position.y = it.sys === 'hatch' ? 0.3 : it.sys === 'relay' ? 3.2 : 2.0; g.add(lamp);
+      lamp.scale.set(0.3, 0.08, 0.3); lamp.position.y = it.sys === 'hatch' ? 0.3 : it.sys === 'relay' ? 3.2 : it.sys === 'checkpoint' ? 1.75 : 2.0; g.add(lamp);
       const ring = new THREE.Mesh(G.ring, basic(lampCol, { opacity: 0.6, side: THREE.DoubleSide })); ring.scale.setScalar(1.0); ring.position.y = 0.05; g.add(ring);
       o.lamp = lamp; o.ring = ring;
     } else if (it.kind === 'uplink') {
@@ -1001,6 +1011,12 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
           for (let i = 0; i < 40; i++) { const an = Math.random() * TAU, sp = 2 + Math.random() * 6; emit(sparks, { x: X, y: 1 + Math.random() * 1.5, z: Z, vx: Math.cos(an) * sp, vy: 2 + Math.random() * 4, vz: Math.sin(an) * sp, grav: 9, life: 0.6, size: 0.09, color: c, drag: 1 }); }
           break;
         }
+        case 'blackout':
+          // the junction (or relay) blows: sparks, then the lights go
+          r.shake = Math.max(r.shake, e.kind === 'full' ? 5 : 3);
+          for (let i = 0; i < 30; i++) { const an = Math.random() * TAU, sp = 1 + Math.random() * 4; emit(sparks, { x: X, y: 1.2 + Math.random(), z: Z, vx: Math.cos(an) * sp, vy: 1 + Math.random() * 3, vz: Math.sin(an) * sp, grav: 9, life: 0.5, size: 0.08, color: e.corrupt ? '#b98cff' : '#ffd27a', drag: 1 }); }
+          break;
+        case 'power_restored': flashAt(X, 3, Z, 4, '#9fdcff', 0.25); break;
         case 'synergy': {
           for (let i = 0; i < 40; i++) { const a = (i / 40) * Math.PI * 2; emit(sparks, { x: X, y: 1.2, z: Z, vx: Math.cos(a) * 5, vy: 1 + Math.random() * 2, vz: Math.sin(a) * 5, life: 0.6, size: 0.14, color: i % 2 ? '#ff3fa4' : '#3fe0ff' }); }
           break;
@@ -1265,7 +1281,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         a.material.emissive.setRGB(0.05, 0.35 + Math.sin(r.time * 10) * 0.1, 0.45);
         if (Math.random() < 0.3) emit(sparks, { x: e.x * U + (Math.random() - 0.5) * 0.5, y: 0.4 + Math.random() * 1.6, z: e.y * U + (Math.random() - 0.5) * 0.5, vy: 1.2, life: 0.35, size: 0.07, color: '#3fe0ff' });
       } else if (a.hackRing?.visible) { a.hackRing.visible = false; a.material.emissive.setRGB(0, 0, 0); }
-      if (e.offline && !a.dark) { a.dark = true; a.material.color.setRGB(0.35, 0.35, 0.4); }
+      if (Boolean(e.offline) !== Boolean(a.dark)) { a.dark = Boolean(e.offline); if (a.dark) a.material.color.setRGB(0.35, 0.35, 0.4); else a.material.color.setRGB(1, 1, 1); }
       if (a.eliteRing) {
         a.eliteRing.position.y = 0.05;
         a.eliteRing.material.opacity = 0.6 + Math.sin(r.time * 6 + e.id) * 0.25;
@@ -1470,10 +1486,20 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         } else o.group.visible = !it.done;
         if (o.spin) { o.spin.rotation.y += dt * 1.2; o.spin.position.y += Math.sin(r.time * 2) * dt * 0.08; }
       } else if (it.kind === 'exit') {
-        const active = s.extract.active && s.extract.id === it.id;
+        const active = s.extract.active && s.extract.id === it.id, xt = extractTime(s);
         o.ring.material.opacity = active ? 0.9 : 0.35 + Math.sin(r.time * 2) * 0.1;
-        o.fill.material.opacity = active ? 0.12 + (s.extract.t / PLAYER.extractTime) * 0.3 : 0;
-        o.fill.scale.setScalar(active ? PLAYER.extractRadius * U * (s.extract.t / PLAYER.extractTime) : 0.01);
+        o.fill.material.opacity = active ? 0.12 + (s.extract.t / xt) * 0.3 : 0;
+        o.fill.scale.setScalar(active ? PLAYER.extractRadius * U * Math.min(1, s.extract.t / xt) : 0.01);
+        // sealed by containment: the ring goes red
+        const sealed = it.sealT > 0;
+        if (o.sealed !== sealed) { o.sealed = sealed; o.ring.material.color.copy(col(sealed ? '#ff3a3a' : '#a9c98f')); }
+      } else if (it.kind === 'infra' && o.lamp) {
+        // the tower's colours: cyan connected, amber restricted, green by hand, violet corrupted, grey offline
+        const st = infraStatus(sim, it);
+        if (o.status !== st.id) { o.status = st.id; const c = col(st.colour); o.lamp.material.color.copy(c); if (o.ring) o.ring.material.color.copy(c); }
+        const flick = st.id === 'corrupted' ? (Math.random() < 0.12 ? 0.15 : 1) : 1;
+        o.lamp.material.opacity = (st.id === 'offline' ? 0.25 : 0.95) * flick;
+        if (o.ring) o.ring.material.opacity = (st.id === 'offline' ? 0.15 : 0.45 + Math.sin(r.time * 2.5 + it.id) * 0.15) * flick;
       }
     }
     // pickups
@@ -1498,9 +1524,16 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     for (const [id, m] of W.pickups) if (!seen.has(id)) { W.group.remove(m); m.material.dispose(); W.pickups.delete(id); }
   }
 
+  /** How lit the level's own lamps are at a spot: out in a blackout, low on emergency power, flickering when corrupted. */
+  function powerAt(s, x, z) {
+    const B = s.blackout;
+    if (B && inBlackout(s, x / U, z / U)) return B.corrupt && Math.random() < 0.05 ? 0.8 : 0.04;
+    return towerValue(s, 'power') < TOWER.low ? 0.6 : 1;
+  }
   function syncLights(sim, dt) {
     const s = sim.state, p = s.player, W = r.world;
     const dark = sim.level.neon ? 0.85 : sim.level.city ? Math.max(0.7, darkness(sim)) : darkness(sim);
+    const ride = s.mode !== 'town';
     for (const f of flashes) { f.t = Math.max(0, f.t - dt); if (f.t <= 0) f.light.intensity = 0; }
     const px = p.x * U, pz = p.y * U;
     const sources = [];
@@ -1515,12 +1548,16 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         if (l.kind === 'fire') continue;
         const d2 = (l.x - px) ** 2 + (l.z - pz) ** 2;
         if (d2 > 34 * 34) continue;
-        sources.push({ x: l.x, y: l.y, z: l.z, rgb: l.c, i: (l.kind === 'window' ? 0.9 : l.kind === 'glow' ? 1.6 : l.kind === 'shaft' ? 2.2 : 1.7) * dark, d: l.r * 1.25, pri: 0, d2 });
+        const pw = ride ? powerAt(s, l.x, l.z) : 1;
+        if (pw < 0.1) continue;
+        sources.push({ x: l.x, y: l.y, z: l.z, rgb: l.c, i: (l.kind === 'window' ? 0.9 : l.kind === 'glow' ? 1.6 : l.kind === 'shaft' ? 2.2 : 1.7) * dark * pw, d: l.r * 1.25, pri: 0, d2 });
       }
     }
     for (const it of s.interactables) {
       if (it.kind === 'objective' && it.item === 'shard' && !it.done) sources.push({ x: it.x * U, y: 2, z: it.y * U, color: '#9b8cff', i: 2.2 + Math.sin(r.time * 2) * 0.4, d: 11, pri: 1 });
       if (it.kind === 'exit' && s.extract.active && s.extract.id === it.id) sources.push({ x: it.x * U, y: 2.2, z: it.y * U, color: '#ffb35c', i: 1.2 + dark * 1.4, d: 9, pri: 1 });
+      // emergency lighting: the exits glow red in the dark, and while containment holds them sealed
+      if (it.kind === 'exit' && !it.done && ride && (inBlackout(s, it.x, it.y) || it.sealT > 0)) sources.push({ x: it.x * U, y: 2.6, z: it.y * U, color: '#ff2a2a', i: 2.2 + Math.sin(r.time * 4) * 0.6, d: 11, pri: 1 });
     }
     sources.sort((a, b) => (b.pri - a.pri) || (((a.x - px) ** 2 + (a.z - pz) ** 2) - ((b.x - px) ** 2 + (b.z - pz) ** 2)));
     worldLights.forEach((light, i) => {
@@ -1538,17 +1575,53 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       if (n >= glows.capacity) break;
       if ((l.x - px) ** 2 + (l.z - pz) ** 2 > 70 * 70) continue;
       const fire = l.kind === 'fire';
-      const flick = fire ? 0.8 + Math.sin(r.time * 13 + l.x) * 0.12 + Math.random() * 0.1 : 1;
+      const pw = ride && !fire ? powerAt(s, l.x, l.z) : 1;
+      if (pw < 0.1) continue;
+      const flick = (fire ? 0.8 + Math.sin(r.time * 13 + l.x) * 0.12 + Math.random() * 0.1 : 1) * pw;
       glows.P[n * 3] = l.x; glows.P[n * 3 + 1] = l.y; glows.P[n * 3 + 2] = l.z;
       const neon = l.kind === 'neon';
       glows.C[n * 3] = l.c[0]; glows.C[n * 3 + 1] = l.c[1] * (neon ? 1 : 0.8); glows.C[n * 3 + 2] = l.c[2] * (neon ? 1 : 0.6);
       glows.S[n] = (fire ? 1.5 : l.kind === 'window' ? 1.3 : l.kind === 'shaft' ? 3.2 : neon ? 1.5 : 0.9) * flick;
       glows.A[n] = ((fire ? 0.5 : 0.16) + dark * (fire ? 0.3 : 0.5)) * (post && QUALITY[r.quality].fx >= 0.7 ? 0.55 : 1);   // bloom does most of the work when it is on
       n++;
-      if (fire && Math.random() < 0.3) emit(sparks, { x: l.x + (Math.random() - 0.5) * 0.3, y: 0.4, z: l.z + (Math.random() - 0.5) * 0.3, vx: (Math.random() - 0.5) * 0.3, vy: 1 + Math.random(), vz: (Math.random() - 0.5) * 0.3, life: 1, size: 0.07, color: '#ffb35c', drag: 0.5 });
+      if (fire && Math.random() < 0.3 && n < glows.capacity) emit(sparks, { x: l.x + (Math.random() - 0.5) * 0.3, y: 0.4, z: l.z + (Math.random() - 0.5) * 0.3, vx: (Math.random() - 0.5) * 0.3, vy: 1 + Math.random(), vz: (Math.random() - 0.5) * 0.3, life: 1, size: 0.07, color: '#ffb35c', drag: 0.5 });
+    }
+    // red emergency halos over the exits in a blackout
+    if (ride) for (const it of s.interactables) {
+      if (n >= glows.capacity || it.kind !== 'exit' || it.done || !(inBlackout(s, it.x, it.y) || it.sealT > 0)) continue;
+      glows.P[n * 3] = it.x * U; glows.P[n * 3 + 1] = 2.6; glows.P[n * 3 + 2] = it.y * U;
+      glows.C[n * 3] = 1; glows.C[n * 3 + 1] = 0.12; glows.C[n * 3 + 2] = 0.1;
+      glows.S[n] = 2.2; glows.A[n] = 0.55 + Math.sin(r.time * 4) * 0.2;
+      n++;
     }
     glows.geo.setDrawRange(0, n);
     for (const k of ['position', 'pcolor', 'psize', 'palpha']) glows.geo.attributes[k].needsUpdate = true;
+    syncLinks(sim);
+  }
+
+  // support links: a thin cyan line from each support unit to the allies it covers
+  const linkGeo = new THREE.BufferGeometry();
+  linkGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(64 * 6), 3));
+  const links = new THREE.LineSegments(linkGeo, new THREE.LineBasicMaterial({ color: col(TOWER.status.connected.colour), transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  links.frustumCulled = false;
+  scene.add(links);
+  function syncLinks(sim) {
+    const s = sim.state, P = linkGeo.attributes.position.array;
+    let n = 0;
+    if (s.mode !== 'town') {
+      const byId = new Map(s.enemies.map((e) => [e.id, e]));
+      for (const e of s.enemies) {
+        if (!e.link || e.dead || n >= 64 || !(e.spotted || isVisible(sim, e.x, e.y))) continue;
+        const sup = byId.get(e.link);
+        if (!sup || sup.dead) continue;
+        P.set([sup.x * U, 1.35, sup.y * U, e.x * U, 1.2, e.y * U], n * 6);
+        n++;
+      }
+    }
+    linkGeo.setDrawRange(0, n * 2);
+    linkGeo.attributes.position.needsUpdate = true;
+    links.material.opacity = 0.45 + Math.sin(r.time * 6) * 0.2;
+    links.visible = n > 0;
   }
 
   function setSky(top, horizon, bottom) {
@@ -1627,6 +1700,18 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       sunCol = new THREE.Color(amb.sun); sunI = amb.sunI;
       skyTop = new THREE.Color(amb.fog); skyHor = new THREE.Color(amb.fog);
       elev = 1.25;
+    }
+    // the tower's power: a full blackout (or Rook inside a partial one) takes most of the light; low power some
+    let pw = 1;
+    if (!town && s.blackout && inBlackout(s, p.x, p.y)) pw = s.blackout.corrupt && Math.random() < 0.06 ? 0.85 : s.blackout.kind === 'full' ? 0.32 : 0.5;
+    else if (!town && towerValue(s, 'power') < TOWER.low) pw = 0.75;
+    hemiI *= pw; sunI *= pw;
+    if (pw < 1) { fogCol = fogCol.clone().multiplyScalar(0.4 + pw * 0.6); if (s.blackout) fogCol.lerp(new THREE.Color('#200406'), (1 - pw) * 0.5); }
+    {
+      const full = !town && s.blackout?.kind === 'full';
+      const g = full ? (s.blackout.corrupt && Math.random() < 0.08 ? 0.7 : 0.1) : pw < 1 ? 0.55 + pw * 0.45 : 1;
+      assets.glowMaterial().color.setScalar(g);       // neon, signs, lit windows
+      assets.worldMaterial().color.setScalar(full ? 0.55 : pw < 1 ? 0.8 + pw * 0.2 : 1);   // the baked light in the walls
     }
     const lin = (c) => c.clone().convertSRGBToLinear();
     scene.fog.color.copy(lin(fogCol));

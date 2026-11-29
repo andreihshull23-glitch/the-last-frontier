@@ -302,7 +302,7 @@ function build(spec, seed) {
     if (up) L.items.push({ kind: 'uplink', deal: ids[rng.int(0, ids.length - 1)], x: up[0], y: up[1] });
     const lg = freeSpot(P(26), true);
     if (lg) L.items.push({ kind: 'log', x: lg[0], y: lg[1] });
-    for (const sys of ['chute', ...pickSystems(rng, ['relay', 'generator', 'fabricator', 'hatch', ...(L.waves?.length ? ['terminal'] : [])], 2)]) {
+    for (const sys of ['chute', ...pickSystems(rng, ['relay', 'generator', 'fabricator', 'hatch', 'junction', 'checkpoint', ...(L.waves?.length ? ['terminal'] : [])], 3)]) {
       const at = freeSpot(P(24), null);
       if (at) L.items.push({ kind: 'infra', sys, x: at[0], y: at[1] });
     }

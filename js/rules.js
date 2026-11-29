@@ -605,6 +605,8 @@ export function routeFloor(c, route, option, carry = null) {
   // the whole map: the Network's stolen plans, or an investigation that mapped this stratum
   if ((route.assist || []).includes('maps') || (c.revealed || []).includes(route.st)) config.intel = { ...config.intel, fullMap: true };
   if (!carry && route.relics?.length) config.startRelics = [...route.relics];
+  // the stratum's tower readings for its first floor; later floors carry theirs down (carry.tower)
+  if (S.tower) config.tower = { ...S.tower };
   if (carry) {
     config.carry = JSON.parse(JSON.stringify(carry));
     // an elite floor's prize: a relic Rook does not have, carried down to this floor
