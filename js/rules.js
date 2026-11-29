@@ -13,6 +13,7 @@ import {
   CHAPTERS, JOBS, GEAR, SUPPLIES, INVESTMENTS, TRAITS, PERKS, CLINIC_PRICE, GUNS, UPGRADES, AMMO, CARRY, ITEMS, SHOPS, TELEGRAMS,
   FIRST_NAMES, LAST_NAMES, BIOS, OUTLAW_FIRST, OUTLAW_NICK, OUTLAW_LAST, ENEMIES, DRIFTER_LOOKS, DESCENT, START_GUN, GUN_ORDER, HERO, LOGS, COMMS, SYSTEMS, WARDEN, ROUTE, RELICS, ATM,
   CONTRABAND, CONTRABAND_DROP, SECTIONS, WORKSHOP, NETWORK, INVESTIGATIONS, RUN_LINES,
+  ECHO_STAGES, MEMORY, RUN_EVENTS,
 } from './content.js';
 import { makeRng, mixSeed } from './rng.js';
 
@@ -41,6 +42,8 @@ function shell() {
     ledger: [], ledgerSeq: 0, pendingChoice: null, activeExpedition: null, expeditionCount: 0, jobsDone: 0, jobsOnce: [], logs: [],
     // contraband and what the deck grew from it (see the section "contraband" below)
     stash: [], found: {}, sections: [], mods: [], investigations: [], intel: 0, boons: [], revealed: [], scouted: [], runs: [],
+    // the echo's growth and what each stratum remembers (see the section "the echo and the tower's memory")
+    echo: { seen: 0, syncs: 0 }, memory: {},
   };
 }
 
@@ -493,6 +496,8 @@ function runConfig(c, kind, def, title, tier, id, missionId, seed) {
     warden: c.warden ? JSON.parse(JSON.stringify(c.warden)) : null,
     // what earlier runs did to the tower's systems and has not worn off yet
     consequences: Object.fromEntries((c.aftermath || []).map((a) => [a.id, true])),
+    // how far the echo has grown, and how far the story has gone (run events read it)
+    echo: { stage: echoStage(c) }, chapterNo: c.chapter,
   };
   return config;
 }
@@ -555,7 +560,9 @@ export function beginRoute(c, st, seed) {
   if (st > strataOpen(c) || st < 0) return fail('The lift does not go that deep yet.');
   const id = `x${c.expeditionCount + 1}-${(seed >>> 0).toString(36)}`;
   c.activeExpedition = { id, missionId: `route:${st}`, seed: seed >>> 0, startedAt: Date.now() };
-  const route = { st, f: 0, seed: seed >>> 0, storyDone: [], jobsDone: [], cleared: 0, boss: false, restUsed: false, elite: 0 };
+  const route = { st, f: 0, seed: seed >>> 0, storyDone: [], jobsDone: [], cleared: 0, boss: false, restUsed: false, elite: 0, events: [], marks: [], echo: 0, synced: 0, intel: 0 };
+  // what the stratum remembers of earlier trips, for the first lift stop
+  route.memory = [...new Set(memoryOf(c, st))].filter((k) => MEMORY.notes[k]);
   // what the Unlisted do for the trip, the one-time relics investigations left, and what the last trip down here saw
   route.assist = networkAssists(c);
   route.relics = [...(c.boons || [])];
@@ -607,6 +614,9 @@ export function routeFloor(c, route, option, carry = null) {
   if (!carry && route.relics?.length) config.startRelics = [...route.relics];
   // the stratum's tower readings for its first floor; later floors carry theirs down (carry.tower)
   if (S.tower) config.tower = { ...S.tower };
+  // what the stratum remembers of earlier trips, and the echo a stage on where the Hollow keeps coming back
+  config.memory = memoryOf(c, route.st);
+  config.echo = { stage: echoStage(c, route.st) };
   if (carry) {
     config.carry = JSON.parse(JSON.stringify(carry));
     // an elite floor's prize: a relic Rook does not have, carried down to this floor
@@ -630,6 +640,7 @@ export function advanceRoute(c, config, report) {
   if (config.floorKind === 'elite') { r.elite += 1; r.relicDue = true; }
   if (config.floorKind === 'boss') r.boss = true;
   r.systems = [...new Set([...(r.systems || []), ...(report.systems || [])])];
+  Object.assign(r, tripLog(r, report));
   return r;
 }
 
@@ -737,6 +748,58 @@ export function useContraband(c, id, use) {
   if (P.mod && UPGRADES[P.mod] && !(c.mods || []).includes(P.mod)) { c.mods = [...(c.mods || []), P.mod]; openSection(c, 'workshop'); got.push(`workshop mod: ${UPGRADES[P.mod].name}`); }
   record(c, 'INVESTIGATED', { id: out.key, title: I.title });
   return { ok: true, message: `Archive entry opened: ${I.title}.${got.length ? ` ${got.join('; ')}.` : ''}`, research: out };
+}
+
+// ---------------------------------------------------------------- the echo and the tower's memory
+
+/** What stratum `st` remembers of Rook's earlier trips (MEMORY), oldest first. */
+export const memoryOf = (c, st) => [...(c.memory?.[ROUTE.strata[st]?.id] || [])];
+/**
+ * How far the echo has grown (ECHO_STAGES): chapters done, one for every three floors it has walked with
+ * Rook, and one more on a stratum where the Hollow keeps coming back (`hollow_device`, MEMORY.hollowAt times).
+ */
+export function echoStage(c, st = -1) {
+  const hollow = st >= 0 && memoryOf(c, st).filter((k) => k === 'hollow_device').length >= MEMORY.hollowAt;
+  const pts = (c.chapter || 0) + Math.floor((c.echo?.seen || 0) / 3) + (hollow ? 1 : 0);
+  let k = 1;
+  ECHO_STAGES.at.forEach((a, i) => { if (pts >= a) k = i + 1; });
+  return Math.min(4, k);
+}
+/** What one floor tells the tower's memory (MEMORY): the systems Rook broke, how Rook left, what the Hollow saw. */
+function floorMarks(report) {
+  const out = (report.systems || []).map((k) => MEMORY.from[k]).filter(Boolean);
+  const up = report.outcome === 'extracted';
+  if (up && report.lockdown) out.push('lockdown_escaped');
+  if (up && report.exitVariant === 'ladder') out.push('route_used');
+  if ((report.corrupt || 0) + (report.synced || 0) > 0) out.push('hollow_device');
+  if (report.synced) out.push('echo_synced');
+  return out;
+}
+/** A trip's running log, with one more floor's report in it: run events, memory marks, the echo, contacts' intel. */
+export function tripLog(route, report) {
+  const r = route || {};
+  return {
+    events: [...new Set([...(r.events || []), ...(report?.events || [])])],
+    marks: [...new Set([...(r.marks || []), ...floorMarks(report || {})])],
+    echo: (r.echo || 0) + (report?.echoSeen ? 1 : 0),
+    synced: (r.synced || 0) + (report?.synced || 0),
+    intel: (r.intel || 0) + (report?.intel || 0),
+  };
+}
+/** Settlement: the stratum remembers the trip, the echo grows, and what contacts told the Network counts. */
+function rememberTrip(c, r, summary) {
+  const S = ROUTE.strata[r.st];
+  if (!S) return;
+  if (r.marks?.length) {
+    c.memory = { ...(c.memory || {}), [S.id]: [...memoryOf(c, r.st), ...r.marks].slice(-MEMORY.cap) };
+    const said = r.marks.filter((k) => k !== 'echo_synced').map((k) => k.replace(/_/g, ' '));
+    summary.lines.push({ label: `${S.name} will remember`, value: said.join(', ') || 'your echo', tone: 'muted' });
+  }
+  const before = echoStage(c);
+  c.echo = { seen: (c.echo?.seen || 0) + (r.echo || 0), syncs: (c.echo?.syncs || 0) + (r.synced || 0) };
+  const after = echoStage(c);
+  if (after > before) summary.lines.push({ label: 'Your echo', value: `${ECHO_STAGES.names[after]}: it does more than follow you now`, tone: 'story' });
+  if (r.intel > 0) { addIntel(c, r.intel); summary.lines.push({ label: 'Told to the Network', value: `+${r.intel} intel`, tone: 'good' }); }
 }
 
 /** The Run Archive's line for a trip. */
@@ -889,7 +952,7 @@ export function resolveExpedition(c, report) {
   if (kind === 'route' && report.route) {
     // a trip down one stratum: count the floor Rook finished on, if they came up with it done
     const cfg = { route: report.route, storyChapter: report.storyChapter, jobId: report.jobId, floorKind: report.floorKind };
-    const r = advanceRoute(c, cfg, report) || report.route;
+    const r = advanceRoute(c, cfg, report) || { ...report.route, ...tripLog(report.route, report) };
     const S = ROUTE.strata[r.st];
     const up = report.outcome === 'extracted';
     trip = r;
@@ -924,6 +987,7 @@ export function resolveExpedition(c, report) {
       summary.done = true;
     }
     c.descentBest = Math.max(c.descentBest || 0, (c.depth || 0));
+    if (report.outcome !== 'missing') rememberTrip(c, r, summary);
   }
 
   if (report.outcome === 'extracted' || report.outcome === 'fled') {
@@ -1049,6 +1113,7 @@ export function resolveExpedition(c, report) {
     systems: [...new Set([...(trip?.systems || []), ...(report.systems || [])])].filter((k) => SYSTEMS[k]),
     contraband: stashed.map((id) => CONTRABAND[id].name), lost: report.outcome === 'extracted' ? 0 : goods.length,
     killedBy: summary.down?.killedBy ?? null,
+    events: (trip?.events || []).filter((k) => RUN_EVENTS[k]), synced: trip?.synced || 0,
   };
   entry.line = runLine(entry);
   c.runs = [...(c.runs || []), entry].slice(-RUNS_CAP);
@@ -1131,7 +1196,12 @@ export function fromSavePayload(payload) {
     n: Math.max(0, Math.round(num(r.n, 0))), outcome: r.outcome, st: stratum(r.st) ? r.st : -1, where: String(r.where ?? ''),
     cleared: Math.max(0, Math.round(num(r.cleared, 0))), boss: Boolean(r.boss), chapters: strs(r.chapters), systems: strs(r.systems).filter((k) => SYSTEMS[k]),
     contraband: strs(r.contraband), lost: Math.max(0, Math.round(num(r.lost, 0))), killedBy: typeof r.killedBy === 'string' ? r.killedBy : null, line: String(r.line ?? ''),
+    // entries from before run events keep their old shape
+    ...(Array.isArray(r.events) ? { events: strs(r.events).filter((k) => RUN_EVENTS[k]), synced: Math.max(0, Math.round(num(r.synced, 0))) } : {}),
   }));
+  // the echo's growth, and what each stratum remembers
+  c.echo = { seen: Math.max(0, Math.round(num(raw.echo?.seen, 0))), syncs: Math.max(0, Math.round(num(raw.echo?.syncs, 0))) };
+  c.memory = Object.fromEntries(ROUTE.strata.map((S) => [S.id, strs(raw.memory?.[S.id]).filter((k) => MEMORY.notes[k]).slice(-MEMORY.cap)]).filter(([, v]) => v.length));
   // a TIN rebuilt before the side jobs existed stays rebuilt
   if (c.investments.includes('deputy') && !c.jobsOnce.includes('tin_voice')) c.jobsOnce.push('tin_core', 'tin_servos', 'tin_voice');
   c.descentBest = Math.max(0, Math.round(num(raw.descentBest, 0)));

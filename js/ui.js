@@ -6,7 +6,7 @@ import { createTitleScroll } from './titlescroll.js';
 import * as R from './rules.js';
 import { PAD_ACTIONS } from './gamepad.js';
 import { GEAR, SUPPLIES, INVESTMENTS, TRAITS, FACTIONS, GUNS, GUN_ORDER, UPGRADES, gunStats, SHOPS, TALK, ASK, CRAWL, LOGS, CHAPTERS, AMMO, PROLOGUE, HERO, WARDEN, ELITES, ROUTE, ATM,
-  CONTRABAND, SECTIONS, NETWORK, INVESTIGATIONS, REGISTRY, SYSTEMS, RELICS } from './content.js';
+  CONTRABAND, SECTIONS, NETWORK, INVESTIGATIONS, REGISTRY, SYSTEMS, RELICS, RUN_EVENTS, MEMORY } from './content.js';
 
 const RUNS_SHOWN = R.RUNS_CAP;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -168,6 +168,8 @@ export function createUI(root, panelEl, api) {
         <h1 class="result-head">${r.f === 0 ? 'Going down' : 'Next floor'}</h1>
         ${r.cleared ? `<p class="lede">${r.cleared} floor${r.cleared === 1 ? '' : 's'} cleared${r.storyDone.length ? `, ${r.storyDone.length} chapter${r.storyDone.length === 1 ? '' : 's'}` : ''}. What you carry is only yours if you get it back up.</p>` : `<p class="lede">${esc(S.blurb)}</p>`}
         ${r.f === 0 && r.scout ? `<p class="scout">${esc(r.scout)}</p>` : ''}
+        ${r.f === 0 && r.memory?.length ? `<p class="scout">The stratum remembers: ${esc(r.memory.map((k) => MEMORY.notes[k]).filter(Boolean).join(' '))}</p>` : ''}
+        ${r.events?.length ? `<p class="muted">On this trip: ${esc(r.events.map((k) => RUN_EVENTS[k]?.name).filter(Boolean).join(' · '))}.</p>` : ''}
         ${r.f === 0 && (r.assist?.length || r.relics?.length) ? `<p class="muted">The Network: ${esc([...(r.assist || []).filter((k) => k !== 'relic').map((k) => NETWORK[k]?.name), ...(r.relics || []).map((k) => `${RELICS[k]?.name} waiting at the lift`)].filter(Boolean).join(' · '))}.</p>` : ''}
         <div class="doors">${data.options.map((o, i) => `<button class="door door-${o.kind}" data-act="door" data-i="${i}">
           <span class="tag">${esc(o.tag)}</span><strong>${esc(o.title)}</strong><span class="brief">${esc(o.brief)}</span><span class="reward">${esc(o.reward)}</span></button>`).join('')}</div>
@@ -468,6 +470,7 @@ export function createUI(root, panelEl, api) {
         <span class="line">${esc(r.line)}</span>
         <span class="meta">${esc([r.where, label[r.outcome], `${plural(r.cleared, 'floor')} cleared`, r.boss ? 'boss down' : '', r.chapters.length ? `chapter: ${r.chapters.join(', ')}` : '',
           r.systems.length ? `systems: ${r.systems.map((k) => SYSTEMS[k]?.label.toLowerCase()).join(', ')}` : '', r.contraband.length ? `brought home: ${r.contraband.join(', ')}` : '',
+          r.events?.length ? `events: ${r.events.map((k) => RUN_EVENTS[k]?.name.toLowerCase()).filter(Boolean).join(', ')}` : '',
           r.killedBy ? `by ${r.killedBy}` : ''].filter(Boolean).join(' · '))}</span></div>`).join('');
       return `${head('The Wall', 'Run Archive')}
         ${pdata.text ? `<p class="muted">${esc(pdata.text)}</p>` : ''}

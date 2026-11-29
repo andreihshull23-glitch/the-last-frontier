@@ -5,7 +5,8 @@ import * as R from '../js/rules.js';
 import { CHAPTERS, JOBS, INVESTMENTS, GUNS, GUN_ORDER, ENEMIES, TALK, RELICS, DESCENT, START_GUN, TRAITS } from '../js/content.js';
 import { generateLevel } from '../js/gen/index.js';
 import { validateLevel } from '../js/level.js';
-import { createSim, update, snapshot, restoreSim, abandon, giveGun, giveRelic, runMods } from '../js/sim.js';
+import { createSim, update, snapshot, restoreSim, abandon, giveGun, giveRelic, runMods, sysDef, objectiveList, focusPrompt, startBlackout } from '../js/sim.js';
+import * as CONTENT from '../js/content.js';
 
 function campaign(seed = 7) {
   const c = R.newCampaign(seed);
@@ -1022,6 +1023,7 @@ function holdUse(sim, it) {
   const s = sim.state, p = s.player;
   for (const e of s.enemies) { e.x = 60; e.y = 60; }
   p.hp = p.maxHp = 1e6; p.x = it.x; p.y = it.y + 4;
+  it.secret = null;   // not one of the floor's locked secrets (those have their own test)
   for (const o of s.interactables) if (o !== it && Math.hypot(o.x - it.x, o.y - it.y) < 160) o.x += 4000;
   for (let i = 0; i < 120 && !it.done; i++) update(sim, 1 / 60, { interactHeld: true });
 }
@@ -1197,3 +1199,277 @@ test('the deck shows its opened sections, and every new campaign field survives 
   const junk = R.fromSavePayload({ format: R.SAVE_FORMAT, version: R.SAVE_VERSION, campaign: { ...c, stash: ['nope', 'cell', 3], sections: ['x'], mods: ['long_barrel'], runs: [{ outcome: 'bad' }], scouted: [{ st: 9 }] } }).campaign;
   assert.deepEqual(junk.stash, ['cell']); assert.deepEqual(junk.sections, []); assert.deepEqual(junk.mods, []); assert.deepEqual(junk.runs, []); assert.deepEqual(junk.scouted, []);
 });
+
+// ---- the echo's stages, the floor's terminals, run events, tower memory, secrets
+
+/** A route floor in stratum `st` (every stratum open), its sim and state. `tweak` can change the config first. */
+function tripFloor(st, seed = 5, tweak = null, camp = null) {
+  const c = camp || campaign(seed);
+  c.depth = 3;
+  const b = R.beginRoute(c, st, seed);
+  assert.ok(b.ok, b.reason);
+  const o = b.options.find((x) => x.kind !== 'rest');
+  const cfg = R.routeFloor(c, b.route, o);
+  if (tweak) tweak(cfg);
+  const level = generateLevel(cfg.level);
+  const sim = createSim(cfg, level);
+  for (const e of sim.state.enemies) if (!e.guard) { e.x = 60; e.y = 60; e.stunT = 1e6; }
+  sim.state.player.hp = sim.state.player.maxHp = 1e9;
+  return { c, b, cfg, level, sim, s: sim.state };
+}
+/** Whatever the floor's job asked for, done. */
+function finish(s) {
+  const o = s.config.objective || {};
+  if (o.kind === 'item') s.carried.items.push(o.item);
+  if (o.kind === 'collect') for (let k = 0; k < o.count; k++) s.carried.items.push(o.item);
+  s.targetKilled = true; s.burned = 9;
+}
+const evs = (sim, type) => sim.events.filter((e) => e.type === type);
+/** Walk Rook back and forth along a line through (x, y), for `sec` seconds. */
+function pace(sim, sec, x, y, dx = 120) {
+  const s = sim.state, p = s.player;
+  for (let i = 0; i < sec * 60 && s.phase === 'playing'; i++) {
+    const k = Math.sin(i / 50);
+    p.x = x + k * dx; p.y = y; p.aim = k > 0 ? 0 : Math.PI;
+    update(sim, 1 / 60, {});
+  }
+}
+
+test('the echo: its stage comes from the campaign, and it walks wherever the Hollow is high', () => {
+  const c = campaign();
+  assert.equal(R.echoStage(c), 1, 'Replay to start with');
+  c.chapter = 3; assert.equal(R.echoStage(c), 2);
+  c.chapter = 5; assert.equal(R.echoStage(c), 3);
+  c.chapter = 7; assert.equal(R.echoStage(c), 4);
+  c.chapter = 0; c.echo = { seen: 9, syncs: 0 }; assert.equal(R.echoStage(c), 2, 'floors walked with it count');
+  c.chapter = 1;
+  c.memory = { hollow: ['hollow_device', 'hollow_device'] };
+  assert.equal(R.echoStage(c, 2), 3, 'a stratum the Hollow keeps finding Rook in, one stage on');
+  assert.equal(R.echoStage(c, 0), 2);
+  const { cfg, s, sim } = tripFloor(0, 5, null, c);
+  assert.equal(cfg.echo.stage, 2);
+  assert.equal(s.echo.stage, 2);
+  // a district, not the Hollow: no echo until the reading rises
+  s.tower.hollow = 10;
+  run(sim, 4, {});
+  assert.equal(s.echo.active, false);
+  s.tower.hollow = 80;
+  run(sim, 4, {});
+  assert.ok(s.echo.active && s.echo.visible, 'the Hollow high: the echo walks');
+});
+
+test('echo stages: Replay copies, Deviation strays, Memory stops at things, Interference works the tower', () => {
+  const play = (stage) => {
+    const { s, sim } = tripFloor(2, 7, (cfg) => { cfg.echo = { stage }; });
+    const p = s.player, x = p.x, y = p.y;
+    // a corrupted terminal on Rook's path; a reinforcement terminal and a hidden cache by it
+    for (const o of s.interactables) if (o.kind !== 'exit') o.x += 9000;
+    s.interactables.push({ id: 9001, kind: 'infra', sys: 'corrupt', effect: 'reveal', x: x + 60, y: y + 40, done: false, seen: false, known: false, duration: 1, r: 64 });
+    s.interactables.push({ id: 9002, kind: 'infra', sys: 'terminal', x: x - 80, y: y + 60, done: false, seen: false, known: false, duration: 0, r: 64 });
+    const seen = { echo_deviate: 0, echo_memory: 0, echo_interfere: 0, echo_shot: 0 };
+    for (let k = 0; k < 6; k++) { sim.events.length = 0; pace(sim, 10, x, y); for (const t of Object.keys(seen)) seen[t] += evs(sim, t).length; }
+    return { seen, s };
+  };
+  const r1 = play(1), r2 = play(2), r3 = play(3), r4 = play(4);
+  assert.ok(r1.s.echo.seenFloor, 'it walked');
+  assert.equal(r1.seen.echo_deviate + r1.seen.echo_memory + r1.seen.echo_interfere, 0, 'Replay only replays');
+  assert.ok(r2.seen.echo_deviate > 0 && r2.seen.echo_memory === 0, 'Deviation strays, but remembers nothing');
+  assert.ok(r3.seen.echo_memory > 0 && r3.seen.echo_interfere === 0, 'Memory stops at the corrupted terminal');
+  assert.ok(r3.s.interactables.find((i) => i.id === 9001).known, 'and marks it');
+  assert.ok(r4.seen.echo_interfere > 0, 'Interference works a system by itself');
+  assert.ok(r4.s.echo.ints > 0);
+});
+
+test('sync plates: Rook on one while the echo replays Rook on the other closes the circuit; alone, nothing', () => {
+  let found = null;
+  for (let seed = 1; seed < 30 && !found; seed++) {
+    const f = tripFloor(2, seed);
+    const it = f.s.interactables.find((i) => i.sys === 'sync');
+    if (it) found = { ...f, it };
+  }
+  assert.ok(found, 'the Hollow has sync plates somewhere');
+  const { s, sim, it } = found;
+  const p = s.player;
+  const stand = (x, y, sec) => { for (let i = 0; i < sec * 60; i++) { p.x = x; p.y = y; update(sim, 1 / 60, {}); } };
+  assert.equal(sysDef('sync').label, 'Sync plates');
+  run(sim, 3, {});
+  assert.ok(s.echo.active, 'the echo walks in the Hollow');
+  // standing on one plate: the echo comes to the same plate, not the other
+  stand(it.x, it.y, 5);
+  assert.equal(it.done, false, 'one plate is not a circuit');
+  // step on A, then stand on B: two seconds later the echo stands on A
+  sim.events.length = 0;
+  stand(it.x + 200, it.y + 200, 3);
+  stand(it.x, it.y, 0.6);
+  stand(it.bx, it.by, 3);
+  assert.equal(it.done, true, 'synced');
+  assert.equal(evs(sim, 'sync').length, 1, 'one clear event');
+  assert.equal(s.lore.synced, 1);
+  // and the floor it leaves behind: the report knows, the trip counts it
+  const { s: s2, sim: sim2 } = tripFloor(0, 3);
+  s2.interactables.push({ id: 9100, kind: 'infra', sys: 'sync', x: s2.player.x, y: s2.player.y, bx: s2.player.x + 150, by: s2.player.y, reward: 'archive', syncT: 0, done: false, seen: true, known: true, duration: 0.5, r: 64 });
+  const it2 = s2.interactables.at(-1);
+  sim2.events.length = 0;
+  for (let i = 0; i < 180; i++) { s2.player.x = i < 60 ? it2.x : it2.bx; s2.player.y = it2.y; update(sim2, 1 / 60, {}); }
+  assert.equal(it2.done, false, 'no echo on a quiet district floor: the plate stays dead');
+  assert.ok(sim2.events.some((e) => e.type === 'toast' && /dead under your feet/.test(e.text)), 'and says what it needs');
+});
+
+test('corrupted terminals raise the Hollow and each does one thing; records terminals show what is wired', () => {
+  const use = (effect, setup) => {
+    const f = tripFloor(1, 4);
+    if (setup) setup(f);
+    const it = { id: 9200, kind: 'infra', sys: 'corrupt', effect, x: f.s.player.x, y: f.s.player.y, done: false, seen: true, known: true, duration: 1, r: 64 };
+    f.s.interactables.push(it);
+    const h0 = f.s.tower.hollow, n0 = f.s.enemies.length;
+    sim0(f.sim, it);
+    return { ...f, it, h0, n0 };
+  };
+  const sim0 = (sim, it) => { for (let i = 0; i < 90 && !it.done; i++) { sim.state.player.x = it.x; sim.state.player.y = it.y; update(sim, 1 / 60, { interactHeld: true }); } };
+  const a = use('reveal');
+  assert.ok(a.it.done && a.s.tower.hollow === a.h0 + 8, 'the Hollow rises');
+  assert.ok(a.s.interactables.filter((i) => i.kind === 'cache' && !i.done).every((i) => i.known), 'every cache marked');
+  // the code: a code-locked cache will not open, then does
+  const b = use('code', (f) => {
+    const c = f.s.interactables.find((i) => i.kind === 'cache' && !i.armory);
+    for (const i of f.s.interactables) i.secret = null;
+    c.secret = 'code'; f.lock = c;
+    const p = f.s.player, x = p.x, y = p.y;
+    p.x = c.x; p.y = c.y;
+    for (let i = 0; i < 60; i++) { p.x = c.x; p.y = c.y; update(f.sim, 1 / 60, { interactHeld: true }); }
+    assert.equal(c.done, false, 'code-locked');
+    p.x = x; p.y = y;
+  });
+  assert.ok(b.s.lore.codes.includes(b.lock.id), 'the terminal gave the code');
+  sim0(b.sim, b.lock);
+  assert.ok(b.lock.done && !b.lock.secret, 'and the locker opens');
+  // the bonus: it names one of them; putting that one down pays
+  const c = use('bonus');
+  const named = c.s.enemies.find((e) => e.named);
+  assert.ok(named && named.known, 'one is named');
+  assert.ok(objectiveList(c.sim).some((o) => o.optional && /named/.test(o.text)));
+  const before = c.s.pickups.length, P = c.s.player;
+  named.x = P.x + 90; named.y = P.y; named.hp = named.maxHp = 1; named.shield = 0; named.stunT = 1e6;
+  for (let i = 0; i < 90 && !named.dead; i++) update(c.sim, 1 / 60, { ax: named.x, ay: named.y, fire: i % 20 === 0, fireHeld: true });
+  assert.ok(named.dead && c.s.pickups.length >= before + 4, 'the named one pays');
+  // the summons: walkers come up the lines, the implants are charged
+  const d = use('summon', (f) => { f.s.player.hack = 0; });
+  assert.ok(d.s.enemies.length > d.n0 && d.s.enemies.slice(d.n0).every((e) => e.kind === 'walker'), 'walkers');
+  assert.ok(d.s.player.hack > 0, 'charge');
+  // a records terminal: the two nearest systems are on the map now, and a secret if there is one
+  const f = tripFloor(1, 4);
+  const p = f.s.player;
+  const rec = { id: 9300, kind: 'infra', sys: 'records', x: p.x, y: p.y, done: false, seen: true, known: true, duration: 0.8, r: 64 };
+  f.s.interactables.push(rec);
+  for (const i of f.s.interactables) if (i.kind === 'infra' && i !== rec) i.known = false;
+  sim0(f.sim, rec);
+  assert.equal(rec.linked.length, 2);
+  assert.ok(rec.linked.every((id) => f.s.interactables.find((i) => i.id === id).known));
+});
+
+test('secrets: a locker that opens only with the power out', () => {
+  const { s, sim } = tripFloor(0, 6);
+  const c = s.interactables.find((i) => i.kind === 'cache' && !i.armory);
+  c.secret = 'power';
+  const hold = () => { for (let i = 0; i < 70 && !c.done; i++) { s.player.x = c.x; s.player.y = c.y + 4; update(sim, 1 / 60, { interactHeld: true }); } };
+  hold();
+  assert.equal(c.done, false, 'mag-locked with the power on');
+  assert.match(focusPrompt(sim).label, /LOCKED/);
+  startBlackout(sim, 'full', s.player.x, s.player.y);
+  hold();
+  assert.ok(c.done, 'the blackout opens it');
+});
+
+test('run events: picked from what the floor allows, never repeated in a trip, the same from the same seed', () => {
+  const { RUN_EVENTS } = CONTENT;
+  for (let seed = 1; seed <= 16; seed++) {
+    const st = seed % 3;
+    // the network cut: no event that needs it
+    const { s } = tripFloor(st, seed, (cfg) => { cfg.tower = { ...cfg.tower, network: 10 }; });
+    const plan = s.lore.plan.map((p) => p.id);
+    assert.ok(plan.length >= 1 && plan.length <= 2, 'one or two');
+    assert.ok(plan.every((id) => RUN_EVENTS[id].if.network !== true), `no network events with the network down (${plan})`);
+    assert.equal(new Set(plan.map((id) => RUN_EVENTS[id].cat)).size, plan.length, 'never two of one category');
+    for (const id of plan) {
+      const C = RUN_EVENTS[id].if;
+      if (C.st) assert.ok(st >= C.st[0] && st <= C.st[1], `${id} in its strata`);
+    }
+  }
+  // the trip remembers: what happened on one floor does not happen again on the next
+  const f = tripFloor(1, 8);
+  run(f.sim, 10, {});
+  const fired = [...f.s.lore.fired];
+  assert.ok(fired.length >= 1, 'a start event fired');
+  finish(f.s);
+  extract(f.sim);
+  assert.deepEqual(f.s.report.events, fired);
+  const next = R.advanceRoute(f.c, f.cfg, f.s.report);
+  assert.ok(next, 'the floor counted');
+  {
+    for (const id of fired) assert.ok(next.events.includes(id));
+    const o = R.routeOptions(f.c, next).find((x) => x.kind !== 'rest');
+    const cfg2 = R.routeFloor(f.c, next, o, f.s.report.carry);
+    const sim2 = createSim(cfg2, generateLevel(cfg2.level));
+    assert.ok(sim2.state.lore.plan.every((p) => !fired.includes(p.id)), 'not again this trip');
+  }
+  // determinism, through a snapshot
+  const g = () => tripFloor(2, 11).sim;
+  const x = g(), y = g();
+  const input = { mx: 0.6, my: 0.4, fireHeld: true };
+  run(x, 50, input); run(y, 50, input);
+  assert.equal(snapshot(x), snapshot(y));
+  const z = restoreSim(JSON.parse(snapshot(x)), x.level);
+  run(x, 50, input); run(z, 50, input);
+  assert.equal(snapshot(x), snapshot(z));
+});
+
+test('tower memory: written at settlement, read by the next trip down the same stratum, and saved', () => {
+  const c = campaign(3);
+  c.depth = 3;
+  const f = tripFloor(1, 9, null, c);
+  f.s.sys.fabricator = true; f.s.sys.relay = true;
+  f.s.lore.corrupt = 1;
+  f.s.warned.night = true;
+  finish(f.s);
+  extract(f.sim);
+  assert.equal(f.s.report.outcome, 'extracted');
+  const sum = R.resolveExpedition(c, f.s.report);
+  assert.ok(sum.ok);
+  for (const k of ['production_disabled', 'relay_destroyed', 'lockdown_escaped', 'hollow_device']) assert.ok(c.memory.site9.includes(k), k);
+  assert.ok(sum.lines.some((l) => /will remember/.test(l.label)));
+  // the next trip down Site 9 knows
+  const b = R.beginRoute(c, 1, 31);
+  assert.ok(b.route.memory.includes('production_disabled'));
+  c.activeExpedition = null;
+  let checked = false;
+  for (let seed = 1; seed < 20 && !checked; seed++) {
+    const { s, cfg } = tripFloor(1, seed, null, c);
+    assert.ok(cfg.memory.includes('relay_destroyed'));
+    assert.equal(s.tower.security, CONTENT.ROUTE.strata[1].tower.security + CONTENT.MEMORY.relay.security, 'security hardened');
+    assert.ok(s.alert >= CONTENT.MEMORY.lockdown.alert, 'the alert starts raised');
+    if (!s.rooms) assert.ok(s.interactables.some((i) => i.sys === 'hatch'), 'a maintenance hatch, always');
+    const fab = s.interactables.find((i) => i.sys === 'fabricator');
+    if (fab) { assert.ok(s.enemies.some((e) => e.guard && Math.hypot(e.x - fab.x, e.y - fab.y) < 160), 'the fabricator is guarded'); checked = true; }
+    c.activeExpedition = null;
+  }
+  assert.ok(checked, 'a floor with a fabricator turned up');
+  assert.ok(s0Records(c), 'a records terminal says why');
+  // the Stacks remember nothing of it
+  assert.deepEqual(R.memoryOf(c, 0), []);
+  // a save keeps it; junk is dropped
+  c.echo = { seen: 4, syncs: 1 };
+  const back = R.fromSavePayload(JSON.parse(JSON.stringify(R.toSavePayload(c)))).campaign;
+  assert.deepEqual(back.memory, c.memory);
+  assert.deepEqual(back.echo, c.echo);
+  const junk = R.fromSavePayload({ format: R.SAVE_FORMAT, version: R.SAVE_VERSION, campaign: { ...c, memory: { site9: ['nope', 'relay_destroyed', 4], moon: ['relay_destroyed'] }, echo: { seen: 'x' } } }).campaign;
+  assert.deepEqual(junk.memory, { site9: ['relay_destroyed'] });
+  assert.deepEqual(junk.echo, { seen: 0, syncs: 0 });
+});
+function s0Records(c) {
+  c.activeExpedition = null;
+  const { s, sim } = tripFloor(1, 2, null, c);
+  const rec = s.interactables.find((i) => i.sys === 'records');
+  if (!rec) return false;
+  for (let i = 0; i < 90 && !rec.done; i++) { s.player.x = rec.x; s.player.y = rec.y; update(sim, 1 / 60, { interactHeld: true }); }
+  return sim.events.some((e) => e.type === 'toast' && e.text === CONTENT.RECORDS_RELAY);
+}
