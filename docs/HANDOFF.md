@@ -48,11 +48,7 @@ because both are paid services with their own accounts and credits.
 1. **Done (Version 17):** the art pass is published, with scanned Poly Haven surface detail
    (`tools/detail-from-photos.py`) and the city sky pushed back to the horizon. Kenney's site refuses
    scripted downloads, so its UI packs have to be uploaded by hand if wanted.
-2. **Pick a new name with the owner.** "The Last Frontier" is from the old Western version.
-   Candidates: **UNLISTED** (the deleted people and the resistance; the favourite so far), Spire Runner,
-   Mercy Deck, Intake. Then change it in `index.html` (`<title>`, meta description), `play.html`,
-   the title screen in `js/ui.js`, `CRAWL.title` in `js/content.js`, `README.md`, `CLAUDE.md` and the
-   artifact title. Make a title logo for it with the art plugins.
+2. **Done: the game is called UNLISTED.** Internal names (save format, storage keys, repository) keep the old working title on purpose.
 3. **In-world art with SpriteCook / CellCog.** Full-size images (Canva's connector only returns small
    previews, so do not use it for game art):
    - 6 to 10 billboard and screen images: fake adverts, Meridian propaganda ("WARDEN CARES"),

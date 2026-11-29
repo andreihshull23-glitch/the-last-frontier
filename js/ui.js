@@ -69,7 +69,7 @@ export function createUI(root, panelEl, api) {
       const pct = Math.round((data.progress ?? 0) * 100);
       return `<section class="title-copy">
         <p class="eyebrow">A cyberpunk roguelike</p>
-        <h1 class="title">The Last<br>Frontier</h1>
+        <h1 class="title">UNLISTED</h1>
         <p class="lede">${data.error ? esc(data.error) : 'Booting Mercy Deck…'}</p>
         <div class="loadbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
       </section>`;
@@ -97,7 +97,7 @@ export function createUI(root, panelEl, api) {
       }
       return `<section class="title-copy">
         <p class="eyebrow">A cyberpunk roguelike</p>
-        <h1 class="title">The Last<br>Frontier</h1>
+        <h1 class="title">UNLISTED</h1>
         <p class="lede">A sealed tower that feeds its own people to something under the foundations. One freight lift going down. Take it a stratum deeper every trip, come back up with what you can carry, and break what is at the bottom.</p>
         <div class="actions">
           ${cont}

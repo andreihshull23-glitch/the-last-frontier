@@ -1,4 +1,4 @@
-# The Last Frontier: design notes
+# UNLISTED: early design notes (from the Western version, when it was called The Last Frontier)
 
 A sci-fi Western extraction roguelike. You hire a drifter in the town of Mercy, ride out on a story chapter or a job, take what you can carry, and get back before dark. Death ends a drifter but not the campaign.
 

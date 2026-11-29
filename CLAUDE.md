@@ -1,4 +1,6 @@
-# The Last Frontier
+# UNLISTED
+
+(The repository and some internal names, such as the save format `last-frontier-save` and storage keys, keep the old working title "The Last Frontier". Do not change those: existing saves depend on them.)
 
 A cyberpunk extraction roguelike that runs in the browser, seen from behind the runner's shoulder. Vanilla ES modules with no build step. The only dependency is three.js r128, loaded from cdnjs as a classic script before the modules. It is published as a claude.ai Artifact: `index.html`, `js/**` and `assets/*.json`.
 

@@ -919,7 +919,7 @@ export function toSavePayload(c) {
 /** Validate, repair and (for version 1 saves) migrate a stored payload. */
 export function fromSavePayload(payload) {
   if (!payload || typeof payload !== 'object') return fail('No save data');
-  if (payload.format !== SAVE_FORMAT) return fail('Not a Last Frontier save');
+  if (payload.format !== SAVE_FORMAT) return fail('Not an UNLISTED save');
   if (typeof payload.version !== 'number' || payload.version > SAVE_VERSION) return fail('Save is from a newer version');
   const raw = payload.campaign;
   if (!raw || typeof raw !== 'object') return fail('Save has no campaign');
