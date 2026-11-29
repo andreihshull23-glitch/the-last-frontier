@@ -370,6 +370,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       inner.rotation.y = it.a || 0;
       g.add(inner);
       o.lid = lid;
+      // a secret cache: a ring in the colour of what it waits for (amber the power, violet a code or the sync plates)
+      if (it.secret) { const lr = new THREE.Mesh(G.ring, basic(it.secret === 'power' ? '#ffb43f' : '#b98cff', { opacity: 0.75, side: THREE.DoubleSide })); lr.scale.setScalar(0.75); lr.position.y = 0.06; g.add(lr); o.lockRing = lr; }
     } else if (it.kind === 'objective') {
       const k = it.item;
       if (k === 'strongbox' || k === 'payroll') {
@@ -409,7 +411,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       }
     } else if (it.kind === 'infra') {
       // the tower's own systems, each from kit parts with a coloured lamp: amber plant, cyan terminal, green chute
-      const lampCol = it.sys === 'chute' ? '#5dff9a' : it.sys === 'terminal' || it.sys === 'conduit' ? '#3fe0ff' : it.sys === 'relay' ? '#6fd6ff' : it.sys === 'node' ? '#b98cff' : it.sys === 'beacon' ? '#ff5a3a' : '#ffb43f';
+      const lampCol = it.sys === 'chute' ? '#5dff9a' : it.sys === 'terminal' || it.sys === 'records' || it.sys === 'conduit' ? '#3fe0ff' : it.sys === 'relay' ? '#6fd6ff' : it.sys === 'node' || it.sys === 'corrupt' || it.sys === 'sync' ? '#b98cff' : it.sys === 'beacon' ? '#ff5a3a' : '#ffb43f';
       const add = (m, sc = 1, t = 'street') => { const x = assets.mesh(m, t); x.scale.multiplyScalar(sc); x.castShadow = true; g.add(x); return x; };
       if (it.sys === 'relay') add('cyber/antenna-1', 1.2);
       else if (it.sys === 'generator') add('cyber/tank', 0.9);
@@ -437,13 +439,25 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         g.add(procMesh((m) => { m.addBox(0, 0, 0, 0.9, 0.3, 0.9, 0.6, C('#2a1e3a'), C('#120c1c')); m.addBox(0.1, 0.3, -0.05, 0.4, 0.5, 0.45, 0.6, C('#3a2a52'), C('#1a1426')); }));
         const gem = new THREE.Mesh(G.crystal, new THREE.MeshBasicMaterial({ color: col('#b98cff'), toneMapped: false }));
         gem.scale.set(0.55, 1.1, 0.55); gem.position.y = 1.3; g.add(gem); o.spin = gem;
+      } else if (it.sys === 'records') add('cyber/computer', 0.8);
+      else if (it.sys === 'corrupt') {
+        // a terminal the Hollow got into: a violet screen that will not hold still
+        add('cyber/computer-large', 0.7);
+        const scr = new THREE.Mesh(G.box, basic('#b98cff', { opacity: 0.85 })); scr.scale.set(0.7, 0.45, 0.04); scr.position.set(0, 1.3, 0.36); g.add(scr); o.screen = scr;
+      } else if (it.sys === 'sync') {
+        // two floor plates, one circuit; the second sits where it.bx, it.by is
+        const dx = (it.bx - it.x) * U, dz = (it.by - it.y) * U;
+        const plate = (x, z) => procMesh((m) => { m.addBox(x, 0, z, 1.1, 0.07, 1.1, 0, C('#2e3240'), C('#1c1f28')); m.addBox(x, 0.07, z, 0.8, 0.02, 0.8, 0, C('#5a4a7a'), C('#3a2e52')); }, { shadow: false });
+        g.add(plate(0, 0), plate(dx, dz));
+        const ringB = new THREE.Mesh(G.ring, basic(lampCol, { opacity: 0.6, side: THREE.DoubleSide })); ringB.position.set(dx, 0.05, dz); g.add(ringB); o.ringB = ringB;
+        const wire = new THREE.Mesh(G.box, basic(lampCol, { opacity: 0.35 })); wire.scale.set(Math.hypot(dx, dz), 0.02, 0.05); wire.position.set(dx / 2, 0.03, dz / 2); wire.rotation.y = -Math.atan2(dz, dx); g.add(wire); o.wire = wire;
       } else if (it.sys === 'checkpoint') {
         // a gate terminal and its barrier arm, striped
         add('cyber/computer', 0.8);
         g.add(procMesh((m) => { m.addBox(0.75, 0, 0, 0.22, 1.05, 0.22, 0, C('#3a3f4a')); for (let k = 0; k < 5; k++) m.addBox(1.05 + k * 0.4, 0.95, 0, 0.4, 0.1, 0.1, 0, C(k % 2 ? '#1a1d24' : '#ffb43f')); }));
       }
       const lamp = new THREE.Mesh(G.box, basic(lampCol, { opacity: 0.95 }));
-      lamp.scale.set(0.3, 0.08, 0.3); lamp.position.y = it.sys === 'hatch' ? 0.3 : it.sys === 'relay' ? 3.2 : it.sys === 'checkpoint' ? 1.75 : it.sys === 'conduit' ? 2.2 : 2.0; g.add(lamp);
+      lamp.scale.set(0.3, 0.08, 0.3); lamp.position.y = it.sys === 'hatch' || it.sys === 'sync' ? 0.3 : it.sys === 'relay' ? 3.2 : it.sys === 'checkpoint' ? 1.75 : it.sys === 'conduit' ? 2.2 : 2.0; g.add(lamp);
       const ring = new THREE.Mesh(G.ring, basic(lampCol, { opacity: 0.6, side: THREE.DoubleSide })); ring.scale.setScalar(1.0); ring.position.y = 0.05; g.add(ring);
       o.lamp = lamp; o.ring = ring;
     } else if (it.kind === 'uplink') {
@@ -1043,6 +1057,21 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         case 'boss_stunned': r.shake = Math.max(r.shake, 6); flashAt(X, 1.5, Z, 5, '#ffd23f', 0.2); for (let i = 0; i < 24; i++) { const an = (i / 24) * TAU; emit(sparks, { x: X + Math.cos(an) * 0.6, y: 2.2, z: Z + Math.sin(an) * 0.6, vx: -Math.sin(an) * 2, vy: 0.2, vz: Math.cos(an) * 2, life: 0.8, size: 0.12, color: '#ffd23f' }); } break;
         case 'severed': flashAt(X, 1.5, Z, 4, '#3fe0ff', 0.2); break;
         case 'kickback': for (let i = 0; i < 12; i++) { const an = (i / 12) * TAU; emit(sparks, { x: X, y: 0.4, z: Z, vx: Math.cos(an) * 3, vy: 0.6, vz: Math.sin(an) * 3, life: 0.3, size: 0.08, color: '#5dff9a' }); } break;
+        // the echo and the floor's terminals: violet, the Hollow's colour
+        case 'sync': {
+          r.shake = Math.max(r.shake, 4);
+          const bx = e.bx * U, bz = e.by * U;
+          flashAt(X, 1, Z, 7, '#b98cff', 0.25); flashAt(bx, 1, bz, 7, '#b98cff', 0.25);
+          for (let i = 0; i <= 24; i++) { const k = i / 24; emit(sparks, { x: X + (bx - X) * k, y: 0.15, z: Z + (bz - Z) * k, vx: 0, vy: 2 + Math.random() * 3, vz: 0, life: 0.7, size: 0.14, color: i % 2 ? '#b98cff' : '#9fe8ff' }); }
+          break;
+        }
+        case 'corrupt': case 'echo_memory': case 'echo_interfere': case 'records': {
+          const c = e.type === 'records' ? '#3fe0ff' : '#b98cff';
+          flashAt(X, 1.4, Z, 4, c, 0.15);
+          for (let i = 0; i < 18; i++) { const an = (i / 18) * TAU; emit(sparks, { x: X + Math.cos(an) * 0.4, y: 0.4 + (i % 4) * 0.35, z: Z + Math.sin(an) * 0.4, vx: Math.cos(an) * 1.2, vy: 1.2, vz: Math.sin(an) * 1.2, life: 0.6, size: 0.09, color: c }); }
+          if (e.type === 'echo_interfere') for (let i = 0; i <= 12; i++) { const k = i / 12, ex = e.ex * U, ez = e.ey * U; emit(sparks, { x: ex + (X - ex) * k, y: 1.2, z: ez + (Z - ez) * k, life: 0.3, size: 0.1, color: '#9fe8ff' }); }
+          break;
+        }
         case 'synergy': {
           for (let i = 0; i < 40; i++) { const a = (i / 40) * Math.PI * 2; emit(sparks, { x: X, y: 1.2, z: Z, vx: Math.cos(a) * 5, vy: 1 + Math.random() * 2, vz: Math.sin(a) * 5, life: 0.6, size: 0.14, color: i % 2 ? '#ff3fa4' : '#3fe0ff' }); }
           break;
@@ -1349,7 +1378,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       if (!W.echo) { W.echo = actors.make(drifterLook(s.config.character.look ?? 0, []), { ghost: true }); actors.setGun(W.echo, 'qg/Revolver_1'); W.group.add(W.echo.root); }
       W.echo.root.visible = true;
       actors.place(W.echo, E.x * U, E.y * U, E.a);
-      actors.update(W.echo, dt, { speed: 2, armed: true });
+      actors.update(W.echo, dt, { speed: E.dev?.hold ? 0 : 2, armed: true });
     } else if (W.echo) W.echo.root.visible = false;
   }
 
@@ -1487,8 +1516,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     for (const it of s.interactables) {
       let o = W.props.get(it.id);
       if (!o) {
-        // dropped during the ride: make it now
-        if (it.done || !(it.kind === 'gun' || it.kind === 'relic' || it.kind === 'ware')) continue;
+        // dropped during the ride (or an exit opened by a hatch, a sync, a run event): make it now
+        if (it.done || !(it.kind === 'gun' || it.kind === 'relic' || it.kind === 'ware' || it.kind === 'exit')) continue;
         o = makeProp(it);
         if (!o) continue;
         W.group.add(o.group);
@@ -1501,6 +1530,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         o.spin.position.y = 0.95 + Math.sin(r.time * 2.4 + it.id) * 0.08;
         o.ring.material.opacity = 0.5 + Math.sin(r.time * 4 + it.id) * 0.2;
       } else if (it.kind === 'cache') {
+        if (o.lockRing) { o.lockRing.visible = Boolean(it.secret) && !it.done; o.lockRing.material.opacity = 0.5 + Math.sin(r.time * 3 + it.id) * 0.25; }
         const target = it.done ? 1 : 0;
         if (o.open !== target) { o.open += Math.sign(target - o.open) * Math.min(Math.abs(target - o.open), dt * 3); o.lid.rotation.z = o.open * 2.2; }
       } else if (it.kind === 'objective') {
@@ -1530,6 +1560,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         if (o.spin) { o.spin.visible = !it.done; o.spin.rotation.y += dt * (it.sys === 'node' ? 0.8 : 2.5); o.spin.scale.y = (it.sys === 'node' ? 1.1 : 0.45) * (1 + Math.sin(r.time * 3 + it.id) * 0.08); }
         if (o.core) o.core.material.opacity = st.id === 'offline' ? 0.1 : 0.6 + Math.sin(r.time * 9) * 0.3;
         if (it.done && it.sys === 'beacon' && Math.random() < 0.3) emit(dust, { x: it.x * U, y: 2.4, z: it.y * U, vx: 0.3, vy: 1.4, vz: 0.1, life: 2.4, size: 0.6, grow: 3, a: 0.3, color: '#3a2a2a', drag: 0.2 });
+        if (o.ringB) { o.ringB.material.color.copy(o.ring.material.color); o.ringB.material.opacity = o.ring.material.opacity; o.wire.material.opacity = st.id === 'offline' ? 0.08 : 0.25 + (it.syncT > 0 ? 0.5 : 0); }
+        if (o.screen) o.screen.material.opacity = it.done ? 0.12 : 0.85 * flick;
       }
     }
     // pickups

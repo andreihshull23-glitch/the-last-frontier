@@ -1178,8 +1178,198 @@ export const RUN_LINES = [
   { test: (r) => r.boss && r.st === 2, text: () => 'Came up from under the foundations. Nobody on the deck believed it.' },
   { test: (r) => r.boss, text: () => 'The way down was held. It is not any more.' },
   { test: (r) => r.systems.includes('relay'), text: () => 'Security below ran on emergency power for days.' },
+  { test: (r) => r.synced > 0, text: () => 'Something closed a circuit down there with Rook. The lift log says one passenger.' },
   { test: (r) => r.contraband.length > 0, text: (r) => `Came back with ${r.contraband[0]}${r.contraband.length > 1 ? ' and more' : ''}. Somebody upstairs is filling in a form about it.` },
   { test: (r) => r.chapters.length > 0, text: (r) => `${r.chapters[0]}: done.` },
   { test: (r) => r.outcome !== 'extracted', text: () => 'Turned back. Lived. Some trips are like that.' },
   { test: () => true, text: (r) => `Rode back up with ${r.cleared} floor${r.cleared === 1 ? '' : 's'} cleared.` },
 ];
+
+// ---- the echo's stages, floor terminals, run events, tower memory, secrets ----------------------------
+// (sim.js: the section "the echo grows"; rules.js: echoStage, tripLog and the tower's memory)
+
+/**
+ * The echo grows with the campaign. Its stage comes from rules.js (`echoStage`): chapters done, plus one
+ * for every three floors it has walked with Rook (`c.echo.seen`), plus one on a stratum the Hollow keeps
+ * touching (MEMORY.hollowAt). `at` is the points each stage needs.
+ *   1 Replay: walks where Rook walked, shoots where Rook shot (ECHO in sim.js)
+ *   2 Deviation: now and then does something Rook did not: stops, looks at something, shoots at an enemy
+ *   3 Memory: stops at corrupted terminals, intake records, sync plates and the cache it remembers; a line appears
+ *   4 Interference: works the tower by itself: opens a hatch, jams a terminal, turns a turret, finds a cache
+ * It walks on any floor whose Hollow reading is high (TOWER.hollow.high), in the Hollow, or with the shard.
+ */
+export const ECHO_STAGES = {
+  names: ['', 'Replay', 'Deviation', 'Memory', 'Interference'],
+  at: [0, 3, 5, 7],
+  deviate: { every: [7, 12], time: 1.4, shotRange: 520 },
+  memory: { range: 150, time: 2.6 },
+  interfere: { every: [16, 26], range: 380, max: 2, turret: 7 },
+};
+export const ECHO_LINES = {
+  deviate: [
+    'Your echo stopped. You did not.',
+    'It turned its head at something you never looked at.',
+    'It fired. You had not.',
+  ],
+  memory: {
+    corrupt: ['It stands at the terminal as if it is waiting for its shift to start.', 'It reads the screen. Its lips move. You did not say anything.', 'It touches the glass where the Hollow is in it, and the glass touches back.'],
+    log: ['It kneels where the intake record is, the way you would at a grave.', 'It knows that record. It is not sure how.'],
+    cache: ['It stops at a cache you never opened. It remembers opening it.', 'It points at the crate. Then it forgets why.'],
+    sync: ['It stands on the plate and looks at the other one. Then at you.', 'It waits on the plate. Two of you, one circuit.'],
+  },
+  interfere: {
+    hatch: 'Your echo forced the hatch. You were nowhere near it.',
+    terminal: 'Your echo put its hand on the reinforcement terminal. The terminal went quiet.',
+    turret: 'Your echo looked at the turret, and the turret looked away from you.',
+    cache: 'Your echo stopped by a wall and tapped twice. There is a cache there. There was always a cache there.',
+  },
+};
+
+/** The floor's own terminals, placed by the sim on most floors (`dressFloor`). Not tower systems: they change nothing in `s.sys`. */
+export const FLOOR_SYSTEMS = {
+  sync: { label: 'Sync plates', verb: 'Read the sync plates', duration: 0.5,
+    desc: 'Stand on one plate, then the other. When your echo stands where you stood, the circuit closes.' },
+  corrupt: { label: 'Corrupted terminal', verb: 'Read the corrupted terminal', duration: 1.0,
+    desc: 'The Hollow is in it. Reading it lets more of the Hollow in, and gives you something back.' },
+  records: { label: 'Records terminal', verb: 'Pull the records', duration: 0.8,
+    desc: 'Staff records and maintenance logs. Shows what the systems nearby are wired to.' },
+};
+export const FLOOR_TERMINALS = {
+  sync: { r: 34, gap: 150, hold: 0.35, rewards: ['archive', 'exit', 'cache', 'sealed'] },
+  corrupt: { hollow: 8, effects: ['reveal', 'code', 'bonus', 'summon'], walkers: [2, 3], hack: 30 },
+  records: { reveal: 2 },
+};
+
+/** What corrupted terminals say: people who went to intake, WARDEN's logs coming apart, the Hollow in borrowed words. */
+export const CORRUPT_LINES = [
+  'INTAKE 4471: Tell my sister the plants need water on Thursdays. Tell her I did not mind.',
+  'INTAKE 2209: They said it was a transfer. I packed a bag. Somebody should have the bag.',
+  'INTAKE 0613: I can hear the lift. It only goes down from here.',
+  'INTAKE 3350: My name is Mara Venn. My name is Mara Venn. Somebody write it down.',
+  'INTAKE 5118: It is warm. Nobody told us it would be warm.',
+  'INTAKE 1902: I signed for the others. I did not know my own name was on the next page.',
+  'INTAKE 7730: The machine at the gate said thank you. It was very polite about it.',
+  'INTAKE 0044: Shift begins at six. Shift begins at six. Shift',
+  'WARDEN // LOG 88-1: Intake throughput nominal. Asset satisfaction: not measured. Asset is not a customer.',
+  'WARDEN // LOG 88-4: Asset has requested names. Request outside policy. Supplying names.',
+  'WARDEN // LOG 88-9: Headcount reconciles. Headcount reconciles. Headcount does not reconcile.',
+  'WARDEN // LOG 89-0: Who authorised this log. Who is reading this log. Runner: you are not on any list.',
+  'WARDEN // LOG 89-2: Correction to previous entry: there is no previous entry.',
+  'WARDEN // LOG 90-7: Asset reports it has been asked to stop. Asset reports it was not asked politely.',
+  'WARDEN // LOG 91-3: Quota met. Quota met. Quota met. No one is left to meet it for.',
+  'WARDEN // LOG 91-5: Runner profile attached. Runner profile corrupt. Runner profile is looking back.',
+  'HOLLOW: shift begins at six (borrowed from: Calloway, T.)',
+  'HOLLOW: we kept your names. we keep everything. we are not sure what they are for.',
+  'HOLLOW: you walked here before. you will walk here after. we have the after.',
+  'HOLLOW: the one behind you is also you. be kind to it. nobody else will be.',
+  'HOLLOW: thank you for your transfer. (borrowed from: the gate)',
+  'HOLLOW: we are warm. come down where it is warm. (borrowed from: 5118)',
+  'HOLLOW: rook rook rook. it is a good name. we would like to keep it.',
+  'HOLLOW: the tower is a mouth. we are what it says.',
+  'HOLLOW: do not go up. up is where they decide. (borrowed from: Quill, A., who never said it)',
+  'HOLLOW: every name is a door. we are counting doors.',
+  'RECOVERED: Mum, if this gets out, I am fine. If it does not, I am still fine. Love, D.',
+  'RECOVERED: Note to self: the second lift button is not a lift button.',
+  'RECOVERED: I swapped shifts with Pell. Pell, I am sorry. Pell, if you are reading this, run.',
+  'RECOVERED: The cores hum in the key of whoever went into them. Mine is a little flat.',
+];
+/** Records terminals: staff records and maintenance logs, short. RECORDS_RELAY comes first after a relay job on the stratum (MEMORY). */
+export const RECORDS_LINES = [
+  'MAINTENANCE: The junction box on this block feeds the turrets and the mag-locks. Do not trip it during a shift. (Tripped eleven times.)',
+  'STAFF FILE: D. Pell, line tech. Commendation for punctuality. Reassigned to intake.',
+  'MAINTENANCE: Reinforcement routing runs through the terminal by the stairwell. If it jams, kick it. Do not tell WARDEN you kicked it.',
+  'STAFF FILE: R. Okafor, security. Flagged for asking where the transfers go. Flag resolved.',
+  'MAINTENANCE: Cargo chute rated for 6 bulk. It will take 7. It will complain.',
+  'STAFF FILE: Unit E-7 decommissioned for "editorial behaviour". Unit not recovered.',
+  'MAINTENANCE: The emergency generator is wired to the floor plan display. Starting it lights the map for everyone. Everyone.',
+  'STAFF FILE: H. Voss signed this floor\'s intake list personally. The signature is very steady.',
+];
+export const RECORDS_RELAY = 'INCIDENT: Relay failure on this stratum, cause unexplained. Security moved to the hardened grid. Staff are reminded that relays do not overload themselves.';
+
+/** Secrets: a cache that will not open until something else is done. The sim turns an ordinary cache on the floor into one. */
+export const SECRETS = {
+  power: { label: 'Mag-locked maintenance locker', lock: 'Mag-locked. It fails open when the power does.', open: 'The power is out. The mag-lock let go.' },
+  code: { label: 'Code-locked locker', lock: 'Code-locked. A terminal on this floor knows the code.', open: 'The code from the terminal. The locker opens.' },
+  sealed: { label: 'Sealed vault', lock: 'Sealed from the inside. The sync plates on this floor are wired to it.', open: 'The vault unseals.' },
+};
+
+/**
+ * Run events: one or two per floor of a trip, picked when the floor starts (from sim.rng) among those whose
+ * conditions (`if`) hold, never two of one category, never one already seen this trip (`route.events`).
+ * `when`: start (a few seconds in) or mid (45 to 95 s in, and only if the conditions still hold then).
+ * `do` uses the floor's existing systems. Conditions: st [min, max] stratum; chapter (chapters done, at
+ * least); hollow (at least) / calm (below); network true (up) or false (down); power (not low, out or dark);
+ * clock (the floor has a lockdown clock); rooms false (not a sealed-room floor); boss false; memory (in the
+ * stratum's memory); echo false (no echo yet); contraband (the stratum has some); cache (an unopened cache
+ * to use); alert (stage at least, when it fires); after (an event earlier this trip).
+ */
+export const RUN_EVENTS = {
+  loose_freight: { cat: 'opportunity', name: 'Unattended freight', when: 'start', if: { cache: true },
+    do: { cache: { tier: 1 } }, say: ['Eli', 'A pallet just fell off a manifest. I have put it on your map. Nobody upstairs will notice. Probably.'] },
+  open_hatch: { cat: 'opportunity', name: 'A hatch left open', when: 'start', if: { rooms: false, boss: false },
+    do: { exit: true }, say: ['Tess', 'Maintenance left a shaft open on this floor. A second way out. You are welcome. They are not.'] },
+  old_route: { cat: 'opportunity', name: 'The way out you used last time', when: 'start', if: { memory: 'route_used', rooms: false }, weight: 3,
+    do: { exit: true }, say: ['Nell', 'The shaft you climbed out of last time? Nobody welded it. Nobody down here welds anything.'] },
+  sighting: { cat: 'opportunity', name: 'A face on the board', when: 'start', if: { boss: false },
+    do: { prize: true }, say: ['Nell', 'Somebody on this floor is carrying a lot of creds and not much sense. Marked on your map.'] },
+  sweep: { cat: 'complication', name: 'Patrol sweep', when: 'mid', if: { network: true, boss: false },
+    do: { alert: 14, wave: { n: 3 } }, say: ['Eli', 'WARDEN just scheduled a sweep. Of you. Coming in from the side streets.'] },
+  brownout: { cat: 'complication', name: 'Brownout', when: 'mid', if: { power: true },
+    do: { blackout: 'partial' }, say: ['Tess', 'The grid is brown on your block. The lights are going. The turrets too, so: swings and roundabouts.'] },
+  hardening: { cat: 'complication', name: 'Security hardening', when: 'start', if: { network: true, st: [1, 2] },
+    do: { tower: { security: 15 } }, say: ['WARDEN', 'NOTICE // SECURITY POSTURE REVISED UPWARD. THANK YOU FOR YOUR PATIENCE.'] },
+  footsteps: { cat: 'mystery', name: 'Footsteps behind you', when: 'start', if: { chapter: 2, echo: false }, weight: 0.7,
+    do: { echo: 45 }, say: ['Nell', 'Rook. Something on my feed walks exactly like you. About two seconds behind.'] },
+  wrong_voice: { cat: 'mystery', name: 'A signal in the wrong voice', when: 'mid', if: { hollow: 30 },
+    do: { tower: { hollow: 12 }, line: true }, say: ['Eli', 'A broadcast on a dead band, in Quill\'s voice. Quill is on the deck, eating noodles.'] },
+  dead_channel: { cat: 'mystery', name: 'A dead channel, still live', when: 'start', if: { network: false },
+    do: { hack: 30, reveal: true }, say: ['Eli', 'Somebody else\'s override is still open in these lines. They are not coming back for it. Help yourself.'] },
+  stash: { cat: 'reward', name: 'A smuggler\'s stash', when: 'start', if: { contraband: true, cache: true },
+    do: { cache: { tier: 2, contraband: true } }, say: ['Nell', 'The Saints hide their best stock on floors like this. One of the caches is not what it looks like. Marked.'] },
+  drop: { cat: 'reward', name: 'A Network drop', when: 'start', if: {}, weight: 0.6,
+    do: { supply: true }, say: ['Quill', 'There is a locker by the lift with your name on it. Not your real name. A dressing and some rounds.'] },
+  spare_charge: { cat: 'reward', name: 'Spare charge', when: 'mid', if: { network: true },
+    do: { hack: 35 }, say: ['Eli', 'I skimmed some charge off a WARDEN process that will not miss it. Sent to your implants.'] },
+  hunters: { cat: 'pressure', name: 'A hunter team', when: 'mid', if: { st: [1, 2], alert: 1, boss: false },
+    do: { wave: { n: 3, elite: 1 } }, say: ['Eli', 'Three units just left a staging bay with your face on their schedule. Elite, of course.'] },
+  early_lockdown: { cat: 'pressure', name: 'Lockdown moved up', when: 'start', if: { clock: true, network: true },
+    do: { clock: 60 }, say: ['WARDEN', 'NOTICE // LOCKDOWN BROUGHT FORWARD SIXTY SECONDS. YOUR COOPERATION IS ASSUMED.'] },
+  tide: { cat: 'pressure', name: 'The Hollow comes up', when: 'mid', if: { hollow: 40 },
+    do: { walkers: 3, tower: { hollow: 8 } }, say: ['Nell', 'Something is coming up from below. More than one. Walking the way the dead walk.'] },
+  runner: { cat: 'character', name: 'An Unlisted runner', when: 'start', if: { boss: false },
+    do: { contact: { look: 'rider', name: 'Sef', reward: 'dressing', line: 'Sef, Unlisted. Quill said you would be the one who looks lost. Here. Keep the dressing, I stole two.' } },
+    say: ['Quill', 'One of ours is on that floor. Sef. Please do not shoot Sef.'] },
+  clerk: { cat: 'character', name: 'A clerk who owes Quill', when: 'start', if: { st: [1, 2], boss: false },
+    do: { contact: { look: 'townsman', name: 'Pell', reward: 'intel', line: 'Pell, records. I never saw you. Here is everything on this floor I never saw. Tell Quill we are even.' } },
+    say: ['Quill', 'A clerk called Pell owes me a favour. He is on your floor. He does not know it is today.'] },
+  stolen_feed: { cat: 'character', name: 'Eli on a stolen feed', when: 'start', if: { network: true },
+    do: { map: true }, say: ['Eli', 'I am in the floor\'s camera loop. Here is the plan. If you see a camera, wave. I will not wave back. I am a professional.'] },
+  survivor: { cat: 'character', name: 'Someone who stayed', when: 'start', if: { st: [2, 2], boss: false },
+    do: { contact: { look: 'husk', name: 'Calloway shift, number 31', reward: 'relic', line: 'Thirty-one of forty. We kept this for whoever came. Take it. It is warm. Do not ask what it was.' } },
+    say: ['Nell', 'There is someone down there who is not a husk. Not quite. Go gently.'] },
+};
+export const EVENT_TONE = { opportunity: 'good', complication: 'warn', mystery: 'story', reward: 'good', pressure: 'bad', character: 'story' };
+
+/**
+ * Tower Memory: each stratum keeps a short list of what Rook did to it (`c.memory[stratumId]`, the last
+ * `cap`), written at settlement. Trips down it later react:
+ *   production_disabled: every fabricator has a guard, and a maintenance hatch is always there
+ *   relay_destroyed: security starts `relay.security` higher, and a records terminal says why
+ *   lockdown_escaped: the alert starts at `lockdown.alert`
+ *   hollow_device (`hollowAt` times or more): one more corrupted terminal on each floor, and the echo a stage on
+ *   route_used: an event can open the shaft Rook climbed out by last time
+ */
+export const MEMORY = {
+  cap: 12, hollowAt: 2,
+  from: { relay: 'relay_destroyed', fabricator: 'production_disabled', checkpoint: 'checkpoint_breached' },
+  relay: { security: 10 }, lockdown: { alert: 15 },
+  notes: {
+    relay_destroyed: 'The relay you burned: security here moved to a hardened grid.',
+    production_disabled: 'The fabricator you wrecked: the fabricators are guarded now, and maintenance keeps a hatch open to them.',
+    lockdown_escaped: 'You walked out of a lockdown here. They have not forgotten: the alert starts raised.',
+    checkpoint_breached: 'The checkpoint you breached has been rebuilt. The paint is still wet.',
+    hollow_device: 'The Hollow keeps finding you here: more corrupted terminals, and your echo is further along.',
+    route_used: 'Last time you climbed out by a maintenance shaft.',
+    echo_synced: 'Your echo closed a circuit here once. The plates remember.',
+  },
+};

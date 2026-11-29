@@ -2,7 +2,7 @@
 // vitals, weapons, markers over things in the world, prompts and toasts.
 import { TILE as TS, PX, MACRO, ENEMIES, GUNS, GUN_ORDER, ITEMS, SOLID, ROCK, WATER, INDOOR, GROUND, RELICS, ELITES, SYNERGIES, WARDEN, OVERRIDE, OVERCLOCK, SYSTEMS, TOWER } from './content.js';
 import { edgeBlood } from './gfx/gore.js';
-import { PLAYER, CLOCK, clockTime, nightFactor, objectiveList, objectiveDone, unsecuredValue, focusPrompt, bossState, currentGun, angleDiff, overridePreview, cargoCap, cargoLoad, towerState, towerCard, infraStatus } from './sim.js';
+import { PLAYER, CLOCK, clockTime, nightFactor, objectiveList, objectiveDone, unsecuredValue, focusPrompt, bossState, currentGun, angleDiff, overridePreview, cargoCap, cargoLoad, towerState, towerCard, infraStatus, sysDef, secretLocked } from './sim.js';
 
 export const FONT_DISPLAY = '"Jersey 15", "Arial Narrow", "Helvetica Neue", sans-serif';
 export const FONT_MONO = '"IBM Plex Mono", ui-monospace, Menlo, monospace';
@@ -120,6 +120,10 @@ function drawMapMarkers(ctx, sim, x, y, sc, big, ui) {
     } else if (it.kind === 'cache' && it.armory) {
       ctx.fillStyle = '#ffb43f'; ctx.fillRect(mx - 3.5, my - 3.5, 7, 7); ctx.strokeStyle = '#1a1206'; ctx.lineWidth = 1; ctx.strokeRect(mx - 3.5, my - 3.5, 7, 7);
       if (big) label(ctx, 'WEAPONS', mx, my - 9, '#ffb43f', `700 10px ${FONT_MONO}`);
+    } else if (it.kind === 'cache' && it.secret && (it.seen || big)) {
+      // a secret cache: violet (a code or the sync plates) or amber (the power)
+      ctx.strokeStyle = it.secret === 'power' ? '#ffb43f' : '#b98cff'; ctx.lineWidth = 1.5; ctx.strokeRect(mx - 3, my - 3, 6, 6);
+      if (big) label(ctx, secretLocked(s, it) ? 'LOCKED' : 'UNLOCKED', mx, my - 9, ctx.strokeStyle, `700 10px ${FONT_MONO}`);
     } else if (it.kind === 'cache' && (it.seen || big)) {
       ctx.fillStyle = 'rgba(63,224,255,0.7)';
       ctx.fillRect(mx - 1.5, my - 1.5, 3, 3);
@@ -132,7 +136,10 @@ function drawMapMarkers(ctx, sim, x, y, sc, big, ui) {
     } else if (it.kind === 'infra' && (it.seen || big)) {
       const c = infraStatus(sim, it).colour;
       ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.strokeRect(mx - 3, my - 3, 6, 6);
-      if (big) label(ctx, SYSTEMS[it.sys]?.label.toUpperCase() ?? '', mx, my - 9, c, `700 10px ${FONT_MONO}`);
+      if (big) label(ctx, sysDef(it.sys)?.label.toUpperCase() ?? '', mx, my - 9, c, `700 10px ${FONT_MONO}`);
+    } else if (it.kind === 'contact') {
+      ctx.fillStyle = '#5dff9a'; ctx.beginPath(); ctx.arc(mx, my, big ? 4 : 3, 0, TAU); ctx.fill();
+      if (big) label(ctx, it.name.toUpperCase(), mx, my - 9, '#5dff9a', `700 10px ${FONT_MONO}`);
     } else if (it.kind === 'talk' && ui?.town?.giver === it.role) {
       label(ctx, '!', mx, my + 4, LAMP, `900 ${big ? 18 : 13}px ${FONT_DISPLAY}`);
     }
@@ -141,9 +148,9 @@ function drawMapMarkers(ctx, sim, x, y, sc, big, ui) {
   for (const e of s.enemies) {
     if (e.dead || ENEMIES[e.kind].ai === 'none' || (blind && !(e.target || e.kind === 'bounty'))) continue;
     const [mx, my] = at(e.x, e.y);
-    if (e.target || e.kind === 'bounty') {
+    if (e.target || e.kind === 'bounty' || e.named || e.prize) {
       if (!e.known) continue;
-      ctx.fillStyle = BLOOD;
+      ctx.fillStyle = e.named ? HOLLOW : BLOOD;
       ctx.fillRect(mx - 3, my - 3, 6, 6);
     } else if (e.spotted) {
       ctx.fillStyle = ENEMIES[e.kind]?.hollow ? HOLLOW : BLOOD;

@@ -581,6 +581,11 @@ function dispatch(events) {
       case 'flare': audio.play('flare'); break;
       case 'extract_start': audio.play('bell'); break;
       case 'echo_start': audio.play('echo'); audio.play('echoMotif', 0.8); app.echoMotifT = 0; break;
+      case 'sync': audio.play('chapter'); audio.play('echo'); vibrate(40); break;
+      case 'corrupt': case 'echo_memory': audio.play('echo'); break;
+      case 'echo_interfere': audio.play('zap', 0.7); break;
+      case 'records': audio.play('swap'); break;
+      case 'run_event': audio.play('bell'); break;
       case 'nightfall': audio.play('night'); break;
       case 'walkers': audio.play('howl'); break;
       case 'healed': audio.play('heal'); break;

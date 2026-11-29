@@ -9,9 +9,10 @@ import {
   CONTRABAND, CONTRABAND_DROP,
   TOWER, ALERT, BLACKOUT,
   RELIC_FX, TRAIT_FX, BOSSES, relicPool,
+  ECHO_STAGES, ECHO_LINES, FLOOR_SYSTEMS, FLOOR_TERMINALS, CORRUPT_LINES, RECORDS_LINES, RECORDS_RELAY, SECRETS, RUN_EVENTS, EVENT_TONE, MEMORY,
 } from './content.js';
 import { makeRng } from './rng.js';
-import { buildNav, nearestNav } from './level.js';
+import { buildNav, nearestNav, floodFrom } from './level.js';
 
 export const SNAPSHOT_VERSION = 3;
 
@@ -135,7 +136,7 @@ export function createSim(config, level) {
     bountyKilled: false,
     explored: new Array(level.mw * level.mh).fill(0),
     zone: '',
-    echo: { active: false, since: 0, delay: ECHO.delay, x: 0, y: 0, a: 0, visible: false, warned: false, history: [], shots: [] },
+    echo: { active: false, since: 0, delay: ECHO.delay, x: 0, y: 0, a: 0, visible: false, warned: false, history: [], shots: [], stage: clamp(config.echo?.stage || 1, 1, 4), mem: [] },
     nextWaveT: 0,
     buddy: config.companion ? { x: level.start.x + 26, y: level.start.y + 26, vx: 0, vy: 0, r: 11, facing: 0, cool: 1, downT: 0, hp: BUDDY.hp, path: null, pathGoal: -1, pathAge: 0, pathI: 0, moving: false } : null,
     warned: { dusk: clockStart !== 'day', night: false },
@@ -187,6 +188,9 @@ export function createSim(config, level) {
       const far = caches.reduce((a, b) => (Math.hypot(b.x - level.start.x, b.y - level.start.y) > Math.hypot(a.x - level.start.x, a.y - level.start.y) ? b : a));
       far.armory = true; far.known = true; far.seen = true; far.tier = Math.max(far.tier, 1);
     }
+    // the floor's own terminals, its secrets, what the stratum remembers; on a trip, its run events
+    dressFloor(sim);
+    if (config.route) planEvents(sim);
   }
   for (const e of state.enemies) if (e.target) e.known = true;
   const intel = config.intel ?? {};
@@ -223,6 +227,8 @@ function wrap(state, level) {
   // ... and before the living tower
   state.tower ||= towerStart(state.config, level); state.alert ??= 0; state.alertStage ??= alertStage(state.alert);
   if (typeof state.blackout !== 'object') state.blackout = null;
+  // ... and before the echo's stages, the floor's terminals and run events
+  state.lore ||= loreStart(); state.echo.stage ??= 1; state.echo.mem ||= [];
   const P = state.player;
   P.hack ??= OVERRIDE.start; P.oc ??= 0; P.crash ??= 0;
   rebuildGuns(sim);
@@ -533,8 +539,10 @@ export function visionRadius(sim) {
   return (VISION.day + (VISION.night - VISION.day) * n + extra * n) * (inBlackout(s, s.player.x, s.player.y) ? (sim.cache.mods?.darkSight ? RELIC_FX.darkSight.vision : BLACKOUT.vision) : 1);
 }
 
+/** The echo walks: in the Hollow, with the shard, on any floor whose Hollow reading is high, or when a run event calls it up. */
 export function haunted(sim) {
-  return sim.level.theme === 'hollow' || sim.state.carried.items.includes('shard') || Boolean(sim.state.bossSys?.haunt);
+  const s = sim.state;
+  return sim.level.theme === 'hollow' || s.carried.items.includes('shard') || Boolean(s.bossSys?.haunt) || (s.mode !== 'town' && towerHigh(s, 'hollow')) || s.echo?.forcedT > s.t;
 }
 
 const hasGear = (s, id) => s.config.character.gear.includes(id);
@@ -868,7 +876,8 @@ export function update(sim, dt, input = {}) {
   updateRooms(sim);
   updateBoss(sim, dt);
   updateWaves(sim);
-  updateEcho(sim);
+  updateEcho(sim, dt);
+  updateRunEvents(sim);
   updateEnemies(sim, dt);
   updateBullets(sim, dt);
   updateBombs(sim, dt);
@@ -1353,6 +1362,10 @@ function completeInteract(sim, it) {
   it.done = true;
   const toast = (text, tone = 'good', long = false) => emit(sim, 'toast', { text, tone, long });
   if (powerLocked(s, it)) { it.done = false; toast('No power. The mag-lock will not release until the lights come back.', 'bad'); emit(sim, 'locked', { x: it.x, y: it.y, id: it.id }); return; }
+  const lock = secretLocked(s, it);
+  if (lock) { it.done = false; toast(lock, 'bad'); emit(sim, 'locked', { x: it.x, y: it.y, id: it.id }); return; }
+  if (it.kind === 'contact') { meetContact(sim, it); return; }
+  if (it.kind === 'cache' && it.secret) { toast(SECRETS[it.secret].open, 'story'); it.secret = null; }
   if (it.kind === 'uplink') { takeDeal(sim, it); return; }
   if (it.kind === 'infra') { useSystem(sim, it); return; }
   if (it.kind === 'log') {
@@ -2209,6 +2222,7 @@ function killEnemy(sim, e, ang) {
     }
   }
   if (flaring) emit(sim, 'toast', { text: 'Scout down before the flare went up.', tone: 'good' });
+  if (e.named || e.prize) markedDown(sim, e);
   if (s.boss === e.id) s.boss = null;
 }
 
@@ -2471,7 +2485,7 @@ function hurtBuddy(sim, dmg) {
   if (b.hp <= 0) { b.downT = BUDDY.offline; emit(sim, 'buddy_down', { x: b.x, y: b.y }); emit(sim, 'toast', { text: 'TIN is offline. It will reboot.', tone: 'bad' }); }
 }
 
-function updateEcho(sim) {
+function updateEcho(sim, dt = 1 / 60) {
   const s = sim.state, p = s.player, E = s.echo;
   E.history.push([s.t, p.x, p.y, p.aim]);
   while (E.history.length && E.history[0][0] < s.t - ECHO.history) E.history.shift();
@@ -2497,6 +2511,8 @@ function updateEcho(sim) {
       if (h[0] <= target) { E.x = h[1]; E.y = h[2]; E.a = h[3]; E.visible = true; break; }
     }
   }
+  if (E.visible) echoActs(sim);     // its stages: deviations, memories, interference (the section "the echo grows")
+  syncPlates(sim, dt);
   const keep = [];
   for (const shot of E.shots) {
     if (shot.t <= s.t - E.delay) {
@@ -2683,6 +2699,9 @@ function endExpedition(sim, outcome) {
     time: Math.round(s.t),
     bountyKilled: s.bountyKilled,
     hollow: haunted(sim),
+    // the echo, the floor's terminals and run events (rules.js: tripLog, the tower's memory)
+    events: [...(s.lore?.fired || [])], echoSeen: Boolean(s.echo.seenFloor), synced: s.lore?.synced || 0, corrupt: s.lore?.corrupt || 0, intel: s.lore?.intel || 0,
+    exitVariant: outcome === 'extracted' ? s.interactables.find((i) => i.id === s.extract.id)?.variant || null : null, lockdown: Boolean(s.warned.night),
   };
   emit(sim, 'ended', { outcome });
 }
@@ -2912,6 +2931,10 @@ function useSystem(sim, it) {
       it.done = false;
       toast('A reinforcement terminal. Override it (T) to jam what WARDEN sends.', 'muted', false);
       break;
+    // the floor's own terminals (the section "the echo grows")
+    case 'sync': it.done = false; toast(`${FLOOR_SYSTEMS.sync.desc} It needs your echo: the Hollow high, or the shard.`, 'muted'); break;
+    case 'corrupt': useCorrupt(sim, it); break;
+    case 'records': useRecords(sim, it); break;
     default: break;
   }
 }
@@ -3103,10 +3126,13 @@ export function focusPrompt(sim) {
   else if (it.kind === 'grave') label = 'Read the Wall: the Run Archive';
   else if (it.kind === 'uplink') label = `Black-market uplink. Hold to take ${DEALS[it.deal]?.offer}; it costs ${DEALS[it.deal]?.cost}`;
   else if (it.kind === 'log') label = 'Download the intake record';
-  else if (it.kind === 'infra') label = SYSTEMS[it.sys]?.verb ?? 'Use';   // the tower card says the rest
+  else if (it.kind === 'infra') label = sysDef(it.sys)?.verb ?? 'Use';   // the tower card says the rest
+  else if (it.kind === 'contact') label = `Talk to ${it.name}`;
   else label = 'Use';
   if (it.kind === 'exit' && it.sealT > 0) label = `Sealed by containment (${Math.ceil(it.sealT)}s)`;
   if (powerLocked(s, it)) label = `LOCKED, no power: ${label}`;
+  if (secretLocked(s, it)) label = `LOCKED: ${SECRETS[it.secret].label}`;
+  else if (it.kind === 'cache' && it.secret) label = `Open the ${SECRETS[it.secret].label.toLowerCase()}`;
   return {
     kind: it.kind, label, hold: it.duration > 0,
     progress: s.interact.id === it.id && it.duration ? s.interact.t / it.duration : 0,
@@ -3132,6 +3158,10 @@ export function objectiveList(sim) {
     list.push({ text: `Optional: kill ${bounty.name}`, done: s.bountyKilled, optional: true });
   }
   if (s.bountyKilled) list.push({ text: 'Carry your kit home', done: Boolean(s.carried.effects), optional: o.enemy !== 'bounty' });
+  for (const [id, text] of [[s.lore?.named, 'Optional: the one the terminal named'], [s.lore?.prize, 'Optional: the marked runner']]) {
+    const e = id && s.enemies.find((q) => q.id === id);
+    if (e) list.push({ text, done: e.dead, optional: true });
+  }
   return list;
 }
 
@@ -3434,8 +3464,9 @@ const NETWORKED = new Set(['relay', 'terminal', 'junction', 'conduit']);
 /** A tower object's status, in the tower's colours: connected, restricted, manual, corrupted, offline. */
 export function infraStatus(sim, it) {
   const s = sim.state;
-  let k;
-  if (it.done || (it.surged && it.sys !== 'junction') || (POWERED.has(it.sys) && inBlackout(s, it.x, it.y))) k = 'offline';
+  let k = FLOOR_SYSTEMS[it.sys] ? floorStatus(s, it) : null;
+  if (k) { /* the floor's own terminals */ }
+  else if (it.done || (it.surged && it.sys !== 'junction') || (POWERED.has(it.sys) && inBlackout(s, it.x, it.y))) k = 'offline';
   else if (it.sys === 'node') k = 'corrupted';
   else if (it.sys === 'beacon') k = 'restricted';
   else if (towerHigh(s, 'hollow') && it.sys !== 'chute') k = 'corrupted';
@@ -3454,7 +3485,7 @@ export function towerCard(sim) {
   const it = t?.it || (!t ? focus : null), e = t?.e || null;
   const afford = (cost) => cost !== null && p.hack >= cost && !(p.crash > 0);
   if (it) {
-    const S = SYSTEMS[it.sys] || {}, st = infraStatus(sim, it), type = !it.surged && !it.done ? overrideType(it) : null;
+    const S = sysDef(it.sys) || {}, st = infraStatus(sim, it), type = !it.surged && !it.done ? overrideType(it) : null;
     const cost = type ? overrideCost(sim, type) : null;
     return { name: S.label || 'System', status: st.name, colour: st.colour, cost, ok: afford(cost), line: S.desc || '', use: !S.overrideOnly && !it.done, hold: it.duration > 0, x: it.x, y: it.y, aimed: Boolean(t) };
   }
@@ -3480,6 +3511,7 @@ export function towerState(sim) {
   if (towerLow(s, 'production')) tags.push({ text: 'PRODUCTION LOW', colour: St.manual.colour });
   else if (towerHigh(s, 'production')) tags.push({ text: 'PRODUCTION HIGH', colour: St.restricted.colour });
   if (towerHigh(s, 'hollow')) tags.push({ text: 'HOLLOW', colour: St.corrupted.colour });
+  if (s.echo?.visible) tags.push({ text: `ECHO // ${ECHO_STAGES.names[echoStage(s)].toUpperCase()}`, colour: St.corrupted.colour });
   const stage = alertStage(s.alert || 0);
   return { values, alert: s.alert || 0, stage, S: ALERT.stages[stage], blackout: B, tags, dark: inBlackout(s, p.x, p.y) && !sim.cache.mods.darkSight, extractTime: extractTime(s) };
 }
@@ -3659,4 +3691,463 @@ function bossEnd(sim) {
   for (const it of bossParts(sim)) it.done = true;
   for (const e of s.enemies) if (!e.dead && e.bossTurret) killEnemy(sim, e, 0);
   emit(sim, 'boss_system', { kind: S.kind, over: true });
+}
+
+// ------------------------------------------------------------------ the echo grows; the floor's own terminals, run events, secrets
+// See ECHO_STAGES, FLOOR_SYSTEMS, CORRUPT_LINES, SECRETS, RUN_EVENTS and MEMORY in content.js. rules.js passes
+// `config.echo.stage` (from the campaign), `config.memory` (the stratum's) and `config.route.events` (this trip's).
+// All of it lives in `s.lore` and `s.echo`, plain JSON, and draws only on sim.rng.
+
+/** A tower system, or one of the floor's own terminals (sync plates, corrupted and records terminals). */
+export const sysDef = (k) => SYSTEMS[k] || FLOOR_SYSTEMS[k] || null;
+const pickOf = (sim, list) => list[sim.rng.int(0, list.length - 1)];
+const memOf = (s) => s.config.memory || [];
+const hollowMemory = (s) => memOf(s).filter((m) => m === 'hollow_device').length >= MEMORY.hollowAt;
+const loreStart = () => ({ plan: [], fired: [], corrupt: 0, records: 0, synced: 0, codes: [], lines: [], recs: [], named: 0, prize: 0, intel: 0 });
+/** The echo's stage on this floor (1 to 4). */
+export const echoStage = (s) => clamp(s.echo?.stage || 1, 1, 4);
+
+/** A clear, reachable spot at least `minD` from the lift, away from everything else on the floor and out of doorways. */
+function clearSpot(sim, flood, minD, room = 2, away = 150) {
+  const s = sim.state, L = sim.level, { w, h, nav } = sim.cache;
+  for (let i = 0; i < 300; i++) {
+    const tx = sim.rng.int(room + 1, w - room - 2), ty = sim.rng.int(room + 1, h - room - 2), ti = ty * w + tx;
+    if (!nav[ti] || flood[ti] < 0) continue;
+    let ok = true;
+    for (let dy = -room; dy <= room && ok; dy++) for (let dx = -room; dx <= room; dx++) if (!nav[ti + dy * w + dx]) { ok = false; break; }
+    if (!ok) continue;
+    if (L.rooms && L.rooms.some((r) => r.seal.some(([x0, y0, x1, y1]) => tx >= x0 - 3 && tx <= x1 + 3 && ty >= y0 - 3 && ty <= y1 + 3))) continue;
+    const x = tx * TS + TS / 2, y = ty * TS + TS / 2;
+    if (Math.hypot(x - L.start.x, y - L.start.y) < minD) continue;
+    if (s.interactables.some((o) => Math.hypot(o.x - x, o.y - y) < away)) continue;
+    return { x, y };
+  }
+  return null;
+}
+function addFloorSystem(sim, sys, at, extra = {}) {
+  const s = sim.state;
+  const it = { id: s.nextId++, kind: 'infra', sys, x: at.x, y: at.y, done: false, seen: false, known: false, duration: sysDef(sys)?.duration ?? 0.6, r: 64, ...extra };
+  s.interactables.push(it);
+  return it;
+}
+/** An unopened cache nobody has pointed out yet; the farthest from Rook if `far`. */
+function freeCache(s, far = false) {
+  const p = s.player;
+  const list = s.interactables.filter((i) => i.kind === 'cache' && !i.done && !i.armory && !i.secret && !i.known);
+  if (!far || !list.length) return list[0] || null;
+  return list.reduce((a, b) => (Math.hypot(b.x - p.x, b.y - p.y) > Math.hypot(a.x - p.x, a.y - p.y) ? b : a));
+}
+
+/**
+ * A floor's own dressing, after the generator has built it: records and corrupted terminals, sync plates
+ * where the echo is likely, a secret or two, the cache the echo remembers, and what the stratum remembers.
+ */
+function dressFloor(sim) {
+  const s = sim.state, cfg = s.config, L = sim.level;
+  s.lore = loreStart();
+  const flood = floodFrom(L, sim.cache.nav, L.start.x, L.start.y);
+  const mem = memOf(s), first = !cfg.carry, hollow = towerValue(s, 'hollow');
+  // the stratum remembers what Rook did to it
+  if (first && mem.includes('relay_destroyed')) s.tower.security = clamp(s.tower.security + MEMORY.relay.security, 0, 100);
+  if (first && mem.includes('lockdown_escaped')) { s.alert = Math.max(s.alert, MEMORY.lockdown.alert); s.alertStage = alertStage(s.alert); }
+  if (mem.includes('production_disabled')) {
+    for (const f of s.interactables.filter((i) => i.kind === 'infra' && i.sys === 'fabricator')) {
+      const ti = navIdx(sim, f.x + 40, f.y + 36);
+      if (ti >= 0 && ENEMIES.grunt) addEnemy(sim, 'grunt', (ti % sim.cache.w) * TS + TS / 2, Math.floor(ti / sim.cache.w) * TS + TS / 2, { noElite: true }).guard = true;
+    }
+    if (!s.rooms && !s.interactables.some((i) => i.kind === 'infra' && i.sys === 'hatch')) { const at = clearSpot(sim, flood, 300); if (at) addFloorSystem(sim, 'hatch', at); }
+  }
+  // a records terminal on most floors; always one after a relay job here, to say what changed
+  if (mem.includes('relay_destroyed') || sim.rng.chance(0.7)) { const at = clearSpot(sim, flood, 240, 1); if (at) addFloorSystem(sim, 'records', at); }
+  // corrupted terminals: more where the Hollow is high, and where it keeps coming back
+  const nCor = (hollow >= TOWER.hollow.high ? 2 : hollow >= 30 ? 1 : sim.rng.chance(0.3) ? 1 : 0) + (hollowMemory(s) ? 1 : 0);
+  const effects = sim.rng.shuffle(FLOOR_TERMINALS.corrupt.effects);
+  for (let k = 0; k < nCor; k++) { const at = clearSpot(sim, flood, 260, 1, 140); if (at) addFloorSystem(sim, 'corrupt', at, { effect: effects[k % effects.length] }); }
+  // sync plates, where the echo is likely to walk
+  const echoLikely = L.theme === 'hollow' || hollow >= 44 || cfg.objective?.item === 'shard' || hollowMemory(s);
+  const sync = echoLikely && sim.rng.chance(0.85) ? placeSync(sim, flood) : null;
+  // secrets: an ordinary cache made into a locked one
+  const lockUp = (kind, near) => {
+    const pool = s.interactables.filter((i) => i.kind === 'cache' && !i.armory && !i.secret && !i.done);
+    if (!pool.length) return null;
+    // near the plates for the sealed vault; otherwise the farthest from the lift, off the obvious path
+    const at = near || L.start, sign = near ? 1 : -1;
+    const c = pool.reduce((a, b) => (sign * (Math.hypot(b.x - at.x, b.y - at.y) - Math.hypot(a.x - at.x, a.y - at.y)) < 0 ? b : a));
+    c.secret = kind; c.tier = 2;
+    c.loot = [...(c.loot || []), { name: 'Restricted stock', value: sim.rng.int(24, 40) }];
+    return c;
+  };
+  for (const t of s.interactables.filter((i) => i.sys === 'corrupt' && i.effect === 'code')) if (!lockUp('code')) t.effect = 'reveal';
+  if (sync?.reward === 'sealed' && !lockUp('sealed', { x: sync.bx, y: sync.by })) sync.reward = 'cache';
+  if (!L.dark && s.interactables.some((i) => i.kind === 'infra' && (i.sys === 'junction' || i.sys === 'relay')) && sim.rng.chance(0.5)) lockUp('power');
+  // the cache the echo remembers
+  if (echoStage(s) >= 3) { const c = s.interactables.filter((i) => i.kind === 'cache' && !i.armory && !i.secret); if (c.length) pickOf(sim, c).remembered = true; }
+}
+function placeSync(sim, flood) {
+  const s = sim.state, T = FLOOR_TERMINALS.sync, { nav } = sim.cache;
+  for (let tries = 0; tries < 10; tries++) {
+    const a = clearSpot(sim, flood, 300, 2, 180);
+    if (!a) return null;
+    const a0 = sim.rng.range(0, TAU);
+    for (let k = 0; k < 8; k++) {
+      const ang = a0 + (k / 8) * TAU, bx = a.x + Math.cos(ang) * T.gap, by = a.y + Math.sin(ang) * T.gap, ti = tileIdx(sim, bx, by);
+      if (ti < 0 || !nav[ti] || flood[ti] < 0 || !bodyLineClear(sim, a.x, a.y, bx, by, 14)) continue;
+      if (s.interactables.some((o) => Math.hypot(o.x - bx, o.y - by) < 90)) continue;
+      const rewards = T.rewards.filter((r) => r !== 'exit' || !s.rooms);
+      return addFloorSystem(sim, 'sync', a, { bx, by, reward: pickOf(sim, rewards), syncT: 0 });
+    }
+  }
+  return null;
+}
+
+/** Put every cache and system on the map (secret ones too, if `secret`). Returns how many were new. */
+function revealFloor(sim, secret = true) {
+  let n = 0;
+  for (const x of sim.state.interactables) {
+    if (x.done || x.known || !(x.kind === 'cache' || x.kind === 'infra' || x.kind === 'log')) continue;
+    if (x.secret && !secret) continue;
+    x.known = true; x.seen = true; n++;
+  }
+  return n;
+}
+function nextLine(sim, list, used) {
+  const free = list.map((_, i) => i).filter((i) => !used.includes(i));
+  const i = free.length ? pickOf(sim, free) : sim.rng.int(0, list.length - 1);
+  used.push(i);
+  return list[i];
+}
+
+/** Why a secret cache will not open yet (null once it will): the power on, no code, the plates not synced. */
+export function secretLocked(s, it) {
+  if (it.kind !== 'cache' || !it.secret || !SECRETS[it.secret]) return null;
+  if (it.secret === 'power' && (powerOut(s) || inBlackout(s, it.x, it.y))) return null;
+  if (it.secret === 'code' && s.lore?.codes.includes(it.id)) return null;
+  return SECRETS[it.secret].lock;
+}
+
+// ---- the echo's stages
+
+/** What the echo does beyond replaying Rook, by stage: deviate (2), remember (3), interfere (4). */
+function echoActs(sim) {
+  const s = sim.state, E = s.echo, st = echoStage(s), S = ECHO_STAGES;
+  E.seenFloor = true;
+  E.mem ||= [];
+  if (E.dev) {
+    if (s.t < E.dev.until) { if (E.dev.hold) { E.x = E.dev.x; E.y = E.dev.y; } E.a = E.dev.a; return; }
+    E.dev = null;
+  }
+  if (st >= 3 && echoRemembers(sim)) return;
+  if (st >= 2) {
+    if (!E.devT) E.devT = s.t + sim.rng.range(S.deviate.every[0], S.deviate.every[1]);
+    else if (s.t >= E.devT) { E.devT = s.t + sim.rng.range(S.deviate.every[0], S.deviate.every[1]); echoDeviates(sim); if (E.dev) return; }
+  }
+  if (st >= 4 && (E.ints || 0) < S.interfere.max) {
+    if (!E.intT) E.intT = s.t + sim.rng.range(S.interfere.every[0], S.interfere.every[1]);
+    else if (s.t >= E.intT) E.intT = s.t + (echoInterferes(sim) ? sim.rng.range(S.interfere.every[0], S.interfere.every[1]) : 3);
+  }
+}
+function echoDeviates(sim) {
+  const s = sim.state, E = s.echo, D = ECHO_STAGES.deviate;
+  let foe = null, best = D.shotRange;
+  for (const e of s.enemies) {
+    if (e.dead || e.spawnT > 0 || e.hackT > 0 || ENEMIES[e.kind].ai === 'none') continue;
+    const d = Math.hypot(e.x - E.x, e.y - E.y);
+    if (d < best && hasLOS(sim, E.x, E.y, e.x, e.y, BLOCKS_SHOT)) { best = d; foe = e; }
+  }
+  const kind = pickOf(sim, foe ? ['pause', 'look', 'shoot', 'shoot'] : ['pause', 'look']);
+  let a = E.a;
+  if (kind === 'shoot') {
+    a = Math.atan2(foe.y - E.y, foe.x - E.x);
+    spawnBullet(sim, { x: E.x + Math.cos(a) * 14, y: E.y + Math.sin(a) * 14, angle: a, speed: 1000, damage: ECHO.toEnemy, owner: 'echo', life: best / 1000 + 0.1, kind: 'echo' });
+    emit(sim, 'echo_shot', { x: E.x, y: E.y, angle: a });
+  } else if (kind === 'look') {
+    let it = null, bd = 420;
+    for (const o of s.interactables) { const d = Math.hypot(o.x - E.x, o.y - E.y); if (!o.done && d < bd && d > 20) { bd = d; it = o; } }
+    const at = it || foe;
+    a = at ? Math.atan2(at.y - E.y, at.x - E.x) : E.a + Math.PI;
+  }
+  E.dev = { kind, hold: kind !== 'look', x: E.x, y: E.y, a, until: s.t + D.time };
+  emit(sim, 'echo_deviate', { kind, x: E.x, y: E.y });
+  if (!E.devSaid) { E.devSaid = true; emit(sim, 'toast', { text: ECHO_LINES.deviate[kind === 'pause' ? 0 : kind === 'look' ? 1 : 2], tone: 'story' }); }
+}
+function echoRemembers(sim) {
+  const s = sim.state, E = s.echo, M = ECHO_STAGES.memory;
+  for (const it of s.interactables) {
+    const cat = it.kind === 'log' ? 'log' : it.kind === 'cache' && it.remembered && !it.done ? 'cache' : it.kind === 'infra' && (it.sys === 'corrupt' || it.sys === 'sync') ? it.sys : null;
+    if (!cat || E.mem.includes(it.id) || Math.hypot(it.x - E.x, it.y - E.y) > M.range) continue;
+    E.mem.push(it.id);
+    it.known = true; it.seen = true;
+    if (cat === 'cache') it.tier = Math.max(it.tier, 1);
+    E.dev = { kind: 'memory', hold: true, x: E.x, y: E.y, a: Math.atan2(it.y - E.y, it.x - E.x), until: s.t + M.time };
+    emit(sim, 'echo_memory', { x: it.x, y: it.y, id: it.id, cat });
+    emit(sim, 'toast', { text: pickOf(sim, ECHO_LINES.memory[cat]), tone: 'story', long: true });
+    return true;
+  }
+  return false;
+}
+function echoInterferes(sim) {
+  const s = sim.state, E = s.echo, I = ECHO_STAGES.interfere;
+  let best = null, bd = I.range;
+  const consider = (what, x, y, o) => { const d = Math.hypot(x - E.x, y - E.y); if (d < bd) { bd = d; best = { what, o }; } };
+  for (const it of s.interactables) {
+    if (it.done) continue;
+    if (it.kind === 'infra' && (it.sys === 'hatch' || it.sys === 'terminal')) consider(it.sys, it.x, it.y, it);
+    else if (it.kind === 'cache' && !it.known) consider('cache', it.x, it.y, it);
+  }
+  for (const e of s.enemies) {
+    const def = ENEMIES[e.kind];
+    if (!e.dead && def.rooted && def.robot && !def.boss && !(e.hackT > 0) && !e.offline) consider('turret', e.x, e.y, e);
+  }
+  if (!best) return false;
+  const o = best.o;
+  if (best.what === 'hatch') openHatch(sim, o);
+  else if (best.what === 'terminal') { o.done = true; s.jamT = Math.max(s.jamT || 0, OVERRIDE.jam); }
+  else if (best.what === 'turret') { o.hackT = I.turret; o.stunT = 0; o.atk.phase = 'ready'; o.allyCd = 0.4; emit(sim, 'hacked', { type: 'turret', id: o.id, x: o.x, y: o.y }); }
+  else { o.known = true; o.seen = true; if (o.secret === 'sealed') o.secret = null; }
+  E.ints = (E.ints || 0) + 1;
+  E.dev = { kind: 'interfere', hold: true, x: E.x, y: E.y, a: Math.atan2(o.y - E.y, o.x - E.x), until: s.t + 1.6 };
+  emit(sim, 'echo_interfere', { what: best.what, x: o.x, y: o.y, ex: E.x, ey: E.y });
+  emit(sim, 'toast', { text: ECHO_LINES.interfere[best.what], tone: 'story', long: true });
+  return true;
+}
+
+// ---- sync plates: Rook on one, the echo (Rook a moment ago) on the other
+
+function syncPlates(sim, dt) {
+  const s = sim.state, p = s.player, E = s.echo, T = FLOOR_TERMINALS.sync;
+  for (const it of s.interactables) {
+    if (it.kind !== 'infra' || it.sys !== 'sync' || it.done) continue;
+    const onA = Math.hypot(p.x - it.x, p.y - it.y) < T.r, onB = Math.hypot(p.x - it.bx, p.y - it.by) < T.r;
+    if (!onA && !onB) { it.syncT = 0; continue; }
+    const eA = E.visible && Math.hypot(E.x - it.x, E.y - it.y) < T.r, eB = E.visible && Math.hypot(E.x - it.bx, E.y - it.by) < T.r;
+    if ((onA && eB) || (onB && eA)) {
+      it.syncT = (it.syncT || 0) + dt;
+      if (it.syncT >= T.hold) completeSync(sim, it);
+    } else {
+      it.syncT = 0;
+      if (!E.active && !it.hinted) { it.hinted = true; emit(sim, 'toast', { text: 'The plate is dead under your feet. It needs two of you: raise the Hollow, or carry the shard.', tone: 'muted' }); }
+    }
+  }
+}
+function completeSync(sim, it) {
+  const s = sim.state;
+  it.done = true;
+  s.lore.synced += 1;
+  let reward = it.reward, text;
+  const vault = s.interactables.find((i) => i.secret === 'sealed' && !i.done);
+  if (reward === 'sealed' && !vault) reward = 'cache';
+  const hidden = reward === 'cache' ? freeCache(s, false) : null;
+  if (reward === 'cache' && !hidden) reward = 'archive';
+  if (reward === 'sealed') { vault.secret = null; vault.known = vault.seen = true; text = `${SECRETS.sealed.open} It is on your map.`; }
+  else if (reward === 'cache') { hidden.tier = 2; hidden.known = hidden.seen = true; text = 'A cache that was on no manifest shows up on your map. Its lock already knows you.'; }
+  else if (reward === 'exit') {
+    s.interactables.push({ id: s.nextId++, kind: 'exit', variant: 'ladder', x: it.bx, y: it.by, r: 70, done: false, seen: true, known: true, duration: 0 });
+    text = 'A service shaft unseals under the second plate: another way out.';
+  } else if (!s.logFound) { s.logFound = true; text = 'A restricted archive opens to the two of you: an intake record. Get it home and it goes in your journal.'; }
+  else {
+    const pool = s.config.contraband?.pool?.length ? s.config.contraband.pool : ['memory'];
+    const id = pickOf(sim, pool), d = CONTRABAND[id];
+    s.carried.loot.push({ name: d.name, value: d.sell, bulk: d.bulk, contraband: id });
+    text = `A restricted archive opens to the two of you. Inside: ${d.name}.`;
+  }
+  emit(sim, 'sync', { x: it.x, y: it.y, bx: it.bx, by: it.by, reward });
+  emit(sim, 'toast', { text: `SYNC. The circuit closes. ${text}`, tone: 'good', long: true });
+}
+
+// ---- corrupted and records terminals
+
+function useCorrupt(sim, it) {
+  const s = sim.state, C = FLOOR_TERMINALS.corrupt, p = s.player;
+  s.lore.corrupt += 1;
+  emit(sim, 'toast', { text: nextLine(sim, CORRUPT_LINES, s.lore.lines), tone: 'story', long: true });
+  shiftTower(sim, { hollow: C.hollow });
+  let effect = it.effect, text;
+  const lock = s.interactables.find((i) => i.secret === 'code' && !i.done);
+  const foes = s.enemies.filter((e) => !e.dead && !e.target && !e.named && !e.prize && !ENEMIES[e.kind].boss && ENEMIES[e.kind].ai !== 'none' && !ENEMIES[e.kind].rooted);
+  if ((effect === 'code' && !lock) || (effect === 'bonus' && !foes.length)) effect = 'reveal';
+  if (effect === 'code') { s.lore.codes.push(lock.id); lock.known = lock.seen = true; text = 'Under the noise, a string of digits. They fit the code-locked locker, now on your map.'; }
+  else if (effect === 'bonus') {
+    const e = foes.reduce((a, b) => (Math.hypot(b.x - it.x, b.y - it.y) > Math.hypot(a.x - it.x, a.y - it.y) ? b : a));
+    e.named = true; e.known = true; s.lore.named = e.id;
+    text = 'It names one of them, and marks it. Put that one down and the Hollow pays you for it.';
+  } else if (effect === 'summon') {
+    const n = sim.rng.int(C.walkers[0], C.walkers[1]);
+    for (let k = 0, tries = 0; k < n && tries < 40; tries++) {
+      const a = sim.rng.range(0, TAU), d = sim.rng.range(120, 240);
+      const ti = navIdx(sim, it.x + Math.cos(a) * d, it.y + Math.sin(a) * d);
+      if (ti < 0) continue;
+      const e = addEnemy(sim, 'walker', (ti % sim.cache.w) * TS + TS / 2, Math.floor(ti / sim.cache.w) * TS + TS / 2);
+      e.spawnT = 0.8; alertEnemy(sim, e, p.x, p.y, false);
+      emit(sim, 'beam_in', { x: e.x, y: e.y, id: e.id });
+      k++;
+    }
+    gainHack(sim, C.hack);
+    text = 'Something answered from the lines, and climbed up them. Your implants drink what it left behind.';
+  } else text = `It draws you the floor in the wrong colours: ${revealFloor(sim)} things marked on your map.`;
+  emit(sim, 'corrupt', { x: it.x, y: it.y, effect });
+  emit(sim, 'toast', { text, tone: effect === 'summon' ? 'bad' : 'good', long: true });
+}
+function useRecords(sim, it) {
+  const s = sim.state;
+  s.lore.records += 1;
+  const relay = memOf(s).includes('relay_destroyed') && !s.lore.relayRead;
+  if (relay) s.lore.relayRead = true;
+  emit(sim, 'toast', { text: relay ? RECORDS_RELAY : nextLine(sim, RECORDS_LINES, s.lore.recs), tone: 'story', long: true });
+  // what the systems nearby are wired to
+  const near = s.interactables.filter((x) => x.kind === 'infra' && x !== it && !x.done && x.sys !== 'records')
+    .sort((a, b) => Math.hypot(a.x - it.x, a.y - it.y) - Math.hypot(b.x - it.x, b.y - it.y) || a.id - b.id).slice(0, FLOOR_TERMINALS.records.reveal);
+  for (const x of near) { x.known = true; x.seen = true; }
+  it.linked = near.map((x) => x.id);
+  const secret = s.interactables.find((x) => x.secret && !x.done && !x.known);
+  if (secret) { secret.known = true; secret.seen = true; }
+  emit(sim, 'records', { x: it.x, y: it.y, ids: it.linked });
+  const names = near.map((x) => sysDef(x.sys)?.label).filter(Boolean);
+  emit(sim, 'toast', { text: `${names.length ? `Wired to: ${names.join(', ')}. On your map.` : 'Nothing nearby is wired to it.'}${secret ? ` And a ${SECRETS[secret.secret].label.toLowerCase()} that is on no manifest.` : ''}`, tone: 'good' });
+}
+
+/** An enemy a corrupted terminal named, or a run event's marked runner: it pays when it goes down. */
+function markedDown(sim, e) {
+  const s = sim.state;
+  for (let k = 0; k < 4; k++) s.pickups.push({ id: s.nextId++, kind: 'cash', x: e.x + sim.rng.range(-16, 16), y: e.y + sim.rng.range(-16, 16), amount: sim.rng.int(6, 12) });
+  const d = rollDrop(sim, 2);
+  if (d) dropItem(sim, e.x, e.y + 30, d);
+  emit(sim, 'toast', { text: e.named ? 'The one the terminal named is down. Something below is pleased.' : 'The marked runner is down. Take what they carried.', tone: 'good' });
+}
+
+// ---- run events
+
+function eventOK(sim, def, planning) {
+  const s = sim.state, cfg = s.config, c = def.if || {};
+  const st = cfg.route?.st ?? -1;
+  if (!planning && s.phase !== 'playing') return false;
+  if (c.st && (st < c.st[0] || st > c.st[1])) return false;
+  if (c.chapter && (cfg.chapterNo || 0) < c.chapter) return false;
+  if (c.hollow != null && towerValue(s, 'hollow') < c.hollow) return false;
+  if (c.calm != null && towerValue(s, 'hollow') >= c.calm) return false;
+  if (c.network === true && networkDown(s)) return false;
+  if (c.network === false && !networkDown(s)) return false;
+  if (c.power && (powerOut(s) || towerLow(s, 'power') || sim.level.dark)) return false;
+  if (c.clock && s.noClock) return false;
+  if (c.rooms === false && s.rooms) return false;
+  if (c.boss === false && cfg.floorKind === 'boss') return false;
+  if (c.memory && !memOf(s).includes(c.memory)) return false;
+  if (c.echo === false && haunted(sim)) return false;
+  if (c.contraband && !cfg.contraband?.pool?.length) return false;
+  if (c.cache && !freeCache(s)) return false;
+  if (c.after && !(cfg.route?.events || []).includes(c.after)) return false;
+  if (c.alert != null && !planning && alertStage(s.alert || 0) < c.alert) return false;
+  return true;
+}
+/** On a floor of a trip: one or two events whose conditions hold, never two of one category, none seen this trip. */
+function planEvents(sim) {
+  const s = sim.state, seen = new Set(s.config.route?.events || []);
+  const pool = Object.keys(RUN_EVENTS).filter((id) => !seen.has(id) && eventOK(sim, RUN_EVENTS[id], true));
+  const n = 1 + (sim.rng.chance(0.4) ? 1 : 0);
+  for (let k = 0; k < n && pool.length; k++) {
+    // the first is one that happens as the floor starts, so every floor of a trip has something early
+    const starts = k === 0 ? pool.filter((x) => RUN_EVENTS[x].when === 'start') : [];
+    const id = weighted(sim, starts.length ? starts : pool, (x) => RUN_EVENTS[x].weight ?? 1);
+    const def = RUN_EVENTS[id];
+    s.lore.plan.push({ id, at: def.when === 'mid' ? Math.round(sim.rng.range(45, 95)) : 4 + k * 4, state: 'due' });
+    for (let i = pool.length - 1; i >= 0; i--) if (RUN_EVENTS[pool[i]].cat === def.cat) pool.splice(i, 1);
+  }
+}
+/** A planned event fires when its time comes, if what it needs still holds; otherwise it quietly does not. */
+function updateRunEvents(sim) {
+  const s = sim.state;
+  for (const ev of s.lore?.plan || []) {
+    if (ev.state !== 'due' || s.t < ev.at) continue;
+    const def = RUN_EVENTS[ev.id];
+    if (def && eventOK(sim, def, false)) { applyEvent(sim, ev.id); ev.state = 'fired'; } else ev.state = 'dropped';
+  }
+}
+function eventKinds(sim) {
+  const s = sim.state;
+  const ok = (k) => ENEMIES[k] && !ENEMIES[k].boss && !ENEMIES[k].rooted && ENEMIES[k].ai !== 'none' && ENEMIES[k].ai !== 'swarm' && k !== 'bounty';
+  const live = [...new Set(s.enemies.filter((e) => !e.dead && ok(e.kind)).map((e) => e.kind))].sort();
+  return live.length ? live : Object.keys(s.config.level?.mix || { guard: 1 }).filter(ok);
+}
+function applyEvent(sim, id) {
+  const s = sim.state, p = s.player, def = RUN_EVENTS[id], D = def.do;
+  const extra = [];
+  if (D.cache) {
+    const c = freeCache(s, true);
+    if (c) {
+      c.tier = Math.max(c.tier, D.cache.tier || 0); c.known = c.seen = true;
+      const pool = s.config.contraband?.pool || [];
+      if (D.cache.contraband && pool.length) { const k = pickOf(sim, pool), d = CONTRABAND[k]; c.loot = [{ name: d.name, value: d.sell, bulk: d.bulk, contraband: k }, ...(c.loot || []).slice(1)]; }
+    }
+  }
+  if (D.exit) {
+    const at = clearSpot(sim, floodFrom(sim.level, sim.cache.nav, p.x, p.y), 200, 2, 220);
+    if (at) s.interactables.push({ id: s.nextId++, kind: 'exit', variant: 'ladder', x: at.x, y: at.y, r: 70, done: false, seen: true, known: true, duration: 0 });
+  }
+  if (D.prize) {
+    const kinds = eventKinds(sim), spot = findSpawn(sim, 420, 900);
+    if (kinds.length && spot) { const e = addEnemy(sim, pickOf(sim, kinds), spot.x, spot.y, { forceElite: true }); e.prize = true; e.known = true; s.lore.prize = e.id; }
+  }
+  if (D.alert) raiseAlert(sim, D.alert);
+  if (D.tower) shiftTower(sim, D.tower);
+  if (D.wave) {
+    const kinds = eventKinds(sim);
+    for (let k = 0; k < D.wave.n && kinds.length; k++) {
+      const spot = findSpawn(sim, 380, 680);
+      if (!spot) continue;
+      const e = addEnemy(sim, pickOf(sim, kinds), spot.x, spot.y, { warden: true, forceElite: k < (D.wave.elite || 0) });
+      e.spawnT = 0.8; alertEnemy(sim, e, p.x, p.y, false);
+      emit(sim, 'beam_in', { x: e.x, y: e.y, id: e.id });
+    }
+  }
+  if (D.walkers) for (let k = 0; k < D.walkers; k++) {
+    const spot = findSpawn(sim, 300, 560);
+    if (!spot) continue;
+    alertEnemy(sim, addEnemy(sim, 'walker', spot.x, spot.y), p.x, p.y, false);
+  }
+  if (D.blackout) startBlackout(sim, D.blackout, p.x, p.y);
+  if (D.contact) spawnContact(sim, D.contact);
+  if (D.echo) s.echo.forcedT = s.t + D.echo;
+  if (D.hack) gainHack(sim, D.hack);
+  if (D.supply) { p.bandages = Math.min(CARRY.bandages, p.bandages + 1); addAmmo(sim, 'cartridges', 24); }
+  if (D.reveal) revealFloor(sim, false);
+  if (D.map) s.explored.fill(1);
+  if (D.clock && !s.noClock) s.clockOffset += D.clock;
+  if (D.line) extra.push(nextLine(sim, CORRUPT_LINES, s.lore.lines));
+  s.lore.fired.push(id);
+  emit(sim, 'run_event', { id, cat: def.cat, name: def.name, x: p.x, y: p.y });
+  if (def.say) emit(sim, 'comms', { who: def.say[0], text: def.say[1] });
+  emit(sim, 'toast', { text: `${def.cat.toUpperCase()} // ${def.name}.`, tone: EVENT_TONE[def.cat] || 'story' });
+  for (const t of extra) emit(sim, 'toast', { text: t, tone: 'story', long: true });
+}
+function spawnContact(sim, C) {
+  const s = sim.state, p = s.player;
+  const at = findSpawn(sim, 240, 520) || clearSpot(sim, floodFrom(sim.level, sim.cache.nav, p.x, p.y), 160, 1, 100);
+  if (!at) return;
+  const facing = Math.atan2(p.y - at.y, p.x - at.x);
+  const npc = { id: s.nextId++, role: 'contact', name: C.name, shop: null, look: C.look, x: at.x, y: at.y, vx: 0, vy: 0, r: 11, facing, baseFacing: facing, fixed: true, patron: false, route: null, routeI: 0, waitT: 0, path: null, pathI: 0, pathGoal: -1, pathAge: 0, moving: false };
+  s.npcs.push(npc);
+  s.interactables.push({ id: s.nextId++, kind: 'contact', npc: npc.id, name: C.name, reward: C.reward, line: C.line, x: at.x, y: at.y, r: 58, done: false, seen: true, known: true, duration: 0.6 });
+}
+function meetContact(sim, it) {
+  const s = sim.state, p = s.player;
+  emit(sim, 'toast', { text: `${it.name}: “${it.line}”`, tone: 'story', long: true });
+  if (it.reward === 'dressing') {
+    p.bandages = Math.min(CARRY.bandages, p.bandages + 1);
+    p.hp = Math.min(p.maxHp, p.hp + 25);
+    emit(sim, 'healed', { amount: 25, x: p.x, y: p.y });
+  } else if (it.reward === 'intel') {
+    revealFloor(sim);
+    s.lore.intel += 1;
+    emit(sim, 'toast', { text: 'Every cache and system on the floor is on your map, and the Network knows one more thing.', tone: 'good' });
+  } else if (it.reward === 'relic') {
+    const r = rollRelic(sim, 2);
+    if (r) dropItem(sim, it.x + 30, it.y, { relic: r });
+  }
+  emit(sim, 'contact', { x: it.x, y: it.y, reward: it.reward });
+}
+/** Sync plates and corrupted terminals are the Hollow's (offline when spent, or the plates with no echo); records the network's. */
+function floorStatus(s, it) {
+  if (it.done || (it.sys === 'records' && inBlackout(s, it.x, it.y))) return 'offline';
+  if (it.sys === 'sync') return s.echo?.active ? 'corrupted' : 'offline';
+  if (it.sys === 'corrupt') return 'corrupted';
+  return networkDown(s) ? 'manual' : 'connected';
 }
