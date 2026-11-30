@@ -1,0 +1,48 @@
+{
+  "id": "rook",
+  "kind": "humanoid",
+  "source": "static",
+  "mesh": "Tripo static GLB (rook.glb, kept outside the repo); a rigged Tripo FBX of the same mesh also exists but is not used",
+  "joints": "joints.py",
+  "jointsDir": "tools/rook",
+  "weights": "heat",
+  "heat": "merge",
+  "rigid": false,
+  "weld": true,
+  "height": 1.812,
+  "targetHeight": 1.8,
+  "lift": 3.0,
+  "autoLevel": {
+    "median": 0.25,
+    "p90": 0.55
+  },
+  "ao": 0.45,
+  "aoSamples": 16,
+  "clipsFrom": "man",
+  "look": {
+    "scale": 1,
+    "armsIn": 9
+  },
+  "cleanup": {
+    "armReach": {
+      "pct": 75,
+      "pad": 0.03,
+      "min": 0.07
+    },
+    "armDropToLegBelow": 0.12,
+    "hip": {
+      "above": 0.02,
+      "band": 0.12
+    },
+    "limbIslands": true,
+    "webs": true,
+    "armpitBelow": 0.15,
+    "crumbs": [
+      40,
+      600
+    ],
+    "crossLimb": true,
+    "websUpperArm": false
+  },
+  "notes": "Joints read by eye from front/side renders of the GLB scaled to 1.812 m (tools/rook/joints.py); the rigged FBX's own weights and joints tore the jacket and pouches more than Blender heat weights on these joints. The scan's texture is near black, so lift 3.0 (linear gain) makes the jacket read as dark charcoal under the deck's lights without greying the face. crossLimb: the right hand rests on the thigh pouch in the source pose; without it the pouch top carried 10-25% of the wrist and tore off as a flap in walk, run and aim. armsIn 9 degrees (ROOK_ARMS_IN in actors.js) brings the clips' hanging arms in to this slimmer body; keep look.armsIn and ROOK_ARMS_IN equal."
+}

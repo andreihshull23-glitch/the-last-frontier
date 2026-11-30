@@ -120,6 +120,25 @@ export function createGore(THREE, scene) {
    * A mark on a body where it was hit, stuck to the nearest torso bone so it moves with the body (and
    * stays on the corpse). `fromAngle` is the world direction the shot came from.
    */
+  /**
+   * Where a shot from `fromAngle` meets the trunk at `height` (metres on a 1.8 m figure), for a body whose pack
+   * measured its trunk (build.py's `torso`: bands of [y, cx, cz, r0..r15] in the figure's own space, facing +z,
+   * r_k its reach toward angle k * 2pi / 16 from +x toward +z).
+   */
+  const UPV = new THREE.Vector3(0, 1, 0), dl = new THREE.Vector3();
+  function onTorso(actor, fromAngle, height) {
+    const T = actor.torso;
+    if (!T.length) return null;
+    let b = T[0];
+    for (const t of T) if (Math.abs(t[0] - height) < Math.abs(b[0] - height)) b = t;
+    const n = b.length - 3, rotY = actor.root.rotation.y, s = actor.scale || 1;
+    dl.set(Math.cos(fromAngle), 0, Math.sin(fromAngle)).applyAxisAngle(UPV, -rotY);
+    const u = ((Math.atan2(dl.z, dl.x) / (Math.PI * 2)) * n + n) % n, i = Math.floor(u), f = u - i;
+    const r = b[3 + i] * (1 - f) + b[3 + ((i + 1) % n)] * f + 0.012;
+    const p = new THREE.Vector3(b[1] + dl.x * r, height, b[2] + dl.z * r).multiplyScalar(s).applyAxisAngle(UPV, rotY);
+    return p.add(actor.root.position);
+  }
+
   function mark(actor, fluid, fromAngle, height = 1.0 + Math.random() * 0.5) {
     if (!actor || !actor.bones) return;
     actor.marks = actor.marks || [];
@@ -133,7 +152,9 @@ export function createGore(THREE, scene) {
     const rad = 0.17 * s;
     const m = new THREE.Mesh(plane, matFor(fluid, Math.floor(Math.random() * 2), true));
     const base = actor.root.position;
-    m.position.set(base.x + Math.cos(fromAngle) * rad, base.y + height * s, base.z + Math.sin(fromAngle) * rad);
+    const at = actor.torso ? onTorso(actor, fromAngle, height) : null;
+    if (at) m.position.copy(at);
+    else m.position.set(base.x + Math.cos(fromAngle) * rad, base.y + height * s, base.z + Math.sin(fromAngle) * rad);
     m.rotation.y = Math.PI / 2 - fromAngle;
     const sz = (0.12 + Math.random() * 0.12) * s;
     m.scale.set(sz, sz, 1);

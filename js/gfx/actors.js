@@ -336,6 +336,7 @@ export function createActors(assets) {
     const armIdx = rig.map((b, i) => (/Shoulder|UpperArm|LowerArm|Wrist|Palm|Fist|Hand/.test(b.name) ? i : -1)).filter((i) => i >= 0);
     const a = {
       root, inner, bones, mesh, material, look, scale: look.scale || 1, rig, rest, map, clips,
+      humanoid: !!pk.json.humanoid, torso: pk.json.torso || null,   // from the pack (build.py): shoulders long guns; trunk cross-sections for gore marks
       hand: handIdx >= 0 ? bones[handIdx] : null, armIdx, aimPose: null, gunBase: null,
       pose: new Float32Array(rest), from: new Float32Array(rest), target: new Float32Array(rest),
       part: 'idle', t: Math.random() * 2, fade: 1,
@@ -380,7 +381,9 @@ export function createActors(assets) {
   /** Shoulder the gun: both arms reach for it. Returns false when this rig has no left arm to use. */
   function shoulder(a, kind) {
     const fam = a.look.fam;
-    if (fam !== 'man' && fam !== 'woman' && !(fam === 'cyber' && a.look.model === 'Character')) return false;
+    // a pack built as a humanoid (tools/rook/build.py with kind: humanoid, e.g. Rook) plays the man's clips on the
+    // man's skeleton, so it shoulders a long gun the same way
+    if (fam !== 'man' && fam !== 'woman' && !a.humanoid && !(fam === 'cyber' && a.look.model === 'Character')) return false;
     const uR = boneOf(a, 'UpperArm.R'), lR = boneOf(a, 'LowerArm.R'), uL = boneOf(a, 'UpperArm.L'), lL = boneOf(a, 'LowerArm.L');
     const eL = boneOf(a, 'Wrist.L') || boneOf(a, 'Hand.L');
     if (!uR || !lR || !uL || !lL || !eL) return false;
@@ -409,109 +412,110 @@ export function createActors(assets) {
   }
 
   // ---- plug-ins you can see ---------------------------------------------------
-  // Each fitted plug-in shows as hardware on the body: lit parts drawn unshaded, plate drawn shaded.
-  // Parts are laid out on the rest pose in the figure's own space (metres, facing +z, right hand at -x),
-  // then parented to a bone so they move with it.
-  const glowMat = new Map(), plateMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(0x2a2c38).convertSRGBToLinear() });
+  // Each fitted plug-in shows as hardware on Rook: lit parts drawn unshaded, plate drawn shaded.
+  // Parts are laid out on the body's own bind pose (the mesh's coordinates: metres, facing +z, right hand at -x,
+  // as in tools/rook/joints.py) and hung on a bone through that bone's inverse bind matrix, so a part moves
+  // exactly as the skin under it does. The numbers fit Rook's mesh (people-rook.json).
+  // plate is light gunmetal with a faint sheen of its own, so it reads against a black jacket in the dark
+  const glowMat = new Map(), plateMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(0x6f7889).convertSRGBToLinear(), emissive: new THREE.Color(0x1a1e26) });
   const glowOf = (c) => { if (!glowMat.has(c)) glowMat.set(c, new THREE.MeshBasicMaterial({ color: new THREE.Color(c).convertSRGBToLinear() })); return glowMat.get(c); };
-  const UP = new THREE.Vector3(0, 1, 0);
-  function partOn(a, boneName, geo, mat, at, q = null) {
-    const bone = boneOf(a, boneName);
-    if (!bone) return;
+  const UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1);
+  function onBody(a, boneName, geo, mat, p, q = null) {
+    const i = a.rig.findIndex((b) => b.name === boneName);
+    if (i < 0) return;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.matrixAutoUpdate = false;
-    const want = new THREE.Matrix4().compose(at, q || new THREE.Quaternion(), new THREE.Vector3(1, 1, 1));
-    mesh.matrix.copy(bone.matrixWorld).invert().multiply(want);
+    mesh.matrix.fromArray(a.rig[i].inv).multiply(new THREE.Matrix4().compose(new THREE.Vector3(...p), q || new THREE.Quaternion(), ONE));
     mesh.castShadow = mat === plateMat;
-    bone.add(mesh);
+    a.bones[i].add(mesh);
     (a.parts = a.parts || []).push(mesh);
   }
-  /** A bar laid along a limb, from t0 to t1 of the way between two bones, pushed out by `off`. */
-  function along(a, from, to, t0, t1, w, mat, off = new THREE.Vector3()) {
-    const A = boneOf(a, from), B = boneOf(a, to);
-    if (!A || !B) return;
-    const pa = A.getWorldPosition(new THREE.Vector3()), pb = B.getWorldPosition(new THREE.Vector3());
-    const d = pb.clone().sub(pa), len = d.length() * (t1 - t0);
-    const mid = pa.clone().addScaledVector(d, (t0 + t1) / 2).add(off);
-    partOn(a, from, new THREE.BoxGeometry(w, len, w), mat, mid, new THREE.Quaternion().setFromUnitVectors(UP, d.normalize()));
+  const box = (a, bone, p, size, mat) => onBody(a, bone, new THREE.BoxGeometry(...size), mat, p);
+  /** A plate from p0 to p1, `thick` deep toward `out` and `wide` across. */
+  function strip(a, bone, p0, p1, thick, wide, mat, out) {
+    const A = new THREE.Vector3(...p0), B = new THREE.Vector3(...p1), y = B.clone().sub(A), len = y.length();
+    y.normalize();
+    const x = new THREE.Vector3(...out); x.addScaledVector(y, -x.dot(y)).normalize();
+    const z = new THREE.Vector3().crossVectors(x, y);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    onBody(a, bone, new THREE.BoxGeometry(thick, len, wide), mat, A.add(B).multiplyScalar(0.5).toArray(), q);
   }
-  function ring(a, from, to, t, r, c) {
-    const A = boneOf(a, from), B = boneOf(a, to);
-    if (!A || !B) return;
-    const pa = A.getWorldPosition(new THREE.Vector3()), pb = B.getWorldPosition(new THREE.Vector3());
-    const d = pb.clone().sub(pa);
-    partOn(a, from, new THREE.CylinderGeometry(r, r, 0.018, 12, 1, true), glowOf(c), pa.clone().addScaledVector(d, t), new THREE.Quaternion().setFromUnitVectors(UP, d.normalize()));
+  /** A lit band of radius r round a limb at p, the limb running along `dir`. */
+  function band(a, bone, p, dir, r, c, h = 0.014) {
+    const q = new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(...dir).normalize());
+    onBody(a, bone, new THREE.CylinderGeometry(r, r, h, 16, 1, true), glowOf(c), p, q);
   }
-  function boxAt(a, boneName, ref, off, size, mat) {
-    const R = boneOf(a, ref);
-    if (!R) return;
-    partOn(a, boneName, new THREE.BoxGeometry(size[0], size[1], size[2]), mat, R.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(...off)));
-  }
+  const FOREARM_L = [0.03, -0.15, 0.035], FOREARM_R = [-0.025, -0.15, 0.03];   // elbow-to-wrist directions on Rook
   const PLUGIN_PARTS = {
-    backdoor(a) { // a data spine down the back of the neck, lit cyan
-      boxAt(a, 'Neck', 'Neck', [0, 0.04, -0.075], [0.07, 0.1, 0.035], plateMat);
-      boxAt(a, 'Neck', 'Neck', [0, 0.04, -0.095], [0.03, 0.08, 0.01], glowOf(0x3fe0ff));
-      boxAt(a, 'Chest', 'Chest', [0, 0.12, -0.13], [0.05, 0.16, 0.03], glowOf(0x3fe0ff));
+    backdoor(a) { // a data spine down the back, over the hood, lit cyan, and its socket under the hairline
+      box(a, 'Head', [0.015, 1.625, -0.085], [0.06, 0.05, 0.03], plateMat);
+      strip(a, 'Chest', [0.02, 1.56, -0.178], [0.02, 1.38, -0.172], 0.026, 0.055, plateMat, [0, 0, -1]);
+      strip(a, 'Chest', [0.02, 1.545, -0.193], [0.02, 1.395, -0.187], 0.008, 0.02, glowOf(0x3fe0ff), [0, 0, -1]);
     },
-    nighteyes(a) { // a visor across the eyes
-      // over the helmet's own visor: a lit slit, and a lens unit at each temple
-      boxAt(a, 'Head', 'Head', [0, 0.115, 0.17], [0.2, 0.022, 0.012], glowOf(0x3fe0ff));
-      for (const x of [-0.13, 0.13]) boxAt(a, 'Head', 'Head', [x, 0.115, 0.1], [0.04, 0.06, 0.08], plateMat);
+    nighteyes(a) { // a visor across the eyes: a lit slit in a frame, a lens unit at each temple
+      box(a, 'Head', [0.015, 1.676, 0.147], [0.2, 0.034, 0.012], plateMat);
+      box(a, 'Head', [0.015, 1.676, 0.154], [0.17, 0.013, 0.006], glowOf(0x3fe0ff));
+      for (const x of [-0.09, 0.115]) box(a, 'Head', [x, 1.678, 0.075], [0.03, 0.045, 0.08], plateMat);
     },
-    steady(a) { // a targeting eyepiece and its aerial
-      boxAt(a, 'Head', 'Head', [-0.055, 0.115, 0.172], [0.05, 0.05, 0.012], glowOf(0xff3a3a));
-      boxAt(a, 'Head', 'Head', [-0.135, 0.13, 0.04], [0.04, 0.08, 0.09], plateMat);
-      boxAt(a, 'Head', 'Head', [-0.14, 0.21, 0.03], [0.012, 0.1, 0.012], glowOf(0xff3a3a));
+    steady(a) { // a targeting eyepiece over the right eye, its pod at the temple and an aerial
+      box(a, 'Head', [-0.018, 1.677, 0.146], [0.048, 0.044, 0.012], plateMat);
+      box(a, 'Head', [-0.018, 1.677, 0.153], [0.034, 0.03, 0.006], glowOf(0xff3a3a));
+      box(a, 'Head', [-0.094, 1.68, 0.07], [0.03, 0.07, 0.08], plateMat);
+      strip(a, 'Head', [-0.094, 1.672, 0.11], [-0.04, 1.677, 0.146], 0.012, 0.012, plateMat, [0, 1, 0]);
+      box(a, 'Head', [-0.097, 1.755, 0.055], [0.009, 0.09, 0.009], glowOf(0xff3a3a));
     },
     fleet(a) { // servo struts down the backs of the calves
-      for (const s of ['L', 'R']) {
-        along(a, 'LowerLeg.' + s, 'Foot.' + s, 0.1, 0.85, 0.04, plateMat, new THREE.Vector3(0, 0, -0.07));
-        along(a, 'LowerLeg.' + s, 'Foot.' + s, 0.15, 0.8, 0.016, glowOf(0xffb43f), new THREE.Vector3(0, 0, -0.095));
+      for (const [x0, x1, z] of [[0.19, 0.215, -0.15], [-0.16, -0.185, -0.182]]) {
+        const bone = 'LowerLeg.' + (x0 > 0 ? 'L' : 'R');
+        strip(a, bone, [x0, 0.43, z + 0.012], [x1, 0.18, z], 0.024, 0.04, plateMat, [0, 0, -1]);
+        strip(a, bone, [x0, 0.41, z - 0.002], [x1, 0.2, z - 0.014], 0.006, 0.012, glowOf(0xffb43f), [0, 0, -1]);
       }
     },
-    leather(a) { // plates on the shoulders and chest, with lit seams
-      for (const s of ['L', 'R']) {
-        along(a, 'UpperArm.' + s, 'LowerArm.' + s, 0.05, 0.6, 0.15, plateMat);
-        ring(a, 'UpperArm.' + s, 'LowerArm.' + s, 0.72, 0.075, 0x3fe0ff);
+    leather(a) { // pauldrons over the shoulders (a cap and a side plate, the seam lit) and a plate on the chest
+      for (const [s, z, cap, side] of [['L', -0.06, [[0.185, 1.545], [0.252, 1.52]], [[0.272, 1.505], [0.31, 1.37]]],
+                                        ['R', -0.03, [[-0.185, 1.538], [-0.242, 1.492]], [[-0.258, 1.478], [-0.29, 1.355]]]]) {
+        const k = s === 'L' ? 1 : -1;
+        strip(a, 'Shoulder.' + s, [cap[0][0], cap[0][1], z], [cap[1][0], cap[1][1], z], 0.014, 0.11, plateMat, [k * 0.3, 1, 0]);
+        strip(a, 'UpperArm.' + s, [side[0][0], side[0][1], z], [side[1][0], side[1][1], z], 0.014, 0.11, plateMat, [k, 0.25, 0]);
+        strip(a, 'UpperArm.' + s, [side[1][0] + k * 0.011, side[1][1] + 0.012, z], [side[1][0] + k * 0.011, side[1][1] + 0.004, z], 0.004, 0.095, glowOf(0x3fe0ff), [k, 0.25, 0]);
       }
-      boxAt(a, 'Chest', 'Chest', [0, 0.06, 0.115], [0.22, 0.14, 0.03], plateMat);
-      boxAt(a, 'Chest', 'Chest', [0, 0.06, 0.132], [0.18, 0.012, 0.006], glowOf(0x3fe0ff));
+      box(a, 'Chest', [0.02, 1.335, 0.172], [0.15, 0.1, 0.018], plateMat);
+      box(a, 'Chest', [0.02, 1.335, 0.182], [0.12, 0.008, 0.004], glowOf(0x3fe0ff));
     },
-    scavenger(a) { // a scanner on the left forearm
-      along(a, 'LowerArm.L', 'Wrist.L', 0.3, 0.92, 0.13, plateMat);
-      const A = boneOf(a, 'LowerArm.L'), B = boneOf(a, 'Wrist.L');
-      if (A && B) { const pa = A.getWorldPosition(new THREE.Vector3()), pb = B.getWorldPosition(new THREE.Vector3()); partOn(a, 'LowerArm.L', new THREE.BoxGeometry(0.11, 0.014, 0.08), glowOf(0x5dff9a), pa.lerp(pb, 0.62).add(new THREE.Vector3(0, 0.068, 0))); }
+    scavenger(a) { // a scanner strapped to the back of the left forearm, its screen lit green
+      strip(a, 'LowerArm.L', [0.338, 1.115, -0.058], [0.332, 0.99, -0.03], 0.022, 0.06, plateMat, [1, 0, 0]);
+      strip(a, 'LowerArm.L', [0.35, 1.09, -0.052], [0.346, 1.015, -0.036], 0.004, 0.042, glowOf(0x5dff9a), [1, 0, 0]);
+      band(a, 'LowerArm.L', [0.288, 1.1, -0.052], FOREARM_L, 0.052, 0x5dff9a, 0.008);
     },
     loader(a) { // coils round the right forearm
-      for (const t of [0.35, 0.55, 0.75]) ring(a, 'LowerArm.R', 'Wrist.R', t, 0.072, 0xff3fa4);
+      for (const [x, y, z] of [[-0.27, 1.0, -0.004], [-0.263, 1.045, -0.012], [-0.257, 1.09, -0.024]]) band(a, 'LowerArm.R', [x, y, z], FOREARM_R, 0.05, 0xff3fa4);
     },
-    coolhead(a) { // a cooling pack on the back, piped to the neck
-      boxAt(a, 'Chest', 'Chest', [0, 0.02, -0.13], [0.17, 0.2, 0.07], plateMat);
-      for (const x of [-0.05, 0.05]) boxAt(a, 'Chest', 'Chest', [x, 0.02, -0.168], [0.02, 0.16, 0.008], glowOf(0x6fa8ff));
-      boxAt(a, 'Neck', 'Neck', [0, 0.0, -0.08], [0.06, 0.08, 0.03], plateMat);
+    coolhead(a) { // a cooling pack on the back, piped up to the neck
+      box(a, 'Chest', [0.02, 1.35, -0.2], [0.16, 0.19, 0.06], plateMat);
+      for (const x of [-0.025, 0.065]) box(a, 'Chest', [x, 1.35, -0.232], [0.018, 0.15, 0.006], glowOf(0x6fa8ff));
+      strip(a, 'Chest', [0.02, 1.44, -0.19], [0.02, 1.57, -0.172], 0.03, 0.035, plateMat, [0, 0, -1]);
     },
-    jtap(a) { // a junction tap: a cable jack on the left forearm, its plug lit amber, the lead run up to the neck
-      along(a, 'LowerArm.L', 'Wrist.L', 0.45, 0.95, 0.09, plateMat);
-      ring(a, 'LowerArm.L', 'Wrist.L', 0.8, 0.06, 0xffb43f);
-      along(a, 'UpperArm.L', 'LowerArm.L', 0.1, 0.95, 0.025, glowOf(0xffb43f), new THREE.Vector3(0, 0, -0.06));
-      boxAt(a, 'Neck', 'Neck', [0.05, 0.02, -0.07], [0.03, 0.05, 0.03], glowOf(0xffb43f));
+    jtap(a) { // a junction tap: a jack on the left forearm, its plug lit amber, the lead run up the arm to the neck
+      strip(a, 'LowerArm.L', [0.336, 1.06, -0.046], [0.33, 0.985, -0.03], 0.03, 0.05, plateMat, [1, 0, 0]);
+      band(a, 'LowerArm.L', [0.3, 1.0, -0.026], FOREARM_L, 0.046, 0xffb43f);
+      strip(a, 'UpperArm.L', [0.258, 1.2, -0.138], [0.228, 1.45, -0.158], 0.01, 0.01, glowOf(0xffb43f), [0, 0, -1]);
+      box(a, 'Head', [0.075, 1.6, -0.03], [0.028, 0.035, 0.028], glowOf(0xffb43f));
     },
-    kickback(a) { // a kickback loop: a pump unit on the right hip-side of the chest, lit green, and a coil on the right calf
-      boxAt(a, 'Chest', 'Chest', [-0.1, -0.08, 0.06], [0.07, 0.12, 0.08], plateMat);
-      boxAt(a, 'Chest', 'Chest', [-0.1, -0.08, 0.105], [0.04, 0.08, 0.008], glowOf(0x5dff9a));
-      ring(a, 'LowerLeg.R', 'Foot.R', 0.35, 0.06, 0x5dff9a);
+    kickback(a) { // a kickback loop: a pump on the right hip, lit green, and a coil round the right calf
+      box(a, 'Hips', [-0.15, 0.975, 0.13], [0.06, 0.08, 0.04], plateMat);
+      box(a, 'Hips', [-0.15, 0.975, 0.152], [0.034, 0.05, 0.006], glowOf(0x5dff9a));
+      band(a, 'LowerLeg.R', [-0.165, 0.34, -0.085], [0.027, 0.24, 0.037], 0.083, 0x5dff9a);
     },
-    powder(a) { // charges racked across the chest
-      for (const x of [-0.07, 0, 0.07]) {
-        boxAt(a, 'Chest', 'Chest', [x, -0.04, 0.125], [0.045, 0.09, 0.04], plateMat);
-        boxAt(a, 'Chest', 'Chest', [x, 0.01, 0.135], [0.03, 0.012, 0.03], glowOf(0xffb43f));
+    powder(a) { // charges racked along the chest strap
+      for (const [x, y] of [[-0.05, 1.4], [0.0, 1.335], [0.05, 1.27]]) {
+        box(a, 'Chest', [x, y, 0.178], [0.034, 0.07, 0.03], plateMat);
+        box(a, 'Chest', [x, y + 0.04, 0.178], [0.024, 0.012, 0.022], glowOf(0xffb43f));
       }
     },
   };
   function addPlugin(a, id) {
-    a.root.updateMatrixWorld(true);
-    // every runner carries the jack the plug-ins go into
-    boxAt(a, 'Neck', 'Neck', [0, 0.01, -0.075], [0.035, 0.035, 0.02], glowOf(0x3fe0ff));
+    // every runner carries the jack the plug-ins go into, under the hairline at the back of the head
+    box(a, 'Head', [0.015, 1.6, -0.072], [0.03, 0.03, 0.02], glowOf(0x3fe0ff));
     PLUGIN_PARTS[id]?.(a);
   }
 
