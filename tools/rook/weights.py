@@ -5,11 +5,14 @@
 import bpy, sys, json
 sys.path.insert(0, sys.argv[3])
 from joints import J, SEG
+if len(sys.argv) > 5:
+    J = dict(json.load(open(sys.argv[5]))['joints']); hy = (J['UpperLeg.L'][1] + J['UpperLeg.R'][1]) / 2
+    J['Pelvis'] = [J['Hips'][0], hy - 0.16, J['Hips'][2]]   # the hip bone covers the seat, as in joints.py
 glb, out = sys.argv[1], sys.argv[2]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=glb)
 ob = [o for o in bpy.context.scene.objects if o.type == 'MESH'][0]
-ob.scale = (1.812,) * 3
+ob.scale = (float(sys.argv[6]) if len(sys.argv) > 6 else 1.812,) * 3
 bpy.context.view_layer.objects.active = ob; ob.select_set(True)
 bpy.ops.object.transform_apply(scale=True)
 print('verts', len(ob.data.vertices))

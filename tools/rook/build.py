@@ -4,11 +4,21 @@
 # Colours are the base-colour texture sampled at each vertex, brightened by <lift> (the scan is near black).
 #   python3 -I tools/rook/build.py <rook.glb> <weights.json> assets/people-rook.json tools/rook assets/people-man.json 3.0
 # then: tools/blender/bake-ao.py assets/people-rook.json 0.45 16
-import sys, json, io, base64, numpy as np
+import sys, os, json, io, base64, numpy as np
 sys.path.insert(0, sys.argv[4])
 from rigmath import qmat, colmajor, compose
 from glbload import load
 from joints import J
+RIG = json.load(open(sys.argv[1])) if sys.argv[1].endswith('.json') else None
+# joints from a rigged export (from_rig.py) can also come on their own, as the 7th argument
+JSRC = RIG or (json.load(open(sys.argv[7])) if len(sys.argv) > 7 and sys.argv[7].endswith('.json') else None)
+if JSRC:
+    J = dict(JSRC['joints'])
+    # the clips move Body to the human rig's height: keep Body, Hips and the hip joints as far apart as the human rig has them
+    hy = (J['UpperLeg.L'][1] + J['UpperLeg.R'][1]) / 2
+    J['Body'] = [J['Hips'][0], hy - 0.099, J['Hips'][2]]
+    J['Hips'] = [J['Hips'][0], hy - 0.070, J['Hips'][2]]
+    J['Pelvis'] = [J['Hips'][0], hy - 0.16, J['Hips'][2]]
 from PIL import Image
 glb, weights_path, out = sys.argv[1], sys.argv[2], sys.argv[3]
 man = json.load(open(sys.argv[5]))
@@ -71,14 +81,20 @@ for i, b in enumerate(newrig):
     Bn = np.eye(4); Bn[:3, :3] = D[i] @ Rq[i]; Bn[:3, 3] = P[i]
     b['inv'] = [round(float(v), 5) for v in np.linalg.inv(Bn).T.reshape(-1)]
 # mesh
-j, acc, img = load(glb)
-pr = j['meshes'][0]['primitives'][0]
-pos = acc(pr['attributes']['POSITION']).astype(float) * H
-nrm = acc(pr['attributes']['NORMAL']).astype(float)
-uv = acc(pr['attributes']['TEXCOORD_0']).astype(float)
-ind = acc(pr['indices']).reshape(-1).astype(np.int64)
-tex_i = j['textures'][j['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index']]['source']
-tex = Image.open(io.BytesIO(img(tex_i))).convert('RGB')
+if RIG:
+    V = RIG['verts']
+    pos = np.array([v['p'] for v in V], float); nrm = np.array([v['n'] for v in V], float); uv = np.array([v['uv'] for v in V], float)
+    ind = np.array(RIG['ind'], np.int64)
+    tex = Image.open(sys.argv[7] if len(sys.argv) > 7 else RIG['texture']).convert('RGB')
+else:
+    j, acc, img = load(glb)
+    pr = j['meshes'][0]['primitives'][0]
+    pos = acc(pr['attributes']['POSITION']).astype(float) * H
+    nrm = acc(pr['attributes']['NORMAL']).astype(float)
+    uv = acc(pr['attributes']['TEXCOORD_0']).astype(float)
+    ind = acc(pr['indices']).reshape(-1).astype(np.int64)
+    tex_i = j['textures'][j['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index']]['source']
+    tex = Image.open(io.BytesIO(img(tex_i))).convert('RGB')
 print('texture', tex.size)
 T = np.asarray(tex.resize((512, 512), Image.LANCZOS), float)
 def sample(u, v):
@@ -93,9 +109,44 @@ lin = lin * float(sys.argv[6]) + 0.004
 col = np.clip(lin ** (1 / 2.2) * 255, 0, 255)
 print('colour mean', np.round(col.mean(0)), 'p10/p90 lum', np.percentile(col.mean(1), [10, 50, 90]).round())
 # weights
-wj = json.load(open(weights_path))
+wj = RIG['verts'] if RIG else json.load(open(weights_path))
 assert len(wj) == len(pos)
 wp = np.array([w['p'] for w in wj]); assert np.abs(wp - pos).max() < 2e-3, np.abs(wp - pos).max()
+# Clean-up that every rig gets, whoever weighted it (auto-riggers make the same two mistakes on clothed bodies):
+# 1. an arm only owns what lies close to its bones, so a hand hanging by a thigh pouch or a coat hem cannot carry it off;
+# 2. nothing above the hip joints follows a thigh: a jacket hem or a belt pouch moves with the hips.
+def seg_dist(p, a, b):
+    a = np.array(a, float); b = np.array(b, float); ab = b - a
+    t = np.clip(((p - a) @ ab) / (ab @ ab), 0, 1)
+    return np.linalg.norm(p - (a + t[:, None] * ab), axis=1)
+# each bone's reach adapts to the limb's own thickness (a robot's forearm is far thicker than Rook's)
+def arm_radius(bone, a, b):
+    owned = [k for k, w in enumerate(wj) if w['w'] and w['w'][0][0] == bone]
+    if not owned: return 0.08
+    return max(0.07, float(np.percentile(seg_dist(pos[owned], J[a], J[b]), 75)) + 0.03)
+reach = {}
+for sd in 'LR':
+    ARM_R = {'LowerArm': arm_radius(f'LowerArm.{sd}', f'LowerArm.{sd}', f'Wrist.{sd}'), 'Wrist': arm_radius(f'Wrist.{sd}', f'Wrist.{sd}', f'Tip.{sd}')}
+    print('arm reach', sd, {k: round(v, 3) for k, v in ARM_R.items()})   # the upper arm also owns the shoulder, so it is left alone
+    chain = [('LowerArm', f'LowerArm.{sd}', f'Wrist.{sd}'), ('Wrist', f'Wrist.{sd}', f'Tip.{sd}')]
+    reach[sd] = np.min([seg_dist(pos, J[a], J[b]) - ARM_R[k] for k, a, b in chain], axis=0)
+hipY = (J['UpperLeg.L'][1] + J['UpperLeg.R'][1]) / 2
+trunk_segs = {'Hips': (J['Pelvis'], J['Abdomen']), 'Abdomen': (J['Abdomen'], J['Torso']), 'Torso': (J['Torso'], J['Chest'])}
+nearest_trunk = np.array(list(trunk_segs))[np.argmin([seg_dist(pos, a, b) for a, b in trunk_segs.values()], axis=0)]
+moved = [0, 0]; moved_y = []
+for k, w in enumerate(wj):
+    ws = [list(x) for x in w['w']]
+    if not ws: continue
+    acc_w = {}
+    for n, x in ws:
+        if n.startswith(('LowerArm', 'Wrist')) and reach[n[-1]][k] > 0:
+            n = nearest_trunk[k] if pos[k][1] > hipY - 0.12 else ('UpperLeg.' + ('L' if pos[k][0] > J['Hips'][0] else 'R')); moved[0] += 1; moved_y.append(pos[k][1])
+        elif n.startswith('UpperLeg'):
+            f = np.clip((hipY + 0.02 - pos[k][1]) / 0.12, 0, 1)   # 1 well below the hip joint, 0 above it
+            if f < 1: acc_w["Hips"] = acc_w.get("Hips", 0) + x * (1 - f); x *= f; moved[1] += 1
+        if x > 0: acc_w[n] = acc_w.get(n, 0) + x
+    w["w"] = sorted(acc_w.items(), key=lambda t: -t[1])[:4]
+print('clean-up: arm weights moved', moved[0], 'at heights', np.percentile(moved_y, [5, 50, 95]).round(2) if moved_y else '-', 'hem weights moved to the hips', moved[1])
 sk = np.zeros((len(pos), 3), np.uint8); missing = [k for k, w in enumerate(wj) if not w['w']]
 from numpy.linalg import norm
 for k, w in enumerate(wj):
@@ -105,6 +156,10 @@ for k, w in enumerate(wj):
     a = ws[0]; bb = ws[1] if len(ws) > 1 and ws[1][1] > 0.01 else ws[0]
     w0 = a[1] / (a[1] + (bb[1] if bb is not a else 0)) if bb is not a else 1
     sk[k] = (idx_of[a[0]], idx_of[bb[0]], round(w0 * 255))
+    if os.environ.get('RIGID'):
+        # a machine: each vertex rides one bone, so armour plates stay solid; the neck goes with the head
+        top = 'Head' if a[0] == 'Neck' else a[0]
+        sk[k] = (idx_of[top], idx_of[top], 255)
 # a connected piece of mesh belongs to one limb: a fingertip that touches a thigh pouch must not follow the leg
 def limb(name):
     if name.startswith(('Shoulder', 'UpperArm', 'LowerArm', 'Wrist')): return 'arm' + name[-1]
@@ -133,14 +188,40 @@ for cid in np.unique(comp):
     good = np.array([v for v in vs if lim[v] == major])
     for v in bad:
         n = good[np.linalg.norm(pos[good] - pos[v], axis=1).argmin()]; sk[v] = sk[n]; fixed += 1
-# and no triangle may join an arm to a leg: move the odd vertex to its neighbours' limb
+# Generated meshes are one fused surface: wherever the source image had a hand touching a thigh, a web of triangles
+# joins them, and no weighting can stop it stretching when the arm moves. Cut those webs: below the armpits a
+# triangle may not join an arm to anything else, and nowhere may one join the two legs.
 lim = np.array([limb(names[sk[k, 0]]) for k in range(len(pos))])
-for t in ind.reshape(-1, 3):
-    ls = lim[t]
-    if len(set(ls)) == 3 or (len(set(ls)) == 2 and 'trunk' not in ls):
-        for v in t:
-            others = [o for o in t if o != v and lim[o] != lim[v]]
-            if len(others) == 2 and lim[others[0]] == lim[others[1]]: sk[v] = sk[others[0]]; lim[v] = lim[others[0]]; fixed += 1
+armpit = min(J['UpperArm.L'][1], J['UpperArm.R'][1]) - 0.15
+tris = ind.reshape(-1, 3); keep = np.ones(len(tris), bool)
+for i, t in enumerate(tris):
+    ls = set(lim[t])
+    if len(ls) < 2: continue
+    arms = {l for l in ls if l.startswith('arm')}
+    if (arms and pos[t][:, 1].max() < armpit) or len(arms) > 1 or {'legL', 'legR'} <= ls: keep[i] = False
+ind = tris[keep].reshape(-1); fixed += int((~keep).sum())
+# the cut leaves crumbs: small pieces that now hang off one limb. Drop pieces of under 40 triangles, and give every
+# piece of under 600 one limb (its majority), so nothing small trails behind a moving part.
+tris = ind.reshape(-1, 3); par2 = np.arange(len(pos))
+def find2(a):
+    while par2[a] != a: par2[a] = par2[par2[a]]; a = par2[a]
+    return a
+for t in weld[tris] if False else tris:
+    pass
+wt = weld[tris]; par2 = np.arange(weld.max() + 1)
+for a_, b_, c_ in wt:
+    ra = find2(a_); par2[find2(b_)] = ra; par2[find2(c_)] = ra
+tc = np.array([find2(w[0]) for w in wt]); cu, cc = np.unique(tc, return_counts=True); size = dict(zip(cu, cc))
+small_drop = np.array([size[c] < 40 for c in tc]); crumbs = int(small_drop.sum())
+for cid in cu:
+    if 40 <= size[cid] < 600:
+        vs = np.unique(tris[tc == cid]); top = [names[sk[v, 0]] for v in vs]
+        best = max(set(top), key=top.count); bi = idx_of[best]
+        for v in vs:
+            if limb(names[sk[v, 0]]) != limb(best): sk[v] = (bi, bi, 255)
+ind = tris[~small_drop].reshape(-1)
+print('crumbs dropped', crumbs, 'triangles')
+print('webs cut', int((~keep).sum()), 'triangles')
 print('limb fixes', fixed)
 # rest-pose height, as the bake measures it
 Wr = rest_world(newrig)
@@ -152,6 +233,8 @@ model = {'vo': 0, 'vc': len(pos), 'io': 0, 'ic': len(ind), 'q': q, 'scale': roun
 buf = b''.join([np.round(pos * q).astype('<i2').tobytes(), ind.astype('<u2').tobytes(),
                 np.clip(np.round(nrm * 127), -127, 127).astype(np.int8).tobytes(),
                 np.concatenate([np.round(col), np.full((len(pos), 1), 255)], 1).astype(np.uint8).tobytes(), sk.tobytes()])
-outj = {'id': 'rook', 'models': {'Rook': model}, 'rig': newrig, 'clips': None, 'clipsFrom': 'man', 'verts': len(pos), 'indices': len(ind), 'bin': base64.b64encode(buf).decode()}
+import os
+pid = os.path.basename(out).replace('people-', '').replace('.json', '')
+outj = {'id': pid, 'models': {pid.capitalize(): model}, 'rig': newrig, 'clips': None, 'clipsFrom': 'man', 'verts': len(pos), 'indices': len(ind), 'bin': base64.b64encode(buf).decode()}
 json.dump(outj, open(out, 'w'), separators=(',', ':'))
 print('wrote', out, len(pos), 'verts', len(ind) // 3, 'tris', model)

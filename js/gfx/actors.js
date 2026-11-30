@@ -26,6 +26,7 @@ const FAMILY = {
   cyber: MACHINE,
   man: HUMAN,
   rook: HUMAN,
+  tin: HUMAN,
   woman: HUMAN,
   robot: {
     idle: 'Idle', walk: 'Walk', run: 'Run', aim: ['Shoot', 0.12], shoot: 'Shoot', runAim: 'Run_Holding', death: 'Death', hit: 'HitRecieve_1',
@@ -68,8 +69,9 @@ export const LOOKS = {
   gazer: { fam: 'alien', model: 'Alien_Cyclop', tint: 'hollow_gazer' },
   husk: { fam: 'woman', model: 'Adventurer', tint: 'husk_dead', scale: 0.86 },
   // Mercy Deck
-  deputy: { fam: 'robot', model: 'Stan', gun: 'gun/blaster-n', scale: 0.86, tint: 'deputy' },
-  grunt: { fam: 'robot', model: 'Stan', gun: 'gun/blaster-c', scale: 1.02, tint: 'grunt' },
+  // TIN: a small rebuilt security unit, about 1.2 m, lopsided and a little wonky; the grunt is the same frame, still Meridian's
+  deputy: { fam: 'tin', model: 'Tin', gun: 'gun/blaster-n', scale: 0.66, wonky: 1 },
+  grunt: { fam: 'tin', model: 'Tin', gun: 'gun/blaster-c', scale: 0.78, tint: 'grunt', wonky: 0.4 },
   keeper_store: { fam: 'woman', model: 'Adventurer', tint: 'cloth_blue' },
   keeper_gunsmith: { fam: 'woman', model: 'SciFi', tint: 'cloth_rust' },
   keeper_outfitter: { fam: 'woman', model: 'SciFi', tint: 'cloth_violet' },
@@ -92,11 +94,12 @@ export const LOOKS = {
 };
 // One runner. The index is kept for old saves; everybody is Rook now.
 const DRIFTER_BODIES = [['rook', 'Rook', null, null]];
+const ROOK_ARMS_IN = 9;   // degrees: Rook is slimmer than the body the clips were made for
 export function drifterLook(index, gear = [], plugin = null) {
   const n = DRIFTER_BODIES.length;
   const i = ((index % n) + n) % n;
   const [fam, model, tint, h] = DRIFTER_BODIES[i];
-  return { fam, model, tint, hat: h ? hat(h) : null, plugin, key: 'drifter' + i + (plugin ? '|' + plugin : '') };
+  return { fam, model, tint, armsIn: fam === 'rook' ? ROOK_ARMS_IN : 0, hat: h ? hat(h) : null, plugin, key: 'drifter' + i + (plugin ? '|' + plugin : '') };
 }
 
 function registerCharacterTints(assets) {
@@ -608,6 +611,14 @@ export function createActors(assets) {
       for (const b of a.armIdx) { const o = b * 7 + 3; P[o] = A[o]; P[o + 1] = A[o + 1]; P[o + 2] = A[o + 2]; P[o + 3] = A[o + 3]; }
     }
     applyPose(a, a.pose);
+    // the human clips hold the arms wide enough to clear a bulky body; a slim one (look.armsIn, degrees) brings
+    // its hanging arms in, but never the gun arm or the hand that steadies a long gun
+    if (a.look.armsIn && !a.dead) {
+      const th = a.look.armsIn * Math.PI / 180;
+      if (!holding) { armIn(a, 'UpperArm.L', -th); armIn(a, 'UpperArm.R', th); }
+      else if (!a.twoHands) armIn(a, 'UpperArm.L', -th);
+    }
+    if (a.look.wonky && !a.dead) wonky(a, dt);
     if (a.look.fam === 'alien') creature(a, dt);
     if (a.gun && a.gunBase) {
       // recoil: the gun kicks back and up, then settles
@@ -625,6 +636,28 @@ export function createActors(assets) {
       const f = a.flash, f2 = f * f;
       a.material.emissive.setRGB(1.1 * f, 0.55 * f + 0.45 * f2, 0.25 * f + 0.6 * f2);
     }
+  }
+
+  /** A lopsided machine: the head sits at a tilt and nods, the body rocks side to side as it walks. */
+  function wonky(a, dt) {
+    const k = a.look.wonky;
+    a.wob = (a.wob ?? Math.random() * 6) + dt * (2 + a.speed * 2.2);
+    armIn(a, 'Head', k * (0.2 + Math.sin(a.wob * 0.7) * 0.06));
+    armIn(a, 'Body', k * Math.sin(a.wob) * Math.min(0.12, 0.03 + a.speed * 0.03));
+  }
+
+  /** Turn a bone about the body's forward axis (positive: toward +x, the figure's left). */
+  const armQ = new THREE.Quaternion(), armP = new THREE.Quaternion(), armR = new THREE.Quaternion(), fwd = new THREE.Vector3();
+  function armIn(a, name, ang) {
+    const bn = boneOf(a, name);
+    if (!bn || !bn.parent) return;
+    bn.parent.updateWorldMatrix(true, false);
+    bn.parent.getWorldQuaternion(armP);
+    a.root.getWorldQuaternion(armR);
+    fwd.set(0, 0, 1).applyQuaternion(armR);
+    armQ.setFromAxisAngle(fwd, ang);
+    // local' = parent^-1 * turn * parent * local
+    bn.quaternion.premultiply(armP.clone().invert().multiply(armQ).multiply(armP));
   }
 
   /** Creatures have no walk, strike or death clips: bob, lean, lunge and collapse instead. */
