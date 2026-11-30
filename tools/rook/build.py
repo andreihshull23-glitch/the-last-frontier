@@ -4,6 +4,9 @@
 # Colours are the base-colour texture sampled at each vertex, brightened by <lift> (the scan is near black).
 #   python3 -I tools/rook/build.py <rook.glb> <weights.json> assets/people-rook.json tools/rook assets/people-man.json 3.0
 # then: tools/blender/bake-ao.py assets/people-rook.json 0.45 16
+# Options, all off by default (env): RIGID=1 one bone per vertex; CAP_HOLES=1 closes the openings the web cut leaves;
+# BIG_ARMS=1 widens the arms' reach for pads and gauntlets; PIECES=1 gives cut-off pieces below the armpits to the
+# side whose reach holds them. Per-model settings live in tools/rig/models/<id>.json.
 import sys, os, json, io, base64, numpy as np
 # Optional per-model config (tools/rig/models/<id>.json): `--config <path>` or `--config=<path>` anywhere on the
 # command line. Every knob has a default here equal to the old behaviour, so calls without a config are unchanged.
@@ -22,6 +25,10 @@ CLEAN = {'armReach': {'pct': 75, 'pad': 0.03, 'min': 0.07},  # how far a forearm
          'crumbs': [40, 600],           # drop pieces under [0] triangles; give pieces under [1] one limb
          'crossLimb': False,            # drop a second weight from another limb (a hand resting on a thigh pouch)
          **CFG.get('cleanup', {})}
+def opt(env, key):
+    """A switch from the environment (the older way: RIGID=plates, CAP_HOLES=1, ...) or else from the config."""
+    return os.environ.get(env) or CFG.get(key)
+RIGID = opt('RIGID', 'rigid')            # True: each vertex rides one bone; 'plates': whole plates ride one bone (plates.py)
 sys.path.insert(0, sys.argv[4])
 
 # ---- finishing steps a config can turn on (each a plain function, so a driver can reuse them) ----
@@ -39,9 +46,10 @@ def auto_level(col, median=0.25, p90=0.55, gmax=1.15):
     return np.clip(col * (L2 / L)[:, None], 0, 1)
 
 def weld_vertices(pos, nrm, col, sk, ind):
-    """Merge the copies a UV seam makes of one vertex (same place, same skin): normals and colours are averaged.
+    """Merge the copies a UV seam makes of one vertex (same place, skin and roughly the same normal, so hard edges and
+    hole caps keep theirs): normals and colours are averaged.
     The packs carry no UVs, so the copies only cost size and skinning time."""
-    key = np.concatenate([np.round(pos / 1e-5).astype(np.int64), sk.astype(np.int64)], 1)
+    key = np.concatenate([np.round(pos / 1e-5).astype(np.int64), sk.astype(np.int64), np.round(nrm * 3).astype(np.int64)], 1)
     _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.reshape(-1)
     n = len(first); cnt = np.bincount(inv, minlength=n)[:, None]
     P = pos[first]; S = sk[first]
@@ -205,7 +213,18 @@ for sd in 'LR':
     ARM_R = {'LowerArm': arm_radius(f'LowerArm.{sd}', f'LowerArm.{sd}', f'Wrist.{sd}'), 'Wrist': arm_radius(f'Wrist.{sd}', f'Wrist.{sd}', f'Tip.{sd}')}
     print('arm reach', sd, {k: round(v, 3) for k, v in ARM_R.items()})   # the upper arm also owns the shoulder, so it is left alone
     chain = [('LowerArm', f'LowerArm.{sd}', f'Wrist.{sd}'), ('Wrist', f'Wrist.{sd}', f'Tip.{sd}')]
-    reach[sd] = np.min([seg_dist(pos, J[a], J[b]) - ARM_R[k] for k, a, b in chain], axis=0)
+    ends = {k: (J[a], J[b]) for k, a, b in chain}
+    if opt('BIG_ARMS', 'bigArms'):
+        # BIG_ARMS=1, for armoured arms: an elbow pad sits around the elbow joint, not along the forearm, and a gauntlet's
+        # fingers reach past the rig's fingertip, so the forearm's reach starts at the elbow's own radius around the
+        # upper-arm bone too, and the hand's runs on past the fingertip by half the hand's length
+        ARM_R['UpperArm'] = ARM_R['LowerArm']
+        chain.append(('UpperArm', f'UpperArm.{sd}', f'LowerArm.{sd}')); ends['UpperArm'] = (J[f'UpperArm.{sd}'], J[f'LowerArm.{sd}'])
+        w0, w1 = np.array(J[f'Wrist.{sd}']), np.array(J[f'Tip.{sd}']); ends['Wrist'] = (w0, w1 + (w1 - w0) * 0.5)
+        # and a clenched fist's rig may point its fingers anywhere: the hand also reaches on along the forearm
+        fa = w0 - np.array(J[f'LowerArm.{sd}']); hl = max(np.linalg.norm(np.array(J[f'Tip.{x}']) - np.array(J[f'Wrist.{x}'])) for x in 'LR')
+        ARM_R['Fist'] = ARM_R['Wrist']; chain.append(('Fist', f'Wrist.{sd}', f'Tip.{sd}')); ends['Fist'] = (w0, w0 + fa / np.linalg.norm(fa) * hl)
+    reach[sd] = np.min([seg_dist(pos, *ends[k]) - ARM_R[k] for k, a, b in chain], axis=0)
 hipY = (J['UpperLeg.L'][1] + J['UpperLeg.R'][1]) / 2
 trunk_segs = {'Hips': (J['Pelvis'], J['Abdomen']), 'Abdomen': (J['Abdomen'], J['Torso']), 'Torso': (J['Torso'], J['Chest'])}
 nearest_trunk = np.array(list(trunk_segs))[np.argmin([seg_dist(pos, a, b) for a, b in trunk_segs.values()], axis=0)]
@@ -232,7 +251,7 @@ for k, w in enumerate(wj):
     a = ws[0]; bb = ws[1] if len(ws) > 1 and ws[1][1] > 0.01 else ws[0]
     w0 = a[1] / (a[1] + (bb[1] if bb is not a else 0)) if bb is not a else 1
     sk[k] = (idx_of[a[0]], idx_of[bb[0]], round(w0 * 255))
-    if os.environ.get('RIGID') or CFG.get('rigid'):
+    if RIGID:
         # a machine: each vertex rides one bone, so armour plates stay solid; the neck goes with the head
         top = 'Head' if a[0] == 'Neck' else a[0]
         sk[k] = (idx_of[top], idx_of[top], 255)
@@ -269,12 +288,17 @@ for cid in (np.unique(comp) if CLEAN['limbIslands'] else []):
 # triangle may not join an arm to anything else, and nowhere may one join the two legs.
 open_src = open_edges(pos, ind)   # the source mesh's own slits (hair cards, a belt loop): reported, not ours
 lim = np.array([limb(names[sk[k, 0]]) for k in range(len(pos))])
+orig_tris = ind.reshape(-1, 3).copy()
+# a machine's shoulder pads hang below its armpits and meet the back plate there: with RIGID=plates only a forearm
+# or hand makes a web, and a shoulder or upper arm joins the trunk freely
+fore = np.array([names[sk[k, 0]].startswith(('LowerArm', 'Wrist')) or RIGID != 'plates' for k in range(len(pos))])
 armpit = min(J['UpperArm.L'][1], J['UpperArm.R'][1]) - CLEAN['armpitBelow']
 tris = ind.reshape(-1, 3); keep = np.ones(len(tris), bool)
 for i, t in enumerate(tris):
     ls = set(lim[t])
     if len(ls) < 2 or not CLEAN['webs']: continue
     arms = {l for l in ls if l.startswith('arm')}
+    if not fore[t].any() and not ({'legL', 'legR'} <= ls): continue
     low = arms and pos[t][:, 1].max() < armpit
     if low and not CLEAN['websUpperArm'] and len(arms) == 1 and 'trunk' in ls:
         low = any(names[sk[v, 0]].startswith(('LowerArm', 'Wrist')) for v in t)   # a forearm or hand on the hip, not a sleeve
@@ -294,7 +318,20 @@ small_drop = np.array([size[c] < CR[0] for c in tc]); crumbs = int(small_drop.su
 for cid in cu:
     if CR[0] <= size[cid] < CR[1]:
         vs = np.unique(tris[tc == cid]); top = [names[sk[v, 0]] for v in vs]
-        best = max(set(top), key=top.count); bi = idx_of[best]
+        best = max(set(top), key=top.count)
+        c0 = pos[vs].mean(0)
+        if opt('PIECES', 'pieces') and c0[1] < armpit:
+            # PIECES=1: below the armpits a piece goes with an arm only if most of it lies within that arm's reach
+            # (the measure the weight clean-up uses), else with the body: a holster that Tripo gave the elbow, or the
+            # end of a gauntlet the web cut left on the thigh, must not follow the wrong part
+            sd = 'L' if c0[0] > J['Hips'][0] else 'R'
+            inside = float((reach[sd][vs] <= 0).mean())
+            arm = [n for n in top if limb(n) == 'arm' + sd]; body = [n for n in top if limb(n) not in ('armL', 'armR')]
+            if inside >= 0.5: best = max(set(arm), key=arm.count) if arm else f'Wrist.{sd}'
+            elif limb(best).startswith('arm'):
+                best = max(set(body), key=body.count) if body else (str(nearest_trunk[vs[0]]) if c0[1] > hipY - 0.12 else f'UpperLeg.{sd}')
+            print('piece', size[cid], 'tris at', np.round(c0, 2), 'in reach', round(inside, 2), '->', best)
+        bi = idx_of[best]
         for v in vs:
             if limb(names[sk[v, 0]]) != limb(best): sk[v] = (bi, bi, 255)
 ind = tris[~small_drop].reshape(-1)
@@ -316,6 +353,56 @@ if CLEAN['crossLimb']:
         if ('trunk' not in (la, lb)) or (armtrunk and pos[k][1] < armpit):
             sk[k] = (a_, a_, 255); dropped += 1
     print('cross-limb second weights dropped', dropped)
+if RIGID == 'plates':
+    # whole plates ride one bone each (plates.py); knobs: PLATE_SMOOTH, PLATE_CREASE, PLATE_BAND
+    from plates import plates
+    prob = np.zeros((len(pos), nb))
+    for k, w in enumerate(wj):
+        ws = w['w'] or [(names[sk[k, 0]], 1)]
+        for n, x in ws: prob[k, idx_of['Head' if n == 'Neck' else n]] += x
+        if limb(names[prob[k].argmax()]) != limb(names[sk[k, 0]]): prob[k] = 0; prob[k, sk[k, 0]] = 1   # the limb fixes above win
+    prob /= np.maximum(1e-9, prob.sum(1, keepdims=True))
+    sk, _ = plates(pos, ind, prob, smooth=float(os.environ.get('PLATE_SMOOTH', 1)), crease=float(os.environ.get('PLATE_CREASE', 0.35)),
+                   band=int(os.environ.get('PLATE_BAND', 1)))
+# CAP_HOLES=1: the cuts above leave open edges where a hand or the other leg was fused on, and the clips open them
+# into holes you can see through. Close each new opening with a fan from its middle: the cap follows the bones
+# of its rim, so it moves with the part it closes. (Off by default: older packs were built without it.)
+if opt('CAP_HOLES', 'capHoles'):
+    def und(T):
+        W = weld[T]; e = np.concatenate([W[:, [0, 1]], W[:, [1, 2]], W[:, [2, 0]]]); return np.sort(e, 1)
+    def boundary(T):
+        e, c = np.unique(und(T), axis=0, return_counts=True); return set(map(tuple, e[c == 1]))
+    fin = ind.reshape(-1, 3)
+    new_b = boundary(fin) - boundary(orig_tris)
+    rim = [(t[i], t[(i + 1) % 3]) for t in fin for i in range(3) if tuple(sorted((weld[t[i]], weld[t[(i + 1) % 3]]))) in new_b]
+    par3 = {}
+    def find3(a):
+        par3.setdefault(a, a)
+        while par3[a] != a: par3[a] = par3[par3[a]]; a = par3[a]
+        return a
+    for a_, b_ in rim: par3[find3(weld[a_])] = find3(weld[b_])
+    groups = {}
+    for a_, b_ in rim: groups.setdefault(find3(weld[a_]), []).append((a_, b_))
+    P2, N2, C2, S2, T2 = [], [], [], [], []
+    nv = len(pos); capped = 0
+    for g, edges in groups.items():
+        if len(edges) < 3: continue
+        vs = sorted({v for e in edges for v in e}); vp = pos[vs]; ctr = vp.mean(0)
+        fn = sum(np.cross(pos[a_] - ctr, pos[b_] - ctr) for a_, b_ in edges) * -1   # the cap's winding is (b, a, centre)
+        if np.linalg.norm(fn) < 1e-9: continue
+        fn = fn / np.linalg.norm(fn)
+        dup = {}
+        for v in vs: dup[v] = nv + len(P2); P2.append(pos[v]); N2.append(fn); C2.append(col[v]); S2.append(sk[v])
+        c = nv + len(P2); P2.append(ctr); N2.append(fn); C2.append(col[vs].mean(0))
+        if RIGID:
+            bs = [int(sk[v, 0]) for v in vs]; bi = max(set(bs), key=bs.count); S2.append(np.array([bi, bi, 255], np.uint8))
+        else: S2.append(sk[vs[int(np.linalg.norm(vp - ctr, axis=1).argmin())]])
+        for a_, b_ in edges: T2.append((dup[b_], dup[a_], c))
+        capped += 1
+    if P2:
+        pos = np.concatenate([pos, np.array(P2)]); nrm = np.concatenate([nrm, np.array(N2)]); col = np.concatenate([col, np.array(C2)])
+        sk = np.concatenate([sk, np.array(S2, np.uint8)]); ind = np.concatenate([ind, np.array(T2, np.int64).reshape(-1)])
+    print('holes capped', capped, 'with', len(T2), 'triangles')
 if CFG.get('weld'):
     pos, nrm, col, sk, ind = weld_vertices(pos, nrm, col, sk, ind)
 assert len(pos) < 65535, f'{len(pos)} vertices: the pack indexes them with 16 bits'
@@ -331,9 +418,9 @@ buf = b''.join([np.round(pos * q).astype('<i2').tobytes(), ind.astype('<u2').tob
                 np.clip(np.round(nrm * 127), -127, 127).astype(np.int8).tobytes(),
                 np.concatenate([np.round(col), np.full((len(pos), 1), 255)], 1).astype(np.uint8).tobytes(), sk.tobytes()])
 pid = os.path.basename(out).replace('people-', '').replace('.json', '')
-extra = {}
+extra = {'build': {'openSource': open_src, 'open': open_now}}   # read by tools/rook/check.cjs
 if CFG.get('look'): extra['look'] = CFG['look']
-if CFG.get('kind') == 'humanoid' and not CFG.get('rigid'): extra['humanoid'] = True     # shoulders long guns like the human families
+if CFG.get('kind') == 'humanoid': extra['humanoid'] = True     # shoulders long guns like the human families
 if CFG.get('torso', CFG.get('kind') == 'humanoid'): extra['torso'] = torso_bands(pos, sk, names, model['scale'], model['base'])
 outj = {**extra, 'id': pid, 'models': {pid.capitalize(): model}, 'rig': newrig, 'clips': None, 'clipsFrom': 'man', 'verts': len(pos), 'indices': len(ind), 'bin': base64.b64encode(buf).decode()}
 json.dump(outj, open(out, 'w'), separators=(',', ':'))

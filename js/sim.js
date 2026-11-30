@@ -3330,6 +3330,11 @@ function towerWave(sim, units) {
   for (let k = 0; k < extra && pool.length; k++) out.push({ ...pool[sim.rng.int(0, pool.length - 1)] });
   if (towerHigh(s, 'production')) { const m = units.find((u) => ENEMIES[u.kind]?.robot && !ENEMIES[u.kind].rooted && !ENEMIES[u.kind].boss); if (m) out.push({ ...m }); }
   if (towerHigh(s, 'hollow')) { const n = sim.rng.int(TOWER.hollow.walkers[0], TOWER.hollow.walkers[1]); for (let k = 0; k < n; k++) out.push({ kind: 'walker', x: at.x, y: at.y }); }
+  // HIGH: once a floor, a Meridian wave brings WARDEN's heavy with it
+  const H = ALERT.high.heavy;
+  if (H && ENEMIES[H] && !s.heavySent && alertStage(s.alert || 0) >= 2 && units.some((u) => ENEMIES[u.kind]?.faction === ENEMIES[H].faction && !ENEMIES[u.kind].boss)) {
+    s.heavySent = true; out.push({ kind: H, x: at.x, y: at.y });
+  }
   return out;
 }
 

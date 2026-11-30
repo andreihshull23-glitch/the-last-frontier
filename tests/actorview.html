@@ -28,6 +28,16 @@
   Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20 }); sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
   scene.add(sun);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshLambertMaterial({ color: 0x8a7a66 })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  // env=deck: the Spire's house light (the district preset in renderer.js) and a few neon points, to judge dark models
+  // as they will be seen in play rather than under the viewer's bright sky
+  const deck = q.get('env') === 'deck';
+  if (deck) {
+    const lin = (c) => new THREE.Color(c).convertSRGBToLinear();
+    scene.background = lin('#1a1734');
+    scene.children.filter((o) => o.isHemisphereLight).forEach((h) => { h.color.copy(lin('#7a84d0')); h.groundColor.copy(lin('#2a2238')); h.intensity = 0.66; });
+    sun.color.copy(lin('#9aa8ff')); sun.intensity = 0.46;
+    ground.material.color.copy(lin('#2a2632'));
+  }
   const which = (q.get('set') || 'enemies');
   let list = [];
   if (which === 'drifters') list = Array.from({ length: 12 }, (_, i) => ['drifter ' + i, drifterLook(i, i % 3 === 0 ? ['lantern', 'duster'] : []), { player: true, gun: ['qg/Revolver_1', 'qg/Shotgun_4', 'qg/Shotgun_SawedOff', 'qg/SubmachineGun_1', 'qg/SniperRifle_5', 'gun/blaster-d', 'gun/blaster-f'][i % 7] }]);
@@ -37,11 +47,21 @@
   else if (which === 'rook') list = ['idle', 'aim', 'walk', 'run', 'shoot', 'melee', 'dead'].map((pose, i) => [pose, drifterLook(0, []), { player: true, gun: i % 2 ? 'qg/Shotgun_4' : 'qg/Revolver_1', pose }]);
   else if (which === 'tinsize') list = [['TIN', LOOKS.deputy, { pose: 'idle' }], ['Rook', drifterLook(0, []), { player: true, gun: 'qg/Revolver_1', pose: 'idle' }], ['grunt', LOOKS.grunt, { pose: 'idle' }]];
   else if (which === 'tin') list = [['Rook', drifterLook(0, []), { player: true, gun: 'qg/Revolver_1', pose: 'idle' }], ...['idle', 'aim', 'walk', 'run', 'shoot'].map((pose) => ['TIN ' + pose, LOOKS.deputy, { pose }]), ['grunt', LOOKS.grunt, { pose: 'aim' }]];
+  else if (which === 'warden') {
+    // WARDEN's soldier (the trooper) and heavy: a row of poses per unit, then both beside Rook for scale.
+    // only=trooper (or heavy) gives one row with Rook first; gun= swaps the gun.
+    const P = ['idle', 'aim', 'walk', 'run', 'shoot', 'melee', 'dead'], rook = ['Rook', drifterLook(0, []), { player: true, gun: 'qg/Revolver_1', pose: 'idle' }];
+    const row = (k) => P.map((pose) => [k + ' ' + pose, LOOKS[k], { pose, gun: q.get('gun') || undefined }]);
+    list = q.get('only') ? q.get('only').split(',').flatMap((k) => [rook, ...row(k)])
+      : [...row('trooper'), ...row('heavy'), rook, ['soldier', LOOKS.trooper, { pose: 'idle' }], ['heavy', LOOKS.heavy, { pose: 'idle' }]];
+  }
+  else if (which === 'tinposes') { const lk = LOOKS[q.get('look') || 'deputy']; list = ['idle', 'aim', 'walk', 'run', 'shoot', 'melee', 'hit', 'dead'].map((pose) => [pose, lk, { pose }]); }
   else if (which === 'robots') list = ['guard','scout','foreman'].map((k) => [k, { ...LOOKS[k], gun: null, scale: 1 }, {}]);
   else if (which === 'hollow') list = ['walker', 'husk', 'mite', 'seer', 'gazer'].map((k) => [k, LOOKS[k], {}]);
   else if (which === 'enemies') list = ['bandit', 'gunman', 'dynamiter', 'brute', 'bounty', 'walker', 'husk', 'trooper', 'guard', 'scout', 'enforcer', 'crusher', 'overseer', 'turret', 'foreman', 'warden', 'deputy'].map((k) => [k, LOOKS[k], {}]);
   else list = Object.keys(LOOKS).filter((k) => k.startsWith('keeper') || ['clerk', 'marshal', 'rider', 'agent', 'undertaker', 'townsman', 'townswoman', 'towns2', 'towns3'].includes(k)).map((k) => [k, LOOKS[k], { enemy: false }]);
-  const cols = +(q.get('cols') || Math.ceil(list.length / 2)), cell = 2.4;
+  if (q.get('from')) list = list.slice(+q.get('from'), +q.get('from') + +(q.get('n') || 99));
+  const cols = +(q.get('cols') || Math.ceil(list.length / 2)), cell = +(q.get('cell') || 2.4);
   const t = +(q.get('t') || 0.4);
   const tags = [];
   list.forEach(([name, look, o], i) => {
@@ -54,11 +74,20 @@
     if (mode === 'dead') a.dead = true;
     if (mode === 'melee') a.meleeT = 0.2;
     if (mode === 'shoot') a.shootT = 0;
+    if (mode === 'hit') a.oneShot = 'hit';
+    if (q.get('unarmed') && a.gun) a.gun.visible = false;
     for (let k = 0; k < 30; k++) actors.update(a, t / 30, { speed: mode === 'walk' ? 3 : mode === 'run' ? 6.5 : 0, armed: mode !== 'idle' && mode !== 'walk' && mode !== 'run', sit: mode === 'sit' });
     (window.DBG = window.DBG || []).push([name, a.twoHands, a.ikDebug]);
     tags.push({ name, x, z });
   });
   const rows = Math.ceil(list.length / cols);
+  if (deck) {
+    // neon every two cells along each row: magenta, cyan and amber in turn, up and in front of the figures
+    const neon = [0xff3fd2, 0x3fe0ff, 0xffb43f];
+    for (let r = 0; r < rows; r++) for (let c = 0, k = r; c < cols; c += 2, k++) {
+      const l = new THREE.PointLight(neon[k % 3], 2.2, 7, 1.6); l.position.set(c * cell + 0.6, 2.6, r * 3.2 + 1.6); scene.add(l);
+    }
+  }
   const cx = (cols - 1) * cell / 2, cz = (rows - 1) * 3.2 / 2;
   const az = +(q.get('az') || 20) * Math.PI / 180, el = +(q.get('el') || 12) * Math.PI / 180;
   const span = +(q.get('span') || Math.max(rows * 2.2, cols * cell * H / W * 0.6));

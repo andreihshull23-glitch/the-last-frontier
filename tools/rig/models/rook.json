@@ -8,41 +8,26 @@
   "weights": "heat",
   "heat": "merge",
   "rigid": false,
-  "weld": true,
   "height": 1.812,
   "targetHeight": 1.8,
+  "autoLevel": { "median": 0.25, "p90": 0.55, "maxGamma": 1.15 },
   "lift": 3.0,
-  "autoLevel": {
-    "median": 0.25,
-    "p90": 0.55
-  },
+  "weld": true,
+  "capHoles": true,
   "ao": 0.45,
   "aoSamples": 16,
   "clipsFrom": "man",
-  "look": {
-    "scale": 1,
-    "armsIn": 9
-  },
+  "look": { "scale": 1, "armsIn": 9 },
   "cleanup": {
-    "armReach": {
-      "pct": 75,
-      "pad": 0.03,
-      "min": 0.07
-    },
+    "armReach": { "pct": 75, "pad": 0.03, "min": 0.07 },
     "armDropToLegBelow": 0.12,
-    "hip": {
-      "above": 0.02,
-      "band": 0.12
-    },
+    "hip": { "above": 0.02, "band": 0.12 },
     "limbIslands": true,
     "webs": true,
     "armpitBelow": 0.15,
-    "crumbs": [
-      40,
-      600
-    ],
-    "crossLimb": true,
-    "websUpperArm": false
+    "websUpperArm": false,
+    "crumbs": [40, 600],
+    "crossLimb": true
   },
-  "notes": "Joints read by eye from front/side renders of the GLB scaled to 1.812 m (tools/rook/joints.py); the rigged FBX's own weights and joints tore the jacket and pouches more than Blender heat weights on these joints. The scan's texture is near black, so lift 3.0 (linear gain) makes the jacket read as dark charcoal under the deck's lights without greying the face. crossLimb: the right hand rests on the thigh pouch in the source pose; without it the pouch top carried 10-25% of the wrist and tore off as a flap in walk, run and aim. armsIn 9 degrees (ROOK_ARMS_IN in actors.js) brings the clips' hanging arms in to this slimmer body; keep look.armsIn and ROOK_ARMS_IN equal."
+  "notes": "Build: python3 -I tools/rook/build.py <rook.glb> <heat weights.json> assets/people-rook.json tools/rook assets/people-man.json --config tools/rig/models/rook.json, then tools/blender/bake-ao.py assets/people-rook.json 0.45 16, then node tools/rook/check.cjs <three.min.js> assets/people-rook.json. Joints read by eye from front/side renders of the GLB scaled to 1.812 m (tools/rook/joints.py); weights are Blender heat weights on a welded copy (tools/rook/weights.py ... merge): the rigged FBX's own weights and joints tore the jacket and pouches more. crossLimb: the right hand rests on the thigh pouch in the source pose; without it the pouch top carried 10-25% of the wrist and tore off as a flap in walk, run and aim. websUpperArm false: the sleeves are fused to the jacket sides down to the elbows, and cutting those triangles opened see-through holes under the arms when they lift; kept, they stretch as a dark gusset. Only the hand-on-hip contacts are cut (8 triangles), and capHoles closes them, so the pack has fewer open edges (159) than the scan (162, hair cards and a belt loop). weld: 26.8k UV-seam copies -> 9.7k vertices. autoLevel replaces lift (kept only for calls without the config): the scan's median luminance is 0.13, so the jacket now reads as charcoal leather from behind in districts; maxGamma 1.15 and the soft knee in auto_level keep the face from bleaching (the p90 target is not reached on this body, on purpose). armsIn 9 degrees (ROOK_ARMS_IN in actors.js; keep equal) brings the clips' hanging arms in to this slimmer body: 0 looks ape-armed, 14 puts the hands into the hips. The pack's humanoid flag makes Rook shoulder long guns; its torso outline places gore marks."
 }

@@ -1,0 +1,19 @@
+{
+  "id": "wheavy",
+  "kind": "humanoid",
+  "source": "rigged",
+  "mesh": "Tripo FBX tripo_convert_4e280e0d (warden_enforcer, Mixamo skeleton, 65 bones, 9580 verts) with its .fbm texture folder; kept outside the repo",
+  "texture": "warden_enforcer_3d_model_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": true,
+  "lift": 1.8,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "capHoles": true,
+  "bigArms": true,
+  "pieces": true,
+  "look": { "scale": 1.22, "gun": "qg/AssaultRifle2_2", "hold": "hip", "enemy": "heavy" },
+  "notes": "WARDEN's heavy, a new enemy (heavy in ENEMIES). Built at the human height like every pack (the pack normalises to 1.8 m); the look's scale 1.22 makes it about 2.2 m, a head over Rook. Rigid for the plates. bigArms: the forearms and gauntlets are far thicker than the reach clean-up expects, so without it the elbow pads stay with the torso and the fist's lower half (the rig's left fingers point forward, not down) is handed to the thigh and floats behind it. pieces: two hip holsters Tripo weighted to the right upper arm, and the gauntlet ends the web cut left on the thigh, go to whichever side's reach holds most of them. capHoles closes the crotch and thigh openings. hold 'hip': shouldered like the soldier, its pads and gauntlets cover the helmet, so it carries the rifle low in the right hand and the left gauntlet swings free."
+}

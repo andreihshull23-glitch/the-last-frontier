@@ -1,0 +1,19 @@
+{
+  "id": "wsoldier",
+  "kind": "humanoid",
+  "source": "rigged",
+  "mesh": "Tripo FBX tripo_convert_f2a38cb0 (black_armored_soldier, Mixamo skeleton, 65 bones, 9760 verts) with its .fbm texture folder; kept outside the repo",
+  "texture": "black_armored_soldier_3d_model_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": true,
+  "lift": 1.8,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "capHoles": true,
+  "bigArms": true,
+  "pieces": true,
+  "look": { "scale": 1, "gun": "qg/AssaultRifle_1", "hold": "shoulder", "enemy": "trooper" },
+  "notes": "WARDEN's basic soldier; becomes the company trooper. A person in hard armour plates, so rigid weights (one bone per vertex): soft weights from Tripo blend the hanging hands into the thigh pouches and pull long spikes off the hips when the arm comes up. capHoles closes the openings the web cut leaves on the thighs and crotch where the hands and legs were fused. bigArms and pieces change nothing visible on this model but are kept on so every armoured humanoid builds the same way. Lift 1.8 as for TIN: the base colour is near black, and this reads as dark blue-grey plate with the white WARDEN chest mark. Shoulders a long gun like the man/woman families (SHOULDERS in actors.js)."
+}
