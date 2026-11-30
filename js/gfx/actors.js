@@ -27,6 +27,7 @@ const FAMILY = {
   man: HUMAN,
   rook: HUMAN,
   tin: HUMAN,
+  amos: HUMAN,
   wsoldier: HUMAN,
   wheavy: HUMAN,
   woman: HUMAN,
@@ -81,7 +82,7 @@ export const LOOKS = {
   keeper_clinic: { fam: 'man', model: 'Adventurer', tint: 'cloth_white' },
   keeper_telegraph: { fam: 'robot', model: 'George', tint: 'brass', scale: 0.85 },
   keeper_saloon: { fam: 'woman', model: 'Adventurer', tint: 'cloth_pink' },
-  keeper_stable: { fam: 'man', model: 'Spacesuit', tint: 'cloth_teal' },
+  keeper_stable: { fam: 'amos', model: 'Amos' },   // Amos Keel, the freight lift's operator (tools/rig/models/amos.json)
   clerk: { fam: 'man', model: 'Adventurer', tint: 'cloth_teal' },
   marshal: { fam: 'woman', model: 'Soldier', tint: 'cloth_rust' },
   rider: { fam: 'woman', model: 'Soldier', tint: 'cloth_violet' },
