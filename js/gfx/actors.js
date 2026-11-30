@@ -25,6 +25,7 @@ const FAMILY = {
   alien: { idle: 'Alien_Idle', walk: 'Walk', run: 'Walk', aim: ['Attack', 0.2], shoot: 'Attack', punch: 'Attack', death: 'Death', hand: null },
   cyber: MACHINE,
   man: HUMAN,
+  rook: HUMAN,
   woman: HUMAN,
   robot: {
     idle: 'Idle', walk: 'Walk', run: 'Run', aim: ['Shoot', 0.12], shoot: 'Shoot', runAim: 'Run_Holding', death: 'Death', hit: 'HitRecieve_1',
@@ -90,7 +91,7 @@ export const LOOKS = {
   towns7: { fam: 'woman', model: 'Adventurer', tint: 'cloth_rust' },
 };
 // One runner. The index is kept for old saves; everybody is Rook now.
-const DRIFTER_BODIES = [['man', 'Swat', null, null]];
+const DRIFTER_BODIES = [['rook', 'Rook', null, null]];
 export function drifterLook(index, gear = [], plugin = null) {
   const n = DRIFTER_BODIES.length;
   const i = ((index % n) + n) % n;

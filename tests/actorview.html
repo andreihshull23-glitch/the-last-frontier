@@ -34,6 +34,7 @@
   else if (which === 'plugins') list = (q.get('only') ? q.get('only').split(',') : ['nighteyes', 'steady', 'fleet', 'leather', 'scavenger', 'loader', 'coolhead', 'powder']).map((id) => [id, drifterLook(0, [], id), { player: true, gun: 'qg/Revolver_1' }]);
   else if (which === 'guns') list = ['qg/Revolver_1', 'qg/Shotgun_4', 'qg/Shotgun_SawedOff', 'qg/SubmachineGun_1', 'qg/SniperRifle_5', 'gun/blaster-d', 'gun/blaster-f', 'gun/blaster-h', 'gun/blaster-e'].map((g) => [g, drifterLook(0, []), { player: true, gun: g }]);
   else if (which === 'all') { const fam = q.get('fam'); list = Object.keys(assets.people.get(fam).json.models).map((m) => [fam + ' / ' + m.replace(/_/g, ' '), { fam, model: m }, {}]); }
+  else if (which === 'rook') list = ['idle', 'aim', 'walk', 'run', 'shoot', 'melee', 'dead'].map((pose, i) => [pose, drifterLook(0, []), { player: true, gun: i % 2 ? 'qg/Shotgun_4' : 'qg/Revolver_1', pose }]);
   else if (which === 'robots') list = ['guard','scout','foreman'].map((k) => [k, { ...LOOKS[k], gun: null, scale: 1 }, {}]);
   else if (which === 'hollow') list = ['walker', 'husk', 'mite', 'seer', 'gazer'].map((k) => [k, LOOKS[k], {}]);
   else if (which === 'enemies') list = ['bandit', 'gunman', 'dynamiter', 'brute', 'bounty', 'walker', 'husk', 'trooper', 'guard', 'scout', 'enforcer', 'crusher', 'overseer', 'turret', 'foreman', 'warden', 'deputy'].map((k) => [k, LOOKS[k], {}]);
@@ -47,7 +48,7 @@
     const x = (i % cols) * cell, z = Math.floor(i / cols) * 3.2;
     actors.place(a, x, z, Math.PI / 2 + (+(q.get('turn') || 0)));
     scene.add(a.root);
-    const mode = q.get('pose') || 'aim';
+    const mode = o.pose || q.get('pose') || 'aim';
     if (mode === 'dead') a.dead = true;
     if (mode === 'melee') a.meleeT = 0.2;
     if (mode === 'shoot') a.shootT = 0;

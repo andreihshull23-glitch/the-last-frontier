@@ -83,7 +83,7 @@ export function createAssets() {
 
   async function load(base = 'assets/', onProgress = () => {}) {
     let done = 0;
-    const families = ['man', 'woman', 'robot', 'cyber', 'alien'];
+    const families = ['man', 'woman', 'robot', 'cyber', 'alien', 'rook'];
     // Packs that are baked but that no level uses yet are not downloaded.
     const NOT_YET = ['chr', 'spacemod'];
     const packIds = [...ASSET_PACKS.filter((p) => !NOT_YET.includes(p)), 'qg']; // the old mini figures are no longer drawn
@@ -106,6 +106,8 @@ export function createAssets() {
       done++;
       onProgress(done / totalFiles);
     }));
+    // a pack can borrow another family's clips (Rook moves on the human rig's animations)
+    for (const p of people.values()) if (!p.json.clips && p.json.clipsFrom) p.json.clips = people.get(p.json.clipsFrom).json.clips;
     await Promise.all(packIds.map(async (id) => {
       const res = await fetch(base + id + '.json');
       if (!res.ok) throw new Error('Could not load ' + id + ' (' + res.status + ')');
