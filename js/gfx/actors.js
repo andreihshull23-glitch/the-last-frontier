@@ -74,7 +74,7 @@ export const LOOKS = {
   husk: { fam: 'woman', model: 'Adventurer', tint: 'husk_dead', scale: 0.86 },
   // Mercy Deck
   // TIN: a small rebuilt security unit, about 1.2 m, lopsided and a little wonky; the grunt is the same frame, still Meridian's
-  deputy: { fam: 'tin', model: 'Tin', gun: 'gun/blaster-n', scale: 0.7, tint: 'tin', wonky: 1, stride: 0.8, legIK: true, slump: { drop: 0.24, nod: 0.5, lean: 0.22 }, grip: [1.3, 0.1, -0.01], eyes: { c: 0x52e8ff, r: 0.045, at: [[-0.125, 1.408, 0.365]] } },
+  deputy: { fam: 'tin', model: 'Tin', gun: 'gun/blaster-n', scale: 0.7, wonky: 1, stride: 0.8, legIK: true, slump: { drop: 0.24, nod: 0.5, lean: 0.22 }, grip: [1.3, 0.1, -0.01], eyes: { c: 0x52e8ff, r: 0.045, at: [[-0.125, 1.408, 0.365]] } },
   grunt: { fam: 'tin', model: 'Tin', gun: 'gun/blaster-c', scale: 0.8, tint: 'grunt', wonky: 0.4, stride: 0.8, legIK: true, fall: 0.26, grip: [1.3, 0.1, -0.01], eyes: { c: 0xff2a1a, r: 0.045, at: [[-0.125, 1.408, 0.365], [0.07, 1.398, 0.365, 0.8]] } },
   keeper_store: { fam: 'woman', model: 'Adventurer', tint: 'cloth_blue' },
   keeper_gunsmith: { fam: 'woman', model: 'SciFi', tint: 'cloth_rust' },
@@ -117,7 +117,6 @@ function registerCharacterTints(assets) {
   // TIN's frame ships near-black gunmetal, all grey: plates and works part by lightness alone.
   // TIN wears the deck's salvage paint, a worn ochre over warm dark works, and reads against blue and magenta neon;
   // the grunt keeps Meridian's cold grey-blue over near-black, with a red eye (look.eyes) to say which is which.
-  R('tin', remap([{ lit: [0.17, 1], h: 0.095, s: 0.34, lMul: 1.22 }, { lit: [0, 0.17], h: 0.07, s: 0.1, lMul: 1.0 }]));
   R('grunt', remap([{ lit: [0.17, 1], h: 0.6, s: 0.15, lMul: 0.88 }, { lit: [0, 0.17], h: 0.62, s: 0.1, lMul: 0.7 }]));
   R('brass', remap([{ sat: [0.15, 1], hue: [0.25, 0.55], h: 0.1, s: 0.55, lMul: 0.95 }]));
   // clothes only: greens and blues are cloth on these models, while skin, leather and hair sit in the oranges
