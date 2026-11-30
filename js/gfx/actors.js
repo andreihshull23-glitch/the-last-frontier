@@ -152,6 +152,15 @@ function registerCharacterTints(assets) {
   R('ghost', chain(remap([{ sat: [0, 1], h: 0.54, s: 0.45, lMul: 1.2 }]), multiply(0.8, 1, 1.1)));
 }
 
+// ---- sizes -----------------------------------------------------------------
+let restBoundsOf = null;   // set by createActors: the rest-pose extent of a pack model
+/** How tall a look stands, in metres: the pack model's rest-pose height times look.scale, hover included. */
+export function lookHeight(look) {
+  if (!look) return 1.8;
+  const s = look.scale || 1, b = restBoundsOf?.(look);
+  return (b ? b.h : 1.8) * s + (look.hover || 0) * s;
+}
+
 // ---- the factory -----------------------------------------------------------
 export function createActors(assets) {
   const THREE = T();
@@ -182,6 +191,34 @@ export function createActors(assets) {
     restCache.set(fam, out);
     return out;
   }
+  /**
+   * The rest pose's extent in the figure's own (unscaled) space, and its height in metres at look.scale 1.
+   * Gives lookHeight() its numbers and every figure a bounding sphere for frustum culling.
+   */
+  const boundsCache = new Map();
+  function restBounds(look) {
+    const key = look.fam + '/' + look.model;
+    if (boundsCache.has(key)) return boundsCache.get(key);
+    const pk = assets.people.get(look.fam), m = pk?.json.models[look.model];
+    if (!m) return null;
+    const M = restMatrices(look), p = new THREE.Vector3(), q = new THREE.Vector3();
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < m.vc; i += 2) {
+      const o = (m.vo + i) * 3, w = pk.skin[o + 2] / 255;
+      p.set(pk.pos[o] / m.q, pk.pos[o + 1] / m.q, pk.pos[o + 2] / m.q);
+      q.copy(p).applyMatrix4(M[pk.skin[o + 1]]).multiplyScalar(1 - w);
+      p.applyMatrix4(M[pk.skin[o]]).multiplyScalar(w).add(q);
+      for (let k = 0; k < 3; k++) { const v = p.getComponent(k); if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
+    }
+    const hm = hi[1] - m.base;   // the feet stand at m.base
+    const half = Math.hypot(hi[0] - lo[0], hi[2] - lo[2]) / 2;
+    // centred low and wide enough for a figure lying flat after its death clip, or lunging, or rolling
+    const sphere = new THREE.Sphere(new THREE.Vector3((lo[0] + hi[0]) / 2, m.base + hm * 0.4, (lo[2] + hi[2]) / 2), 1.15 * Math.max(hm, half));
+    const b = { h: hm * m.scale, sphere };
+    boundsCache.set(key, b);
+    return b;
+  }
+  restBoundsOf = restBounds;
 
   function buildGeometry(look, ghost) {
     const pk = assets.people.get(look.fam);
@@ -336,9 +373,10 @@ export function createActors(assets) {
       : assets.makeMaterial({ skinning: true }, true);
     const mesh = new THREE.SkinnedMesh(geometryFor(look, opts.ghost), material);
     mesh.castShadow = !opts.ghost;
-    mesh.frustumCulled = false;
+    cullable(mesh, look);
     inner.add(mesh);
     mesh.bind(new THREE.Skeleton(bones, rig.map((b) => new THREE.Matrix4().fromArray(b.inv))), new THREE.Matrix4());
+    if (opts.ghost) depthPrepass(mesh, look);
     const rest = new Float32Array(rig.length * 7);
     rig.forEach((b, i) => { rest.set(b.t, i * 7); rest.set(b.r, i * 7 + 3); });
     const clips = clipsOf(look);
@@ -381,6 +419,52 @@ export function createActors(assets) {
     if (look.eyes && !opts.ghost) addEyes(a, look.eyes);
     if (look.gun) setGun(a, look.gun);
     return a;
+  }
+
+  /**
+   * Let three.js cull a skinned figure. The sphere is in the figure's own space (the mesh sits at the
+   * inner group's origin, so it follows the root), from the rest pose and wide enough for any clip.
+   */
+  function cullable(mesh, look) {
+    const b = restBounds(look);
+    if (!b) { mesh.frustumCulled = false; return; }
+    mesh.geometry.boundingSphere = b.sphere;
+    mesh.frustumCulled = true;
+  }
+  /**
+   * A see-through figure drawn as one body: a depth-only copy (same geometry and skeleton) goes first,
+   * so the translucent pass only keeps the nearest surface and never shows the limbs and inner layers.
+   */
+  let depthOnly = null;
+  function depthPrepass(mesh, look) {
+    depthOnly = depthOnly || new THREE.MeshBasicMaterial({ skinning: true, colorWrite: false, transparent: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
+    const d = new THREE.SkinnedMesh(mesh.geometry, depthOnly);
+    cullable(d, look);
+    d.renderOrder = 7;          // after the ordinary see-through things (rain is 6) ...
+    mesh.renderOrder = 8;       // ... and just before the ghost's colour
+    mesh.parent.add(d);
+    d.bind(mesh.skeleton, mesh.bindMatrix);
+    mesh.userData.depth = d;
+  }
+
+  /** Where shots leave a figure, in world metres: the front of its gun, else its hand, else null. */
+  const muzzleAt = new Map();
+  function muzzle(a, out = new THREE.Vector3()) {
+    if (a.gun && a.gunKind) {
+      let p = muzzleAt.get(a.gunKind);
+      if (!p) {
+        const g = a.gun.geometry;
+        if (!g.boundingBox) g.computeBoundingBox();
+        const b = g.boundingBox;
+        // the barrel runs along the top of the box; blasters are turned round in the hand (setGun), so their front is -z
+        p = new THREE.Vector3((b.min.x + b.max.x) / 2, b.min.y + (b.max.y - b.min.y) * 0.72, a.gunKind.startsWith('gun/') ? b.min.z : b.max.z);
+        muzzleAt.set(a.gunKind, p);
+      }
+      a.gun.updateWorldMatrix(true, false);
+      return out.copy(p).applyMatrix4(a.gun.matrixWorld);
+    }
+    if (a.hand) { a.hand.updateWorldMatrix(true, false); return out.setFromMatrixPosition(a.hand.matrixWorld); }
+    return null;
   }
 
   // Guns held in one hand. Everything longer is shouldered and steadied with the left hand.
@@ -630,6 +714,8 @@ export function createActors(assets) {
    */
   function update(a, dt, st) {
     a.speed += ((st.speed || 0) - a.speed) * Math.min(1, dt * 10);
+    // the clips' strides are for scale 1 (and the lending rig's legs, look.stride): a smaller figure steps faster for the same speed
+    const v = a.speed / (a.scale * (a.stride ? a.stride[0] : 1));
     a.shootT += dt; a.meleeT += dt;
     let part = 'idle', loop = true, rate = 1, time = null;
     if (a.dead && a.look.slump) { part = 'idle'; a.deadT += dt; }   // a machine knocked offline slumps where it stands (see slump)
@@ -641,17 +727,17 @@ export function createActors(assets) {
     } else if (a.meleeT < (clipOf(a, 'punch')?.clip.dur ?? 0) * 0.8) { part = 'punch'; loop = false; time = a.meleeT * 1.3; }
     else if (st.sit && a.map.sit) { part = 'sit'; }
     else if (st.armed || st.reach) {
-      if (a.speed > 0.7) {
+      if (v > 0.7) {
         part = a.map.runAim ? 'runAim' : 'run';
         if (st.moveAngle !== undefined && a.map.left) {
           let d = (st.moveAngle - st.facing) % (Math.PI * 2);
           if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2;
           if (Math.abs(d) > 2.3) part = 'back'; else if (d > 0.9) part = 'right'; else if (d < -0.9) part = 'left';
         }
-        rate = Math.max(0.5, a.speed / 4.6);
+        rate = Math.max(0.5, v / 4.6);
       } else part = st.reach && !a.gun ? 'idle' : 'aim';
-    } else if (a.speed > 3.6) { part = 'run'; rate = Math.max(0.6, a.speed / 5.2); }
-    else if (a.speed > 0.4) { part = 'walk'; rate = Math.max(0.6, a.speed / 1.7); }
+    } else if (v > 3.6) { part = 'run'; rate = Math.max(0.6, v / 5.2); }
+    else if (v > 0.4) { part = 'walk'; rate = Math.max(0.6, v / 1.7); }
     if (a.oneT > 0 && !a.oneShot) a.oneT = 0;
     a.partT = (a.partT ?? 1) + dt;
     const urgent = part === 'death' || part === 'roll' || part === 'hit' || part === 'punch' || part === 'interact' || a.part === 'roll' || a.part === 'punch';
@@ -830,5 +916,5 @@ export function createActors(assets) {
     a.material.dispose();
     if (a.root.parent) a.root.parent.remove(a.root);
   }
-  return { make, update, place, setGun, dispose };
+  return { make, update, place, setGun, dispose, muzzle };
 }

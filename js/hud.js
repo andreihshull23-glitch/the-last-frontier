@@ -2,6 +2,7 @@
 // vitals, weapons, markers over things in the world, prompts and toasts.
 import { TILE as TS, PX, MACRO, ENEMIES, GUNS, GUN_ORDER, ITEMS, SOLID, ROCK, WATER, INDOOR, GROUND, RELICS, ELITES, SYNERGIES, WARDEN, OVERRIDE, OVERCLOCK, SYSTEMS, TOWER } from './content.js';
 import { edgeBlood } from './gfx/gore.js';
+import { LOOKS, lookHeight } from './gfx/actors.js';
 import { PLAYER, CLOCK, clockTime, nightFactor, objectiveList, objectiveDone, unsecuredValue, focusPrompt, bossState, currentGun, angleDiff, overridePreview, cargoCap, cargoLoad, towerState, towerCard, infraStatus, sysDef, secretLocked } from './sim.js';
 
 export const FONT_DISPLAY = '"Jersey 15", "Arial Narrow", "Helvetica Neue", sans-serif';
@@ -271,7 +272,7 @@ function drawWorldOverlays(r, ctx, sim, dt, b, ui) {
     const dist = Math.hypot(e.x - p.x, e.y - p.y) * U;
     const visible = Boolean(e.spotted);
     if (!visible && !(mark?.kind === '!' && dist < 26)) continue;
-    const tall = 2.05 * (e.r > 14 ? 1.5 : 1);
+    const tall = lookHeight(LOOKS[def.look] || LOOKS.bandit) + 0.25;   // just over the head
     const q = r.project(e.x * U, tall, e.y * U);
     if (!q.front) continue;
     const suspicious = e.suspicion > 0.05 && e.suspicion < 1 && e.state !== 'engage' && e.state !== 'dormant';
@@ -318,7 +319,7 @@ function drawWorldOverlays(r, ctx, sim, dt, b, ui) {
       const d = Math.hypot(n.x - p.x, n.y - p.y) * U;
       const giver = ui.town?.giver === n.role;
       if (d > 11 && !giver) continue;
-      const q = r.project(n.x * U, 2.2, n.y * U);
+      const q = r.project(n.x * U, lookHeight(LOOKS[n.look] || LOOKS.townsman) + 0.4, n.y * U);
       if (!q.front) continue;
       if (d <= 11) {
         ctx.globalAlpha = clamp((11 - d) / 3, 0, 1);

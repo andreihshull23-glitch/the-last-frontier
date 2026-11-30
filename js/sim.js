@@ -2419,7 +2419,9 @@ function updateBombs(sim, dt) {
 // ------------------------------------------------------------------ Deputy Tin
 // A rebuilt company machine that follows the drifter and shoots at whatever is fighting them.
 // Enemies ignore it; stray bullets and blasts can knock it offline for a while.
-export const BUDDY = { hp: 60, speed: 300, range: 520, damage: 7, cooldown: 0.85, offline: 14, follow: 70 };
+// speed: 7.2 m/s, past Rook's walk (5.5) and a little under the sprint (8), which TIN makes up at 1.5x once 10 m
+// behind; a 1.2 m machine at the old 9.4 m/s had to blur its legs to look as if it was walking
+export const BUDDY = { hp: 60, speed: 230, range: 520, damage: 7, cooldown: 0.85, offline: 14, follow: 70 };
 function updateBuddy(sim, dt) {
   const s = sim.state, b = s.buddy, p = s.player;
   if (!b) return;

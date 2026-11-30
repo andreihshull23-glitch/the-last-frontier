@@ -5,7 +5,7 @@ import { TILE as TS, PX, ENEMIES, WEAPONS, GUNS, RELICS, JUMP, SOLID, OPAQUE, BL
 import { castRay, isVisible, visionRadius, nightFactor, darkness, clockTime, CLOCK, PLAYER, haunted, focusPrompt, infraStatus, inBlackout, towerValue, extractTime } from '../sim.js';
 import { TOWER } from '../content.js';
 import { buildWorld } from './world.js';
-import { createActors, LOOKS, drifterLook } from './actors.js';
+import { createActors, LOOKS, drifterLook, lookHeight } from './actors.js';
 import { Merger } from './assets.js';
 import { registerTints } from './tints.js';
 import { createPost } from './post.js';
@@ -324,11 +324,13 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
   const tracers = boltMesh(0.9);    // the glow
   const cores = boltMesh(1.0);      // the core
   const decalMat = new THREE.MeshBasicMaterial({ color: col('#3a120d'), transparent: true, opacity: 0.55, depthWrite: false });
+  const echoGunMat = assets.makeMaterial({ transparent: true, opacity: 0.42, depthWrite: false, emissive: new THREE.Color(0.1, 0.3, 0.45) });
 
   // ---------------------------------------------------------------- world
   function disposeWorld() {
     const W = r.world;
     if (!W) return;
+    boltFx.clear();
     scene.remove(W.group);
     W.built.dispose();
     for (const a of W.actors.values()) actors.dispose(a);
@@ -615,7 +617,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         const len = castRay(sim, e.x, e.y, Math.cos(e.atk.angle), Math.sin(e.atk.angle), charge ? 260 : w.range, BLOCKS_SHOT) * U;
         t.group.rotation.y = -e.atk.angle;
         const thick = charge ? 0.7 : locked ? 0.05 : 0.025;
-        t.mesh.position.y = charge ? 0.06 : GUN_Y * (ENEMIES[e.kind].boss ? 1.5 : 1);
+        const ma = charge ? null : r.world.actors.get(e.id);
+        t.mesh.position.y = charge ? 0.06 : ma && ma.gun ? actors.muzzle(ma, muzzleV).y : lookHeight(LOOKS[ENEMIES[e.kind].look] || LOOKS.bandit) * 0.6;
         t.mesh.scale.set(Math.max(0.1, len), charge ? 0.02 : thick, thick);
         t.mesh.material.opacity = charge ? 0.2 + prog * 0.4 : locked ? 0.95 : 0.3 + prog * 0.4;
       }
@@ -798,7 +801,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       const t = (-b2 - Math.sqrt(disc)) / a;
       if (t <= 0 || t >= best) continue;
       const y = O.y + D.y * t;
-      if (y >= 0 && y <= 1.9 * (LOOKS[ENEMIES[e.kind].look]?.scale || 1)) best = t;
+      if (y >= 0 && y <= lookHeight(LOOKS[ENEMIES[e.kind].look] || LOOKS.bandit) * 1.04) best = t;
     }
     return best;
   }
@@ -926,6 +929,14 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     if (r.floaters.length > 40) r.floaters.shift();
   }
   const actorOf = (id) => r.world?.actors.get(id);
+  // Where a shot visibly leaves its shooter: the front of the gun in the figure's hands. Falls back to the
+  // sim's point at gun height when the figure has not been drawn yet.
+  const muzzleV = new THREE.Vector3();
+  function muzzleOf(a, X, Z, angle, ahead = 0) {
+    const m = a && a.root.visible ? actors.muzzle(a, muzzleV) : null;
+    return m || muzzleV.set(X + Math.cos(angle) * ahead, GUN_Y, Z + Math.sin(angle) * ahead);
+  }
+  r.muzzleOf = (a) => (a ? actors.muzzle(a, new THREE.Vector3()) : null);
 
   r.consume = (events, sim) => {
     const W = r.world;
@@ -939,31 +950,33 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
           const heavy = e.heavy ? 2 : e.kind === 'longrifle' ? 2.4 : e.kind === 'shotgun' ? 1.8 : e.kind === 'rifle' ? 1.4 : e.kind === 'smg' ? 0.55 : e.kind === 'pulse' ? 0.45 : 1;
           r.kick = Math.min(1.9, heavy);
           r.shake = Math.max(r.shake, 2.4 * heavy);
-          flashAt(X, GUN_Y, Z, 3.5 * heavy, bolt || undefined);
+          const M = muzzleOf(W.player, X, Z, e.angle), MX = M.x, MY = M.y, MZ = M.z;
+          flashAt(MX, MY, MZ, 3.5 * heavy, bolt || undefined);
           if (W.player) W.player.kickK = Math.min(2, 0.6 + heavy * 0.6);
           if (bolt) {
             // muzzle flash: a white-hot core, a coloured bloom, and a few sparks spat forward
-            emit(sparks, { x: X, y: GUN_Y, z: Z, life: 0.05, size: 0.35 * Math.max(1, heavy), color: '#ffffff' });
-            emit(sparks, { x: X, y: GUN_Y, z: Z, life: 0.08, size: 0.75 * Math.max(1, heavy), color: bolt });
-            for (let i = 0; i < 4 + 2 * heavy; i++) { const a = e.angle + (Math.random() - 0.5) * 0.5, sp = 5 + Math.random() * 6; emit(sparks, { x: X, y: GUN_Y, z: Z, vx: Math.cos(a) * sp, vy: (Math.random() - 0.3) * 1.5, vz: Math.sin(a) * sp, life: 0.07 + Math.random() * 0.06, size: 0.05, color: bolt, drag: 8 }); }
+            emit(sparks, { x: MX, y: MY, z: MZ, life: 0.05, size: 0.35 * Math.max(1, heavy), color: '#ffffff' });
+            emit(sparks, { x: MX, y: MY, z: MZ, life: 0.08, size: 0.75 * Math.max(1, heavy), color: bolt });
+            for (let i = 0; i < 4 + 2 * heavy; i++) { const a = e.angle + (Math.random() - 0.5) * 0.5, sp = 5 + Math.random() * 6; emit(sparks, { x: MX, y: MY, z: MZ, vx: Math.cos(a) * sp, vy: (Math.random() - 0.3) * 1.5, vz: Math.sin(a) * sp, life: 0.07 + Math.random() * 0.06, size: 0.05, color: bolt, drag: 8 }); }
             if (W.player) W.player.shootT = 0;
             break;
           }
           for (let i = 0; i < 8 * heavy; i++) {
             const a = e.angle + (Math.random() - 0.5) * (e.kind === 'shotgun' ? 1.1 : 0.7);
             const sp = 4 + Math.random() * 7;
-            emit(sparks, { x: X, y: GUN_Y, z: Z, vx: Math.cos(a) * sp, vy: (Math.random() - 0.3) * 2, vz: Math.sin(a) * sp, life: 0.1 + Math.random() * 0.08, size: 0.07, color: '#ffe3a0', drag: 6 });
+            emit(sparks, { x: MX, y: MY, z: MZ, vx: Math.cos(a) * sp, vy: (Math.random() - 0.3) * 2, vz: Math.sin(a) * sp, life: 0.1 + Math.random() * 0.08, size: 0.07, color: '#ffe3a0', drag: 6 });
           }
-          emit(sparks, { x: X, y: GUN_Y, z: Z, life: 0.06, size: 0.6 * heavy, color: '#fff3c4' });
-          emit(dust, { x: X, y: GUN_Y, z: Z, vx: Math.cos(e.angle) * 1.5, vy: 0.4, vz: Math.sin(e.angle) * 1.5, life: 0.7, size: 0.35, grow: 2, a: 0.3, color: '#b8a898', drag: 2 });
+          emit(sparks, { x: MX, y: MY, z: MZ, life: 0.06, size: 0.6 * heavy, color: '#fff3c4' });
+          emit(dust, { x: MX, y: MY, z: MZ, vx: Math.cos(e.angle) * 1.5, vy: 0.4, vz: Math.sin(e.angle) * 1.5, life: 0.7, size: 0.35, grow: 2, a: 0.3, color: '#b8a898', drag: 2 });
           if (W.player) W.player.shootT = 0;
           break;
         }
         case 'enemy_shot': {
           const a = actorOf(e.id);
           if (a) a.shootT = 0;
-          flashAt(X + Math.cos(e.angle) * 0.6, GUN_Y, Z + Math.sin(e.angle) * 0.6, 3, '#ffc27a');
-          emit(sparks, { x: X + Math.cos(e.angle) * 0.6, y: GUN_Y, z: Z + Math.sin(e.angle) * 0.6, life: 0.06, size: e.weapon === 'shotgun' ? 0.8 : 0.5, color: '#ffd29a' });
+          const M = muzzleOf(a, X, Z, e.angle, 0.6);
+          flashAt(M.x, M.y, M.z, 3, '#ffc27a');
+          emit(sparks, { x: M.x, y: M.y, z: M.z, life: 0.06, size: e.weapon === 'shotgun' ? 0.8 : 0.5, color: '#ffd29a' });
           if (isVisible(sim, e.x, e.y)) r.shake = Math.max(r.shake, 1);
           break;
         }
@@ -988,11 +1001,22 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         case 'room_cleared': r.shake = Math.max(r.shake, 2); break;
         case 'jump': emit(dust, { x: X, y: 0.1, z: Z, vx: 0, vy: 0.5, vz: 0, life: 0.5, size: 0.4, grow: 2, a: 0.3, color: '#b8a898', drag: 2 }); break;
         case 'land': for (let i = 0; i < 5; i++) emit(dust, { x: X, y: 0.1, z: Z, vx: (Math.random() - 0.5) * 2, vy: 0.4, vz: (Math.random() - 0.5) * 2, life: 0.5, size: 0.35, grow: 2, a: 0.3, color: '#b8a898', drag: 2 }); break;
-        case 'buddy_shot': { const a = r.world?.buddy; if (a) a.shootT = 0; break; }
-        case 'echo_shot':
-          flashAt(X, GUN_Y, Z, 2, '#9fe8ff');
-          emit(sparks, { x: X, y: GUN_Y, z: Z, life: 0.08, size: 0.5, color: '#9fe8ff' });
+        case 'buddy_shot': {
+          // TIN's shots, or a turned machine's: a small cyan flash at the gun
+          const a = e.ally ? actorOf(e.ally) : W.buddy;
+          if (a) a.shootT = 0;
+          const M = muzzleOf(a, X, Z, e.angle, 0.4);
+          flashAt(M.x, M.y, M.z, 1.6, '#8fe6ff', 0.05);
+          emit(sparks, { x: M.x, y: M.y, z: M.z, life: 0.06, size: 0.4, color: '#bff4ff' });
           break;
+        }
+        case 'echo_shot': {
+          const M = muzzleOf(W.echo, X, Z, e.angle);
+          flashAt(M.x, M.y, M.z, 2, '#9fe8ff');
+          emit(sparks, { x: M.x, y: M.y, z: M.z, life: 0.08, size: 0.5, color: '#9fe8ff' });
+          if (W.echo) W.echo.shootT = 0;
+          break;
+        }
         case 'impact':
           // a bolt hitting a wall: a flash, a spray of sparks bouncing back off it
           emit(sparks, { x: X, y: GUN_Y, z: Z, life: 0.06, size: 0.45, color: '#fff2d8' });
@@ -1324,8 +1348,10 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         a.root.add(a.eliteRing);
         if (e.elite === 'shielded') {
           a.bubble = new THREE.Mesh(G.sphere, basic(c, { opacity: 0.18, blending: THREE.AdditiveBlending }));
-          a.bubble.scale.set(e.r * U * 2.2, e.r * U * 3.6, e.r * U * 2.2);
-          a.bubble.position.y = e.r * U * 2.6;
+          // sized to the body: from the shins to just over the head, at least as wide as the footprint
+          const h = lookHeight(LOOKS[def.look] || LOOKS.bandit), w = Math.max(e.r * U * 2.2, h * 0.36);
+          a.bubble.scale.set(w, h * 0.62, w);
+          a.bubble.position.y = h * 0.5;
           a.root.add(a.bubble);
         }
       }
@@ -1336,7 +1362,19 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         a.material.emissive.setRGB(0.05, 0.35 + Math.sin(r.time * 10) * 0.1, 0.45);
         if (Math.random() < 0.3) emit(sparks, { x: e.x * U + (Math.random() - 0.5) * 0.5, y: 0.4 + Math.random() * 1.6, z: e.y * U + (Math.random() - 0.5) * 0.5, vy: 1.2, life: 0.35, size: 0.07, color: '#3fe0ff' });
       } else if (a.hackRing?.visible) { a.hackRing.visible = false; a.material.emissive.setRGB(0, 0, 0); }
-      if (Boolean(e.offline) !== Boolean(a.dark)) { a.dark = Boolean(e.offline); if (a.dark) a.material.color.setRGB(0.35, 0.35, 0.4); else a.material.color.setRGB(1, 1, 1); }
+      if (Boolean(e.offline) !== Boolean(a.dark)) {
+        // offline: cooled toward grey-blue rather than darkened (the realistic bodies are dark already), with a
+        // faint blue glow that stutters now and then like a dying power cell
+        a.dark = Boolean(e.offline);
+        a.material.color.setRGB(...(a.dark ? [0.78, 0.82, 0.92] : [1, 1, 1]));
+        if (!a.dark && !(e.hackT > 0)) a.material.emissive.setRGB(0, 0, 0);
+      }
+      if (a.dark && !(a.flash > 0) && !(e.hackT > 0)) {
+        a.stutter = (a.stutter ?? 0) - dt;
+        if (a.stutter < -0.08) a.stutter = 0.6 + Math.random() * 2.4;
+        const k = a.stutter < 0 ? 2.6 : 1 + Math.sin(r.time * 1.7 + e.id) * 0.15;
+        a.material.emissive.setRGB(0.045 * k, 0.06 * k, 0.1 * k);
+      }
       if (a.eliteRing) {
         a.eliteRing.position.y = 0.05;
         a.eliteRing.material.opacity = 0.6 + Math.sin(r.time * 6 + e.id) * 0.25;
@@ -1370,16 +1408,54 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       if (!a.dead) a.deadT = 0;
       a.face = turn(a.face, B.facing, dt * 12);
       actors.place(a, B.x * U, B.y * U, a.face);
-      actors.update(a, dt, { speed: B.moving ? 4.5 : 0, armed: s.mode !== 'town' });
+      const v = simSpeed(a, s, B.x, B.y);
+      actors.update(a, dt, { speed: B.moving || v > 0.3 ? v : 0, armed: s.mode !== 'town', facing: a.face, moveAngle: a.mvA });
     }
     // the echo
     const E = s.echo;
     if (E.visible) {
-      if (!W.echo) { W.echo = actors.make(drifterLook(s.config.character.look ?? 0, []), { ghost: true }); actors.setGun(W.echo, 'qg/Revolver_1'); W.group.add(W.echo.root); }
-      W.echo.root.visible = true;
-      actors.place(W.echo, E.x * U, E.y * U, E.a);
-      actors.update(W.echo, dt, { speed: E.dev?.hold ? 0 : 2, armed: true });
+      if (!W.echo) { W.echo = actors.make(drifterLook(s.config.character.look ?? 0, []), { ghost: true }); W.group.add(W.echo.root); }
+      const a = W.echo;
+      // it carries what Rook carries, see-through like the rest of it
+      actors.setGun(a, GUNS[p.gun]?.gunModel || 'qg/Revolver_1');
+      if (a.gun && a.gun.material !== echoGunMat) { a.gun.material = echoGunMat; a.gun.castShadow = false; a.gun.renderOrder = 8; }
+      a.root.visible = true;
+      actors.place(a, E.x * U, E.y * U, E.a);
+      const v = simSpeed(a, s, E.x, E.y);
+      actors.update(a, dt, { speed: E.dev?.hold ? 0 : v, armed: true, facing: E.a, moveAngle: a.mvA });
     } else if (W.echo) W.echo.root.visible = false;
+  }
+
+  /**
+   * How fast something the sim moves without a velocity (TIN, the echo) is going, in m/s: the distance it
+   * covered over the sim time that passed, smoothed. A jump of more than 3 m is a teleport, not a stride.
+   */
+  function simSpeed(a, s, x, y) {
+    if (a.mT === undefined || s.t < a.mT) { a.mT = s.t; a.mx = x; a.my = y; a.mv = 0; return 0; }
+    const dt = s.t - a.mT;
+    if (dt <= 0) return a.mv;
+    const d = Math.hypot(x - a.mx, y - a.my) * U;
+    if (d > 0.01) a.mvA = Math.atan2(y - a.my, x - a.mx);
+    a.mT = s.t; a.mx = x; a.my = y;
+    if (d > 3) return a.mv;
+    a.mv += (Math.min(16, d / dt) - a.mv) * Math.min(1, dt * 12);
+    return a.mv;
+  }
+
+  /** Only figures within 25 m of the camera cast shadows: a skinned body is skinned again for the shadow map. */
+  const SHADOW_NEAR = 25 * 25;
+  function actorShadows() {
+    const W = r.world, c = camera.position;
+    const set = (a) => {
+      const near = a.root.position.distanceToSquared(c) < SHADOW_NEAR;
+      if (a.mesh.castShadow === near) return;
+      a.mesh.castShadow = near;
+      if (a.gun) a.gun.castShadow = near;
+    };
+    for (const a of W.actors.values()) set(a);
+    for (const a of W.npcs.values()) set(a);
+    for (const k of W.corpses) set(k.a);
+    if (W.buddy) set(W.buddy);
   }
 
   function syncNpcs(sim, dt) {
@@ -1417,18 +1493,61 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     if (!boltRgb.has(hex)) { const c = col(hex); boltRgb.set(hex, [c.r, c.g, c.b]); }
     return boltRgb.get(hex);
   }
+  /**
+   * Bolts leave the gun, not the sim's point: each new bolt remembers how far its shooter's muzzle sits from
+   * the sim's line (sideways and in height), and that offset fades out over its first few metres.
+   */
+  const boltFx = new Map(), xAxis = new THREE.Vector3(1, 0, 0), bHead = new THREE.Vector3(), bTail = new THREE.Vector3();
+  const BLEND = 5;   // metres of flight over which a bolt joins the sim's line
+  function shooterOf(b, s) {
+    const W = r.world;
+    if (b.owner === 'echo') return W.echo;
+    if (b.owner === 'enemy') return b.src?.id !== undefined ? W.actors.get(b.src.id) : null;
+    if (b.kind !== 'buddy') return W.player;
+    // TIN, or a machine turned to Rook's side: whichever figure is nearest the bolt
+    let best = null, bd = 4;
+    const x = b.x * U, z = b.y * U;
+    for (const a of [W.buddy, ...W.actors.values()]) {
+      if (!a) continue;
+      const d = Math.hypot(a.root.position.x - x, a.root.position.z - z);
+      if (d < bd) { bd = d; best = a; }
+    }
+    return best;
+  }
+  function boltStart(b, s) {
+    const a = shooterOf(b, s);
+    const m = a && a.root.visible ? actors.muzzle(a, muzzleV) : null;
+    const sp = Math.hypot(b.vx, b.vy);
+    if (!m || sp < 1) return null;
+    const dx = b.vx / sp, dz = b.vy / sp, hx = b.x * U, hz = b.y * U;
+    // the point on the sim's line level with the muzzle
+    const t = (m.x - hx) * dx + (m.z - hz) * dz;
+    const sx = hx + dx * t, sz = hz + dz * t;
+    if (Math.abs(t) > 4 || Math.hypot(m.x - sx, m.z - sz) > 1.5) return null;   // a stale or unrelated figure
+    return { sx, sz, dx, dz, ox: m.x - sx, oy: m.y - (b.ground ? 0.28 : GUN_Y), oz: m.z - sz };
+  }
+  const fade = (u) => { const k = clamp(u / BLEND, 0, 1); return 1 - k * k * (3 - 2 * k); };
   function syncBullets(sim) {
     const s = sim.state;
     let n = 0;
     const gc = tracers.instanceColor.array, cc = cores.instanceColor.array;
     const put = (mesh, colours, i, c, k) => { mesh.setMatrixAt(i, m4); colours[i * 3] = c[0] * k + (1 - k); colours[i * 3 + 1] = c[1] * k + (1 - k); colours[i * 3 + 2] = c[2] * k + (1 - k); };
+    const frame = r.frame;
     for (const b of s.bullets) {
       if (n >= 320) break;
       const c = boltColour(b);
+      let fx = boltFx.get(b.id);
+      if (fx === undefined) { fx = r.world ? boltStart(b, s) : null; boltFx.set(b.id, fx); }
+      if (fx) {
+        // a bounce leaves the line: the bolt is on its own from there
+        const sp = Math.hypot(b.vx, b.vy) || 1;
+        if ((b.vx / sp) * fx.dx + (b.vy / sp) * fx.dz < 0.999) { fx = null; boltFx.set(b.id, null); }
+      }
       if (b.big) {
         // orbs: a soft ball with a hot centre
         const pulse = 0.3 + Math.sin(r.time * 18 + b.id) * 0.04;
         pos.set(b.x * U, b.ground ? 0.28 : GUN_Y, b.y * U);
+        if (fx) { const w = fade((b.x * U - fx.sx) * fx.dx + (b.y * U - fx.sz) * fx.dz); pos.x += fx.ox * w; pos.y += fx.oy * w; pos.z += fx.oz * w; }
         quat.identity();
         scl.set(pulse * 1.5, (b.ground ? 0.55 : 1) * pulse * 1.5, pulse * 1.5); m4.compose(pos, quat, scl); put(tracers, gc, n, c, 1);
         scl.set(pulse * 0.6, (b.ground ? 0.55 : 1) * pulse * 0.6, pulse * 0.6); m4.compose(pos, quat, scl); put(cores, cc, n, c, 0.35);
@@ -1437,15 +1556,27 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       }
       const ang = Math.atan2(b.vy, b.vx);
       const heavy = b.heavy || b.kind === 'longrifle' || b.kind === 'rail';
-      const len = Math.min(2.6, Math.max(0.9, Math.hypot(b.x - b.px, b.y - b.py) * U * 1.6));
+      let len = Math.min(2.6, Math.max(0.9, Math.hypot(b.x - b.px, b.y - b.py) * U * 1.6));
       const w = heavy ? 0.28 : b.kind === 'smg' || b.kind === 'pulse' ? 0.13 : 0.17;
-      pos.set(b.x * U - Math.cos(ang) * len / 2, GUN_Y, b.y * U - Math.sin(ang) * len / 2);
-      quat.setFromAxisAngle(yAxis, -ang);
+      if (fx) {
+        // head and tail each sit on the blended path; the tail never starts behind the muzzle
+        const uh = (b.x * U - fx.sx) * fx.dx + (b.y * U - fx.sz) * fx.dz, ut = Math.max(0, uh - len), kh = fade(uh), kt = fade(ut);
+        bHead.set(fx.sx + fx.dx * uh + fx.ox * kh, GUN_Y + fx.oy * kh, fx.sz + fx.dz * uh + fx.oz * kh);
+        bTail.set(fx.sx + fx.dx * ut + fx.ox * kt, GUN_Y + fx.oy * kt, fx.sz + fx.dz * ut + fx.oz * kt);
+        pos.subVectors(bHead, bTail);
+        len = Math.max(0.05, pos.length());
+        quat.setFromUnitVectors(xAxis, pos.divideScalar(len));
+        pos.addVectors(bHead, bTail).multiplyScalar(0.5);
+      } else {
+        pos.set(b.x * U - Math.cos(ang) * len / 2, GUN_Y, b.y * U - Math.sin(ang) * len / 2);
+        quat.setFromAxisAngle(yAxis, -ang);
+      }
       scl.set(len, w, w); m4.compose(pos, quat, scl); put(tracers, gc, n, c, 1);
       scl.set(len * 0.94, w * 0.3, w * 0.3); m4.compose(pos, quat, scl); put(cores, cc, n, c, 0.45);
       n++;
     }
     for (const m of [tracers, cores]) { m.count = n; m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
+    if ((frame & 15) === 0 && boltFx.size) { const live = new Set(s.bullets.map((b) => b.id)); for (const id of boltFx.keys()) if (!live.has(id)) boltFx.delete(id); }
   }
 
   function syncBombs(sim, dt) {
@@ -1852,6 +1983,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     if (ui.noHud && !ui.showPlayer && W.player) W.player.root.visible = false;
     syncEnemies(sim, dt);
     syncNpcs(sim, dt);
+    actorShadows();
     updateTelegraphs(sim);
     syncBullets(sim);
     syncBombs(sim, dt);
