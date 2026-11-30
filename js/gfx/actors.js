@@ -512,11 +512,11 @@ export function createActors(assets) {
         strip(a, bone, [x0, 0.41, z - 0.002], [x1, 0.2, z - 0.014], 0.006, 0.012, glowOf(0xffb43f), [0, 0, -1]);
       }
     },
-    leather(a) { // pauldrons over the shoulders (a cap and a side plate, the seam lit) and a plate on the chest
+    leather(a) { // pauldrons over the shoulders (a cap and a side plate, both riding the upper arm so they stay one piece; the seam lit) and a plate on the chest
       for (const [s, z, cap, side] of [['L', -0.06, [[0.185, 1.545], [0.252, 1.52]], [[0.272, 1.505], [0.31, 1.37]]],
                                         ['R', -0.03, [[-0.185, 1.538], [-0.242, 1.492]], [[-0.258, 1.478], [-0.29, 1.355]]]]) {
         const k = s === 'L' ? 1 : -1;
-        strip(a, 'Shoulder.' + s, [cap[0][0], cap[0][1], z], [cap[1][0], cap[1][1], z], 0.014, 0.11, plateMat, [k * 0.3, 1, 0]);
+        strip(a, 'UpperArm.' + s, [cap[0][0], cap[0][1], z], [cap[1][0], cap[1][1], z], 0.014, 0.11, plateMat, [k * 0.3, 1, 0]);
         strip(a, 'UpperArm.' + s, [side[0][0], side[0][1], z], [side[1][0], side[1][1], z], 0.014, 0.11, plateMat, [k, 0.25, 0]);
         strip(a, 'UpperArm.' + s, [side[1][0] + k * 0.011, side[1][1] + 0.012, z], [side[1][0] + k * 0.011, side[1][1] + 0.004, z], 0.004, 0.095, glowOf(0x3fe0ff), [k, 0.25, 0]);
       }
