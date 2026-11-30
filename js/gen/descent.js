@@ -288,8 +288,8 @@ function build(spec, seed) {
       let heavy = 0;
       for (let i = 0; i < Math.max(2, w === 0 ? size : Math.ceil(size * 0.7)); i++) {
         let kind = pick();
-        // at most one heavy unit and two turrets in a wave
-        if (ENEMIES[kind].ai === 'charger' || ENEMIES[kind].rooted) { if (heavy >= (ENEMIES[kind].rooted ? 2 : 1)) kind = kinds[0][0]; else heavy++; }
+        // at most one heavy unit (a charger or a `rare` one) and two turrets in a wave
+        if (ENEMIES[kind].ai === 'charger' || ENEMIES[kind].rooted || ENEMIES[kind].rare) { if (heavy >= (ENEMIES[kind].rooted ? 2 : 1)) kind = kinds[0][0]; else heavy++; }
         const at = spot(r);
         if (at) wave.push({ kind, x: at[0], y: at[1] });
       }

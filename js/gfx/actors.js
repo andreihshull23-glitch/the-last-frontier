@@ -27,6 +27,8 @@ const FAMILY = {
   man: HUMAN,
   rook: HUMAN,
   tin: HUMAN,
+  wsoldier: HUMAN,
+  wheavy: HUMAN,
   woman: HUMAN,
   robot: {
     idle: 'Idle', walk: 'Walk', run: 'Run', aim: ['Shoot', 0.12], shoot: 'Shoot', runAim: 'Run_Holding', death: 'Death', hit: 'HitRecieve_1',
@@ -57,7 +59,8 @@ export const LOOKS = {
   scout: { fam: 'cyber', model: 'Enemy_Flying_Gun', tint: 'meridian', scale: 0.9 },
   enforcer: { fam: 'cyber', model: 'Character', tint: 'shell', gun: 'gun/blaster-h', scale: 1.18 },
   crusher: { fam: 'cyber', model: 'Enemy_Large', tint: 'meridian_heavy', scale: 0.6 },
-  trooper: { fam: 'man', model: 'Spacesuit', tint: 'trooper', gun: 'gun/blaster-d' },
+  trooper: { fam: 'wsoldier', model: 'Wsoldier', gun: 'qg/AssaultRifle_1' },
+  heavy: { fam: 'wheavy', model: 'Wheavy', gun: 'qg/AssaultRifle2_2', scale: 1.22, hold: 'hip' },
   overseer: { fam: 'cyber', model: 'Enemy_Large_Gun', tint: 'overseer', scale: 0.85 },
   foreman: { fam: 'robot', model: 'Mike', tint: 'iron', gun: 'qg/Shotgun_4', scale: 1.5 },
   warden: { fam: 'robot', model: 'Mike', tint: 'warden', gun: 'gun/blaster-e', scale: 1.6 },
@@ -350,6 +353,8 @@ export function createActors(assets) {
   // Guns held in one hand. Everything longer is shouldered and steadied with the left hand.
   const ONE_HAND = /^(qg\/(Revolver|Pistol)|gun\/blaster-[bikow])/;
   const twoHanded = (kind) => !ONE_HAND.test(kind);
+  // families whose rig shoulders a long gun with both arms (the human rig with a body made for it)
+  const SHOULDERS = new Set(['man', 'woman', 'wsoldier', 'wheavy']);
   const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qc = new THREE.Quaternion();
   const va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3(), vd = new THREE.Vector3(), ve = new THREE.Vector3();
   /** Turn a bone by a rotation given in world space. */
@@ -380,14 +385,20 @@ export function createActors(assets) {
   /** Shoulder the gun: both arms reach for it. Returns false when this rig has no left arm to use. */
   function shoulder(a, kind) {
     const fam = a.look.fam;
-    if (fam !== 'man' && fam !== 'woman' && !(fam === 'cyber' && a.look.model === 'Character')) return false;
+    if (!SHOULDERS.has(fam) && !(fam === 'cyber' && a.look.model === 'Character')) return false;
     const uR = boneOf(a, 'UpperArm.R'), lR = boneOf(a, 'LowerArm.R'), uL = boneOf(a, 'UpperArm.L'), lL = boneOf(a, 'LowerArm.L');
     const eL = boneOf(a, 'Wrist.L') || boneOf(a, 'Hand.L');
     if (!uR || !lR || !uL || !lL || !eL) return false;
     const sR = uR.getWorldPosition(new THREE.Vector3()), sL = uL.getWorldPosition(new THREE.Vector3());
     const span = sR.distanceTo(sL), side = Math.sign(sR.x - sL.x) || -1, s = a.scale;
     // the grip sits in front of the right shoulder, a little in toward the chest and below it
-    const grip = new THREE.Vector3(sR.x - side * span * 0.3, sR.y - 0.1 * s, sR.z + 0.2 * s);
+    let grip = new THREE.Vector3(sR.x - side * span * 0.3, sR.y - 0.1 * s, sR.z + 0.2 * s);
+    // look.hold 'hip': a heavy gun carried low, at the hip, measured in this arm's own length (a broad, armoured
+    // body cannot bring a gun up to its cheek without its arms covering the helmet)
+    if (a.look.hold === 'hip') {
+      const lenR = sR.distanceTo(lR.getWorldPosition(va)) + lR.getWorldPosition(va).distanceTo(a.hand.getWorldPosition(vb));
+      grip = new THREE.Vector3(sR.x - side * span * 0.05, sR.y - 0.75 * lenR, sR.z + 0.45 * lenR);
+    }
     reach(uR, lR, a.hand, grip, new THREE.Vector3(side * 0.7, -1, -0.2));
     const blaster = kind.startsWith('gun/');
     const box = blaster ? MODEL_BOX[kind] : assets.raw(kind).bb;
@@ -400,7 +411,8 @@ export function createActors(assets) {
       fore.z = grip.z + t;
       if (fore.distanceTo(sL) <= armLen * 0.97) break;
     }
-    reach(uL, lL, eL, fore, new THREE.Vector3(-side * 0.6, -1, -0.3));
+    // carried at the hip, the gun is held by the gun hand alone; the other arm swings free
+    if (a.look.hold !== 'hip') reach(uL, lL, eL, fore, new THREE.Vector3(-side * 0.6, -1, -0.3));
     return true;
   }
   /** Copy the arm bones' current rotations into a pose. */
