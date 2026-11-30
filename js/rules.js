@@ -601,6 +601,8 @@ export function routeFloor(c, route, option, carry = null) {
       config.level = { ...config.level, threat: +(config.level.threat * ROUTE.elite.threat).toFixed(3) };
       config.eliteChance = Math.min(0.6, config.eliteChance + ROUTE.elite.eliteChance);
       config.lootBonus = ROUTE.elite.loot;
+      // a stratum's elite floors bring its own heavier units (ROUTE.strata[].eliteMix), if the floor has a mix at all
+      if (S.eliteMix && config.level.mix) config.level = { ...config.level, mix: { ...config.level.mix, ...Object.fromEntries(Object.entries(S.eliteMix).map(([k, n]) => [k, (config.level.mix[k] || 0) + n])) } };
     }
     config.storyChapter = kind === 'story' ? key : null;
     config.jobId = kind === 'job' ? key : null;

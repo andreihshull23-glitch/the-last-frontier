@@ -14,7 +14,7 @@ const SIZE = {
   trailhead: [3, 3], coach_stop: [3, 3], bandit_camp: [5, 4], homestead: [5, 4], rail_station: [6, 4], site9: [7, 6],
   outpost: [4, 4], ruins: [4, 3], wreck: [3, 3], depot: [8, 7], heart: [6, 6], camp_dead: [3, 3],
 };
-const FACTION_OF = { bandit: 'outlaw', gunman: 'outlaw', dynamiter: 'outlaw', brute: 'outlaw', bounty: 'outlaw', guard: 'meridian', enforcer: 'meridian', crusher: 'meridian', trooper: 'meridian', grunt: 'meridian', overseer: 'meridian', scout: 'any', walker: 'hollow', husk: 'hollow', mite: 'hollow', seer: 'hollow', gazer: 'hollow' };
+const FACTION_OF = { bandit: 'outlaw', gunman: 'outlaw', dynamiter: 'outlaw', brute: 'outlaw', bounty: 'outlaw', guard: 'meridian', enforcer: 'meridian', crusher: 'meridian', trooper: 'meridian', grunt: 'meridian', heavy: 'meridian', overseer: 'meridian', scout: 'any', walker: 'hollow', husk: 'hollow', mite: 'hollow', seer: 'hollow', gazer: 'hollow' };
 
 export function generateCanyon(spec) {
   const base = (spec.seed ?? 1) | 0;
@@ -268,7 +268,7 @@ export function build(spec, seed) {
   // about a third of the district waits off-stage and arrives in waves (see below)
   const held = [];
   for (const [kind, n] of Object.entries(mix)) {
-    const total = Math.max(kind === 'brute' || kind === 'crusher' ? 0 : 1, Math.round(n * threat));
+    const total = Math.max(kind === 'brute' || kind === 'crusher' || ENEMIES[kind]?.rare ? 0 : 1, Math.round(n * threat));
     const count = total - Math.floor(total * 0.4);
     for (let k = count; k < total; k++) held.push(kind);
     const faction = FACTION_OF[kind] || 'any';
@@ -315,7 +315,7 @@ export function build(spec, seed) {
   const objPlace = o.kind === 'item' || o.kind === 'kill' ? obj : null;
   let hi = 0;
   // reinforcements: past what was held back, each wave is topped up from the district's mix
-  const pool = Object.entries(mix).filter(([k]) => !ENEMIES[k]?.boss && k !== 'brute' && k !== 'crusher' && k !== 'bounty').flatMap(([k, n]) => Array(Math.max(1, n)).fill(k));
+  const pool = Object.entries(mix).filter(([k]) => !ENEMIES[k]?.boss && k !== 'brute' && k !== 'crusher' && k !== 'bounty' && !ENEMIES[k]?.rare).flatMap(([k, n]) => Array(Math.max(1, n)).fill(k));
   const take = (n) => { const out = []; for (let k = 0; k < n; k++) out.push(hi < held.length ? held[hi++] : pool[rng.int(0, pool.length - 1)]); return out; };
   const shares = places.length + (o.kind === 'item' ? 1.5 : 0);
   for (const p of places) {

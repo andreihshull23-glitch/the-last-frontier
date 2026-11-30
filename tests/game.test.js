@@ -1799,3 +1799,42 @@ test('a boss fight is deterministic through a snapshot', () => {
     assert.equal(snapshot(a), snapshot(c), `floor ${floor}`);
   }
 });
+
+// ---------------------------------------------------------------- WARDEN's heavy
+
+test('the WARDEN heavy: a rare Meridian unit in Site 9, its elite floors, the Foundry, and one HIGH-alert wave a floor', async () => {
+  const { ALERT, ROUTE } = await import('../js/content.js');
+  const { raiseAlert } = await import('../js/sim.js');
+  const H = ENEMIES.heavy;
+  assert.equal(H.faction, 'meridian');
+  assert.ok(H.rare && !H.robot && H.ai !== 'ranged', 'a person who never falls back');
+  assert.ok(H.hp > ENEMIES.crusher.hp && H.speed < ENEMIES.trooper.speed, 'tough and slow');
+  // an elite floor in Site 9 brings one more of them, and still builds
+  const c = campaign();
+  c.depth = 1;
+  const b = R.beginRoute(c, 1, 5);
+  assert.ok(b.ok, b.reason);
+  const cfg = R.routeFloor(c, b.route, { kind: 'elite', id: 'job:salvage' });
+  assert.equal(cfg.level.mix.heavy, JOBS.salvage.level.mix.heavy + ROUTE.strata[1].eliteMix.heavy);
+  const L = generateLevel(cfg.level);
+  assert.deepEqual(validateLevel(L), []);
+  const all = [...L.spawns, ...L.waves.flatMap((w) => w.units)];
+  assert.ok(all.some((u) => u.kind === 'heavy'), 'out on the floor');
+  assert.ok(all.filter((u) => u.kind === 'heavy').length < all.filter((u) => u.kind === 'trooper').length, 'rarer than troopers');
+  // the Foundry: at most one in any room's wave, and it does turn up
+  let seen = 0;
+  for (let seed = 1; seed <= 8; seed++) {
+    const F = generateLevel({ gen: 'descent', floor: 2, seed, pool: R.gunPool(c) });
+    for (const r of Object.values(F.rooms)) for (const w of r.waves || []) { const n = w.filter((u) => u.kind === 'heavy').length; assert.ok(n <= 1); seen += n; }
+  }
+  assert.ok(seen > 0, 'the Foundry has them');
+  // HIGH: the first Meridian wave brings one; the next does not
+  const { sim, s } = tower();
+  raiseAlert(sim, 55);
+  const w = sim.level.waves[0];
+  const units = [{ kind: 'guard', x: w.x + 60, y: w.y }, { kind: 'trooper', x: w.x + 60, y: w.y }];
+  triggerWave(sim, units.map((u) => ({ ...u })));
+  assert.equal(s.enemies.filter((e) => e.kind === ALERT.high.heavy).length, 1, 'one heavy with the wave');
+  triggerWave(sim, units.map((u) => ({ ...u })));
+  assert.equal(s.enemies.filter((e) => e.kind === ALERT.high.heavy).length, 1, 'only once a floor');
+});

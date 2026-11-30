@@ -315,8 +315,8 @@ export const ALERT = {
   gain: { objective: 20, system: 8, flare: 12, wave: 8, room: 4, lockdown: 50 },
   lower: { jam: 20, spoof: 15 },
   elevated: { elite: 0.06, extra: 1 },
-  high: { seal: 8 },           // seconds the nearest exit stays sealed when a wave arrives
-  critical: { extract: 1.4, squad: { meridian: ['enforcer', 'guard', 'grunt'], saints: ['gunman', 'bandit', 'dynamiter'], hollow: ['gazer', 'seer', 'mite'] } },
+  high: { seal: 8, heavy: 'heavy' },   // seal: seconds the nearest exit stays sealed when a wave arrives; heavy: joins one Meridian wave a floor
+  critical: { extract: 1.4, squad: { meridian: ['enforcer', 'heavy', 'grunt'], saints: ['gunman', 'bandit', 'dynamiter'], hollow: ['gazer', 'seer', 'mite'] } },
 };
 
 /**
@@ -406,10 +406,14 @@ export const ENEMIES = {
   target: { name: 'target', hp: 1, radius: 12, speed: 0, chase: 0, sight: 0, weapon: null, ai: 'none', look: 'target' },
   // TIN's chassis, as Meridian builds it: the line unit that holds a street
   grunt: { name: 'sentry grunt', hp: 120, radius: 12, speed: 88, chase: 116, sight: 400, weapon: 'e_smg', ai: 'skirmish', keep: 150, look: 'grunt', cash: [4, 10], robot: true },
+  // WARDEN's heavy: a trooper sealed in plate, slow, hard to put down, sweeping a room with long bursts from the hip.
+  // A person, not a machine (no robot damage, no pulse stun), but it holds its ground: skirmishers never fall back.
+  // `rare`: at most one in a room's wave, none in a district's top-ups (js/gen/*)
+  heavy: { name: 'WARDEN heavy', hp: 290, radius: 15, speed: 66, chase: 86, sight: 430, weapon: 'e_suppress', ai: 'skirmish', keep: 200, look: 'heavy', cash: [10, 20], rare: true },
 };
 /** Who answers to whom. Different factions fight each other; flares and shouts only reach one's own side. */
 const FACTION_OF = { bandit: 'saints', gunman: 'saints', dynamiter: 'saints', brute: 'saints', bounty: 'saints',
-  guard: 'meridian', scout: 'meridian', enforcer: 'meridian', crusher: 'meridian', trooper: 'meridian', turret: 'meridian', grunt: 'meridian', overseer: 'meridian', foreman: 'meridian',
+  guard: 'meridian', scout: 'meridian', enforcer: 'meridian', crusher: 'meridian', trooper: 'meridian', turret: 'meridian', grunt: 'meridian', heavy: 'meridian', overseer: 'meridian', foreman: 'meridian',
   walker: 'hollow', husk: 'hollow', mite: 'hollow', seer: 'hollow', gazer: 'hollow', warden: 'hollow', target: 'none' };
 for (const [k, e] of Object.entries(ENEMIES)) e.faction = FACTION_OF[k] || 'none';
 
@@ -419,6 +423,8 @@ export const WEAPONS = {
   e_pistol: { kind: 'pistol', range: 330, windup: 0.4, cooldown: 1.1, damage: 8, speed: 640, spread: 0.08, life: 0.6, noise: 300 },
   e_revolver: { kind: 'revolver', range: 320, windup: 0.5, cooldown: 1.6, burst: 3, burstGap: 0.14, damage: 13, speed: 780, spread: 0.07, life: 0.5, noise: 400 },
   e_smg: { kind: 'smg', range: 300, windup: 0.45, cooldown: 1.9, burst: 6, burstGap: 0.075, damage: 6, speed: 820, spread: 0.11, life: 0.45, noise: 420 },
+  // the heavy's: a long, slow-starting sweep that gives time to get behind something
+  e_suppress: { kind: 'smg', range: 360, windup: 0.9, cooldown: 2.6, burst: 12, burstGap: 0.08, damage: 6, speed: 760, spread: 0.16, life: 0.6, noise: 540 },
   e_pulse: { kind: 'pulse', range: 560, windup: 0.6, lock: 0.2, cooldown: 1.3, damage: 15, speed: 900, life: 0.7, noise: 360 },
   // slow, bright shots in patterns: made to be dodged, rolled through or jumped
   e_fan: { kind: 'fan', range: 520, windup: 0.6, cooldown: 1.7, count: 5, arc: 0.5, damage: 11, speed: 400, life: 1.6, noise: 380, big: true },
@@ -552,7 +558,7 @@ export const CHAPTERS = [
     goal: "Destroy the Overseer that runs the Site 9 foundry.",
     brief: "The foundry is building enforcers as fast as it can bolt them together, and one machine runs the whole line: Overseer Unit 01. It is the only thing down there that thinks for itself. Break it and the line stops. The Unlisted will hit the perimeter to draw the guards. You go for the Overseer.",
     hint: "Energy weapons hit machines much harder than slugs. The arc caster locks them up for a moment. The Overseer telegraphs every attack: step out of the line, then punish it.",
-    level: { gen: 'canyon', size: [26, 21], theme: 'red', pois: ['site9', 'outpost', 'outpost', 'wreck', 'ruins'], objective: { kind: 'kill', enemy: 'overseer', at: 'site9' }, threat: 1.3, mix: { guard: 5, enforcer: 4, crusher: 2, trooper: 3, scout: 2, grunt: 3 } },
+    level: { gen: 'canyon', size: [26, 21], theme: 'red', pois: ['site9', 'outpost', 'outpost', 'wreck', 'ruins'], objective: { kind: 'kill', enemy: 'overseer', at: 'site9' }, threat: 1.3, mix: { guard: 5, enforcer: 4, crusher: 2, trooper: 3, scout: 2, grunt: 3, heavy: 1 } },
     reward: { cash: 240, prosperity: 1 },
     event: 'OVERSEER_DEAD',
     outro: "The line is dead and Site 9 is burning. By morning the feed has a message from the top floors. Director Harlan Voss is coming down himself, with everything Meridian has left, to collect company property.",
@@ -563,7 +569,7 @@ export const CHAPTERS = [
     goal: "Kill Director Harlan Voss at the freight depot.",
     brief: "Harlan Voss signed the Handover. He signed the intake orders. He has spent twenty years replacing himself with machine parts, and there is not much man left to negotiate with. He has turned the freight depot into a fort and sent word that Mercy Deck gets decommissioned unless the shard is handed over. End it.",
     hint: "Voss is more machine than man, so energy weapons bite. He telegraphs every attack: step out of the line, then punish him while he reloads.",
-    level: { gen: 'canyon', size: [26, 20], theme: 'red', pois: ['depot', 'outpost', 'wreck', 'ruins', 'homestead'], objective: { kind: 'kill', enemy: 'foreman', at: 'depot' }, threat: 1.4, mix: { guard: 5, enforcer: 4, trooper: 3, dynamiter: 2, scout: 2, crusher: 1, grunt: 2 } },
+    level: { gen: 'canyon', size: [26, 20], theme: 'red', pois: ['depot', 'outpost', 'wreck', 'ruins', 'homestead'], objective: { kind: 'kill', enemy: 'foreman', at: 'depot' }, threat: 1.4, mix: { guard: 5, enforcer: 4, trooper: 3, dynamiter: 2, scout: 2, crusher: 1, grunt: 2, heavy: 1 } },
     reward: { cash: 375, prosperity: 2 },
     event: 'FOREMAN_DEAD',
     outro: "Voss is dead and the depot is burning. The Hollow is silent. WARDEN is still up there, still meeting its quotas, but tonight it has nothing to send. Mercy Deck is still here.",
@@ -579,7 +585,7 @@ export const DESCENT = {
     { name: 'The Lower Works', theme: 'works', size: [24, 24], rooms: 8, threat: 0.9, boss: 'brute', bossName: 'the Saint',
       mix: { bandit: 4, gunman: 3, dynamiter: 2, husk: 3 } },
     { name: 'The Foundry', theme: 'foundry', size: [26, 26], rooms: 9, threat: 1.1, boss: 'overseer',
-      mix: { guard: 3, enforcer: 2, trooper: 3, scout: 1, crusher: 1, turret: 2, grunt: 2 } },
+      mix: { guard: 3, enforcer: 2, trooper: 3, scout: 1, crusher: 1, turret: 2, grunt: 2, heavy: 1 } },
     { name: 'The Hull', theme: 'ship', size: [28, 28], rooms: 10, threat: 1.3, boss: 'warden',
       mix: { walker: 3, husk: 2, mite: 3, seer: 2, gazer: 1, enforcer: 2, crusher: 1, turret: 2 } },
   ],
@@ -623,7 +629,7 @@ export const ROUTE = {
       pool: ['payroll', 'medicine', 'rustlers', 'bounty'], blurb: 'Hab blocks the Saints strip for parts. Gangs, scrap, stolen freight.',
       tower: { power: 50, network: 45, security: 35, production: 30, hollow: 10 } },
     { id: 'site9', name: 'Site 9 and the Works', depth: 'Levels 8 to 3', picks: 3, boss: 2, chapters: ['site9', 'relays', 'foundry'],
-      pool: ['stakes', 'salvage', 'tin_core', 'tin_servos'], blurb: 'Meridian ground. Labs on no floor plan, relays, the foundry line.',
+      pool: ['stakes', 'salvage', 'tin_core', 'tin_servos'], eliteMix: { heavy: 1 }, blurb: 'Meridian ground. Labs on no floor plan, relays, the foundry line.',
       tower: { power: 80, network: 75, security: 65, production: 75, hollow: 20 } },
     { id: 'hollow', name: 'The Hollow', depth: 'Below the foundations', picks: 3, boss: 3, chapters: ['mine', 'hollow', 'foreman'],
       pool: ['deep_claim', 'hollow_return', 'tin_voice'], blurb: 'The sublevels, the old works, and what Meridian dug up.',
@@ -663,7 +669,7 @@ export const JOBS = {
   salvage: {
     id: 'salvage', title: "Scrap Run", faction: 'riders', after: 4,
     brief: "With the relays down, dead machines are lying all over the district with their cores still in them. Tess pays for cores. So does everyone else, so Meridian has sent troopers to collect them first. Bring back three.",
-    level: { gen: 'canyon', size: [22, 18], theme: 'red', pois: ['outpost', 'wreck', 'ruins', 'homestead'], objective: { kind: 'collect', item: 'core', count: 3 }, threat: 1.2, mix: { trooper: 4, enforcer: 3, guard: 3, scout: 2, grunt: 2 } },
+    level: { gen: 'canyon', size: [22, 18], theme: 'red', pois: ['outpost', 'wreck', 'ruins', 'homestead'], objective: { kind: 'collect', item: 'core', count: 3 }, threat: 1.2, mix: { trooper: 4, enforcer: 3, guard: 3, scout: 2, grunt: 2, heavy: 1 } },
     reward: { cash: 130, rep: { riders: 1 } },
   },
   deep_claim: {
