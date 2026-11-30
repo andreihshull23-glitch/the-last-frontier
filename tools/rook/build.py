@@ -192,12 +192,16 @@ for cid in np.unique(comp):
 # joins them, and no weighting can stop it stretching when the arm moves. Cut those webs: below the armpits a
 # triangle may not join an arm to anything else, and nowhere may one join the two legs.
 lim = np.array([limb(names[sk[k, 0]]) for k in range(len(pos))])
+# a machine's shoulder pads hang below its armpits and meet the back plate there: with RIGID=plates only a forearm
+# or hand makes a web, and a shoulder or upper arm joins the trunk freely
+fore = np.array([names[sk[k, 0]].startswith(('LowerArm', 'Wrist')) or os.environ.get('RIGID') != 'plates' for k in range(len(pos))])
 armpit = min(J['UpperArm.L'][1], J['UpperArm.R'][1]) - 0.15
 tris = ind.reshape(-1, 3); keep = np.ones(len(tris), bool)
 for i, t in enumerate(tris):
     ls = set(lim[t])
     if len(ls) < 2: continue
     arms = {l for l in ls if l.startswith('arm')}
+    if not fore[t].any() and not ({'legL', 'legR'} <= ls): continue
     if (arms and pos[t][:, 1].max() < armpit) or len(arms) > 1 or {'legL', 'legR'} <= ls: keep[i] = False
 ind = tris[keep].reshape(-1); fixed += int((~keep).sum())
 # the cut leaves crumbs: small pieces that now hang off one limb. Drop pieces of under 40 triangles, and give every
@@ -223,6 +227,17 @@ ind = tris[~small_drop].reshape(-1)
 print('crumbs dropped', crumbs, 'triangles')
 print('webs cut', int((~keep).sum()), 'triangles')
 print('limb fixes', fixed)
+if os.environ.get('RIGID') == 'plates':
+    # whole plates ride one bone each (plates.py); knobs: PLATE_SMOOTH, PLATE_CREASE, PLATE_BAND
+    from plates import plates
+    prob = np.zeros((len(pos), nb))
+    for k, w in enumerate(wj):
+        ws = w['w'] or [(names[sk[k, 0]], 1)]
+        for n, x in ws: prob[k, idx_of['Head' if n == 'Neck' else n]] += x
+        if limb(names[prob[k].argmax()]) != limb(names[sk[k, 0]]): prob[k] = 0; prob[k, sk[k, 0]] = 1   # the limb fixes above win
+    prob /= np.maximum(1e-9, prob.sum(1, keepdims=True))
+    sk, _ = plates(pos, ind, prob, smooth=float(os.environ.get('PLATE_SMOOTH', 1)), crease=float(os.environ.get('PLATE_CREASE', 0.35)),
+                   band=int(os.environ.get('PLATE_BAND', 1)))
 # rest-pose height, as the bake measures it
 Wr = rest_world(newrig)
 M = [Wr[i] @ colmajor(newrig[i]['inv']) for i in range(nb)]
