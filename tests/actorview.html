@@ -55,11 +55,13 @@
     list = q.get('only') ? q.get('only').split(',').flatMap((k) => [rook, ...row(k)])
       : [...row('trooper'), ...row('heavy'), rook, ['soldier', LOOKS.trooper, { pose: 'idle' }], ['heavy', LOOKS.heavy, { pose: 'idle' }]];
   }
+  else if (which === 'tinposes') { const lk = LOOKS[q.get('look') || 'deputy']; list = ['idle', 'aim', 'walk', 'run', 'shoot', 'melee', 'hit', 'dead'].map((pose) => [pose, lk, { pose }]); }
   else if (which === 'robots') list = ['guard','scout','foreman'].map((k) => [k, { ...LOOKS[k], gun: null, scale: 1 }, {}]);
   else if (which === 'hollow') list = ['walker', 'husk', 'mite', 'seer', 'gazer'].map((k) => [k, LOOKS[k], {}]);
   else if (which === 'enemies') list = ['bandit', 'gunman', 'dynamiter', 'brute', 'bounty', 'walker', 'husk', 'trooper', 'guard', 'scout', 'enforcer', 'crusher', 'overseer', 'turret', 'foreman', 'warden', 'deputy'].map((k) => [k, LOOKS[k], {}]);
   else list = Object.keys(LOOKS).filter((k) => k.startsWith('keeper') || ['clerk', 'marshal', 'rider', 'agent', 'undertaker', 'townsman', 'townswoman', 'towns2', 'towns3'].includes(k)).map((k) => [k, LOOKS[k], { enemy: false }]);
-  const cols = +(q.get('cols') || Math.ceil(list.length / 2)), cell = 2.4;
+  if (q.get('from')) list = list.slice(+q.get('from'), +q.get('from') + +(q.get('n') || 99));
+  const cols = +(q.get('cols') || Math.ceil(list.length / 2)), cell = +(q.get('cell') || 2.4);
   const t = +(q.get('t') || 0.4);
   const tags = [];
   list.forEach(([name, look, o], i) => {
@@ -72,6 +74,8 @@
     if (mode === 'dead') a.dead = true;
     if (mode === 'melee') a.meleeT = 0.2;
     if (mode === 'shoot') a.shootT = 0;
+    if (mode === 'hit') a.oneShot = 'hit';
+    if (q.get('unarmed') && a.gun) a.gun.visible = false;
     for (let k = 0; k < 30; k++) actors.update(a, t / 30, { speed: mode === 'walk' ? 3 : mode === 'run' ? 6.5 : 0, armed: mode !== 'idle' && mode !== 'walk' && mode !== 'run', sit: mode === 'sit' });
     (window.DBG = window.DBG || []).push([name, a.twoHands, a.ikDebug]);
     tags.push({ name, x, z });

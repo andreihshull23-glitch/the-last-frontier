@@ -73,8 +73,8 @@ export const LOOKS = {
   husk: { fam: 'woman', model: 'Adventurer', tint: 'husk_dead', scale: 0.86 },
   // Mercy Deck
   // TIN: a small rebuilt security unit, about 1.2 m, lopsided and a little wonky; the grunt is the same frame, still Meridian's
-  deputy: { fam: 'tin', model: 'Tin', gun: 'gun/blaster-n', scale: 0.66, wonky: 1 },
-  grunt: { fam: 'tin', model: 'Tin', gun: 'gun/blaster-c', scale: 0.78, tint: 'grunt', wonky: 0.4 },
+  deputy: { fam: 'tin', model: 'Tin', gun: 'gun/blaster-n', scale: 0.7, tint: 'tin', wonky: 1, stride: 0.8, legIK: true, slump: { drop: 0.24, nod: 0.5, lean: 0.22 }, grip: [1.3, 0.1, -0.01], eyes: { c: 0x52e8ff, r: 0.045, at: [[-0.125, 1.408, 0.365]] } },
+  grunt: { fam: 'tin', model: 'Tin', gun: 'gun/blaster-c', scale: 0.8, tint: 'grunt', wonky: 0.4, stride: 0.8, legIK: true, fall: 0.26, grip: [1.3, 0.1, -0.01], eyes: { c: 0xff2a1a, r: 0.045, at: [[-0.125, 1.408, 0.365], [0.07, 1.398, 0.365, 0.8]] } },
   keeper_store: { fam: 'woman', model: 'Adventurer', tint: 'cloth_blue' },
   keeper_gunsmith: { fam: 'woman', model: 'SciFi', tint: 'cloth_rust' },
   keeper_outfitter: { fam: 'woman', model: 'SciFi', tint: 'cloth_violet' },
@@ -113,7 +113,11 @@ function registerCharacterTints(assets) {
   R('husk', remap([{ hue: [0.15, 0.5], h: 0.1, s: 0.14, lMul: 1.3 }, { sat: [0, 1], sMul: 0.4, lMul: 0.6 }]));
   R('iron', chain(remap([{ sat: [0.3, 1], h: 0.02, s: 0.7, lMul: 0.8 }]), multiply(0.62, 0.6, 0.62)));
   R('deputy', remap([{ sat: [0.3, 1], hue: [0.9, 0.1], h: 0.11, s: 0.75, lMul: 1.05 }]));
-  R('grunt', chain(remap([{ sat: [0.3, 1], h: 0.55, s: 0.45, lMul: 0.9 }]), multiply(0.78, 0.82, 0.9)));   // Meridian's grey-blue, TIN's frame
+  // TIN's frame ships near-black gunmetal, all grey: plates and works part by lightness alone.
+  // TIN wears the deck's salvage paint, a worn ochre over warm dark works, and reads against blue and magenta neon;
+  // the grunt keeps Meridian's cold grey-blue over near-black, with a red eye (look.eyes) to say which is which.
+  R('tin', remap([{ lit: [0.17, 1], h: 0.095, s: 0.34, lMul: 1.22 }, { lit: [0, 0.17], h: 0.07, s: 0.1, lMul: 1.0 }]));
+  R('grunt', remap([{ lit: [0.17, 1], h: 0.6, s: 0.15, lMul: 0.88 }, { lit: [0, 0.17], h: 0.62, s: 0.1, lMul: 0.7 }]));
   R('brass', remap([{ sat: [0.15, 1], hue: [0.25, 0.55], h: 0.1, s: 0.55, lMul: 0.95 }]));
   // clothes only: greens and blues are cloth on these models, while skin, leather and hair sit in the oranges
   const cloth = (h, sat, lMul = 1) => remap([{ hue: [0.125, 0.78], sat: [0.12, 1], h, s: sat, lMul }]);
@@ -284,9 +288,13 @@ export function createActors(assets) {
     const x = u * f, i0 = Math.min(f, Math.floor(x)), i1 = Math.min(f, i0 + 1), k = x - i0;
     for (const tr of clip.tracks) {
       const w = tr.p === 't' ? 3 : 4, v = tr.v, o = tr.b * 7 + (w === 3 ? 0 : 3);
-      if (v.length === w) { for (let i = 0; i < w; i++) out[o + i] = v[i]; continue; }
-      const p0 = i0 * w, p1 = i1 * w;
-      if (w === 3) for (let i = 0; i < 3; i++) out[o + i] = v[p0 + i] + (v[p1 + i] - v[p0 + i]) * k;
+      const p0 = v.length === w ? 0 : i0 * w, p1 = v.length === w ? 0 : i1 * w;
+      if (w === 3) {
+        for (let i = 0; i < 3; i++) out[o + i] = v[p0 + i] + (v[p1 + i] - v[p0 + i]) * k;
+        // borrowed clips move Body and the feet in the lending rig's metres: a body with other legs (look.stride)
+        // takes those moves as offsets from its own rest, scaled to its legs, so its feet neither sink nor over-stride
+        if (a.srcT && !Number.isNaN(a.srcT[tr.b * 3])) for (let i = 0; i < 3; i++) out[o + i] = a.rest[o + i] + (out[o + i] - a.srcT[tr.b * 3 + i]) * a.stride[i === 1 ? 1 : 0];
+      }
       else {
         const s = v[p0] * v[p1] + v[p0 + 1] * v[p1 + 1] + v[p0 + 2] * v[p1 + 2] + v[p0 + 3] * v[p1 + 3] < 0 ? -1 : 1;
         let l = 0;
@@ -333,19 +341,42 @@ export function createActors(assets) {
     const rest = new Float32Array(rig.length * 7);
     rig.forEach((b, i) => { rest.set(b.t, i * 7); rest.set(b.r, i * 7 + 3); });
     const clips = clipsOf(look);
+    // look.stride (a number, or [across and along, up]): how far this body's legs carry the lending rig's Body
+    // and foot moves (see sample). Only looks that set it are touched.
+    let stride = null, srcT = null;
+    const lender = look.stride && pk.json.clipsFrom ? assets.people.get(pk.json.clipsFrom).json.rig : null;
+    if (lender) {
+      stride = Array.isArray(look.stride) ? look.stride : [look.stride, look.stride];
+      srcT = new Float32Array(rig.length * 3).fill(NaN);
+      rig.forEach((b, i) => { const s = lender.find((x) => x.name === b.name); if (s && /^(Body|Foot\.)/.test(b.name)) srcT.set(s.t, i * 3); });
+    }
     const map = {};
     for (const [k, v] of Object.entries(MODEL_CLIPS[look.model] || FAMILY[look.fam])) if (k === 'hand' || clips[Array.isArray(v) ? v[0] : v]) map[k] = v;
     const handIdx = rig.findIndex((b) => b.name === map.hand);
     const armIdx = rig.map((b, i) => (/Shoulder|UpperArm|LowerArm|Wrist|Palm|Fist|Hand/.test(b.name) ? i : -1)).filter((i) => i >= 0);
     const a = {
-      root, inner, bones, mesh, material, look, scale: look.scale || 1, rig, rest, map, clips,
+      root, inner, bones, mesh, material, look, scale: look.scale || 1, rig, rest, map, clips, stride, srcT, innerY: inner.position.y,
       hand: handIdx >= 0 ? bones[handIdx] : null, armIdx, aimPose: null, gunBase: null,
       pose: new Float32Array(rest), from: new Float32Array(rest), target: new Float32Array(rest),
       part: 'idle', t: Math.random() * 2, fade: 1,
       gun: null, gunKind: null, speed: 0, shootT: 9, meleeT: 9, oneShot: null, oneT: 0,
       dead: false, deadT: 0, roll: 0, flash: 0, face: undefined,
     };
+    // look.legIK: borrowed clips bend the knees for a human's leg lengths, so another body's shins miss its feet;
+    // each frame the knees bend again to land the shin's end (an anchor on the shin, at the rest-pose ankle) on the foot
+    if (look.legIK) {
+      root.updateMatrixWorld(true);
+      a.legs = ['L', 'R'].map((s) => {
+        const up = boneOf(a, 'UpperLeg.' + s), lo = boneOf(a, 'LowerLeg.' + s), ft = boneOf(a, 'Foot.' + s);
+        if (!up || !lo || !ft) return null;
+        const end = new THREE.Object3D();
+        end.position.copy(lo.worldToLocal(ft.getWorldPosition(new THREE.Vector3())));
+        lo.add(end);
+        return { up, lo, ft, end };
+      }).filter(Boolean);
+    }
     if (look.plugin && !opts.ghost) addPlugin(a, look.plugin);
+    if (look.eyes && !opts.ghost) addEyes(a, look.eyes);
     if (look.gun) setGun(a, look.gun);
     return a;
   }
@@ -527,6 +558,27 @@ export function createActors(assets) {
     PLUGIN_PARTS[id]?.(a);
   }
 
+  /**
+   * look.eyes { c, r, at: [[x, y, z], ...] }: lit lenses on the head, so a dark machine reads in the dark.
+   * `at` is where each lens sits on the model as built (its own metres, facing +z) and, fourth, its size; r is the radius.
+   */
+  function addEyes(a, eyes) {
+    const i = a.rig.findIndex((b) => b.name === 'Head');
+    if (i < 0) return;
+    const inv = new THREE.Matrix4().fromArray(a.rig[i].inv);
+    const dir = new THREE.Vector3(0, 0, 1).transformDirection(inv);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+    const geo = new THREE.CircleGeometry(eyes.r, 16);
+    for (const [x, y, z, k = 1] of eyes.at) {
+      const m = new THREE.Mesh(geo, glowOf(eyes.c));
+      m.position.set(x, y, z).applyMatrix4(inv);
+      m.quaternion.copy(q);
+      if (k !== 1) m.scale.setScalar(k);
+      a.bones[i].add(m);
+      (a.parts = a.parts || []).push(m); (a.eyeMeshes = a.eyeMeshes || []).push(m);
+    }
+  }
+
   /** Put a gun in the right hand so that it points straight ahead in the aiming pose. */
   function setGun(a, kind) {
     if (a.gunKind === kind) return;
@@ -551,10 +603,12 @@ export function createActors(assets) {
     const s = a.scale;
     const blaster = kind.startsWith('gun/');
     const box = blaster ? MODEL_BOX[kind] : null;
-    const sz = blaster ? (a.look.fam === 'robot' ? 0.95 : 0.66) : (a.look.fam === 'robot' ? 1.25 : 1); // blasters are oversized for people; machines have big hands
-    const fwd = blaster ? (box[5] - box[2]) * 0.2 * sz : 0.07;
+    // look.grip [size, forward, up] (metres before the look's scale): a big fist would swallow a gun set at the wrist
+    const grip = a.look.grip || [1, 0, 0];
+    const sz = (blaster ? (a.look.fam === 'robot' ? 0.95 : 0.66) : (a.look.fam === 'robot' ? 1.25 : 1)) * grip[0]; // blasters are oversized for people; machines have big hands
+    const fwd = (blaster ? (box[5] - box[2]) * 0.2 * sz : 0.07) + grip[1];
     const want = new THREE.Matrix4().compose(
-      new THREE.Vector3(p.x, p.y + (blaster ? 0.05 : 0.02) * s, p.z + fwd * s),
+      new THREE.Vector3(p.x, p.y + ((blaster ? 0.05 : 0.02) + grip[2]) * s, p.z + fwd * s),
       new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), blaster ? Math.PI : 0),
       new THREE.Vector3(s * sz, s * sz, s * sz));
     mesh.matrixAutoUpdate = false;
@@ -575,7 +629,8 @@ export function createActors(assets) {
     a.speed += ((st.speed || 0) - a.speed) * Math.min(1, dt * 10);
     a.shootT += dt; a.meleeT += dt;
     let part = 'idle', loop = true, rate = 1, time = null;
-    if (a.dead) { part = 'death'; loop = false; a.deadT += dt; time = a.deadT; }
+    if (a.dead && a.look.slump) { part = 'idle'; a.deadT += dt; }   // a machine knocked offline slumps where it stands (see slump)
+    else if (a.dead) { part = 'death'; loop = false; a.deadT += dt; time = a.deadT; }
     else if (a.roll > 0 && a.map.roll) { a.roll = Math.max(0, a.roll - dt / 0.3); part = 'roll'; loop = false; time = (1 - a.roll) * (clipOf(a, 'roll')?.clip.dur ?? 1) * 0.8; }
     else if (a.oneShot && a.map[a.oneShot]) {
       a.oneT += dt; part = a.oneShot; loop = false; time = a.oneT;
@@ -630,7 +685,14 @@ export function createActors(assets) {
       if (!holding) { armIn(a, 'UpperArm.L', -th); armIn(a, 'UpperArm.R', th); }
       else if (!a.twoHands) armIn(a, 'UpperArm.L', -th);
     }
-    if (a.look.wonky && !a.dead) wonky(a, dt);
+    if (a.look.wonky && !a.dead) wonky(a, dt, holding);
+    if (a.look.slump) slump(a, dt);
+    if (a.legs) plantLegs(a);
+    // look.fall: a body bulkier than the clip's lies higher when it is down (model units, eased in as it falls)
+    if (a.look.fall) {
+      const d = a.dead ? Math.min(1, Math.max(0, a.deadT / (clipOf(a, 'death')?.clip.dur || 1) * 1.6 - 0.3)) : 0;
+      a.inner.position.y = a.innerY + a.look.fall * a.inner.scale.y * d * d * (3 - 2 * d);
+    }
     if (a.look.fam === 'alien') creature(a, dt);
     if (a.gun && a.gunBase) {
       // recoil: the gun kicks back and up, then settles
@@ -651,25 +713,88 @@ export function createActors(assets) {
   }
 
   /** A lopsided machine: the head sits at a tilt and nods, the body rocks side to side as it walks. */
-  function wonky(a, dt) {
+  // look.wonky (0..1): how lopsided. Full: a head that sits askew and looks about, a servo that catches now and then
+  // (a jerk of the head that wobbles back), a rolling waddle with a hitch on the right leg. A little: just the tilt
+  // and the waddle, steady and level-headed, which reads as menace rather than charm.
+  function wonky(a, dt, holding) {
     const k = a.look.wonky;
-    a.wob = (a.wob ?? Math.random() * 6) + dt * (2 + a.speed * 2.2);
-    armIn(a, 'Head', k * (0.2 + Math.sin(a.wob * 0.7) * 0.06));
-    armIn(a, 'Body', k * Math.sin(a.wob) * Math.min(0.12, 0.03 + a.speed * 0.03));
+    const w = a.wonk || (a.wonk = { t: Math.random() * 9, tw: 0, twA: 1, twT: 1.5 + Math.random() * 4, look: 0, lookTo: 0, lookT: 1 + Math.random() * 3 });
+    w.t += dt;
+    let roll = k * (0.16 + Math.sin(w.t * 1.1) * 0.035), nod = k * Math.sin(w.t * 0.7 + 1) * 0.03, yaw = 0;
+    // the catch: only a properly wonky frame has it
+    if (k > 0.6) {
+      w.twT -= dt;
+      if (w.twT <= 0) { w.tw = 1; w.twA = Math.random() < 0.6 ? 1 : -1; w.twT = 2.5 + Math.random() * 5; }
+      if (w.tw > 0) {
+        w.tw = Math.max(0, w.tw - dt * 1.8);
+        const j = w.tw * w.tw * Math.cos((1 - w.tw) * 16);
+        roll += w.twA * 0.16 * j; nod += 0.08 * Math.abs(j);
+      }
+      // standing about, it looks around; with a gun up it watches the front
+      w.lookT -= dt;
+      if (w.lookT <= 0) { w.lookTo = holding || a.speed > 0.5 ? 0 : (Math.random() - 0.5) * 1.1; w.lookT = 1.5 + Math.random() * 3.5; }
+      if (holding) w.lookTo = 0;
+      w.look += (w.lookTo - w.look) * Math.min(1, dt * 5);
+      yaw = w.look * k;
+    }
+    // the waddle follows the stride (the clip's phase): weight rolls onto the planted foot, the right step hitches
+    let bodyRoll = 0, bodyNod = 0;
+    if ((a.part === 'walk' || a.part === 'run' || a.part === 'runAim') && a.speed > 0.3) {
+      const c = clipOf(a, a.part), ph = c ? (a.t / c.clip.dur) * Math.PI * 2 : 0;
+      const s = Math.min(1, a.speed / 3);
+      bodyRoll = -Math.cos(ph) * 0.07 * s * (0.5 + k * 0.5);
+      bodyNod = Math.pow(Math.max(0, -Math.cos(ph)), 6) * 0.07 * k * s;     // a lurch on the right step
+      roll -= bodyRoll * 0.6;                                                  // the head lags the body, so it bobbles
+    }
+    turnBone(a, 'Body', 0, 0, 1, bodyRoll);
+    if (bodyNod) turnBone(a, 'Body', 1, 0, 0, bodyNod);
+    turnBone(a, 'Head', 0, 0, 1, roll);
+    turnBone(a, 'Head', 1, 0, 0, nod);
+    if (yaw) turnBone(a, 'Head', 0, 1, 0, yaw);
+  }
+
+  /**
+   * look.slump { drop, nod, lean }: knocked offline, the frame sinks onto bent knees (Body drops, legIK bends them),
+   * leans forward, the head drops and the arms hang; brought back, it rises the same way. Drop is in model units.
+   */
+  function slump(a, dt) {
+    const sl = a.look.slump;
+    a.slumpK = Math.max(0, Math.min(1, (a.slumpK || 0) + (a.dead ? dt / 0.7 : -dt / 0.9)));
+    const k = a.slumpK * a.slumpK * (3 - 2 * a.slumpK);
+    // the lamp goes out as it drops, and flickers back on the way up
+    if (a.eyeMeshes) for (const m of a.eyeMeshes) m.visible = a.dead ? k < 0.3 : k < 0.05 || Math.sin(k * 40) > 0;
+    if (!k) return;
+    const body = boneOf(a, 'Body');
+    if (body) body.position.y -= sl.drop * k;
+    turnBone(a, 'Body', 1, 0, 0, sl.lean * k);
+    turnBone(a, 'Head', 1, 0, 0, sl.nod * k);
+    turnBone(a, 'Head', 0, 0, 1, 0.22 * k);
+    armIn(a, 'UpperArm.L', -0.12 * k); armIn(a, 'UpperArm.R', 0.12 * k);
+  }
+
+  /** Bend each knee so the shin ends on its foot (look.legIK), the knee pointing the way the figure faces. */
+  const legT = new THREE.Vector3(), legPole = new THREE.Vector3();
+  function plantLegs(a) {
+    a.root.updateMatrixWorld(true);
+    a.root.getWorldQuaternion(armR);
+    legPole.set(0, 0, 1).applyQuaternion(armR);
+    for (const l of a.legs) reach(l.up, l.lo, l.end, l.ft.getWorldPosition(legT), legPole);
   }
 
   /** Turn a bone about the body's forward axis (positive: toward +x, the figure's left). */
-  const armQ = new THREE.Quaternion(), armP = new THREE.Quaternion(), armR = new THREE.Quaternion(), fwd = new THREE.Vector3();
-  function armIn(a, name, ang) {
+  const armQ = new THREE.Quaternion(), armP = new THREE.Quaternion(), armR = new THREE.Quaternion(), fwd = new THREE.Vector3(), armT = new THREE.Quaternion();
+  function armIn(a, name, ang) { turnBone(a, name, 0, 0, 1, ang); }
+  /** Turn a bone about an axis given in the figure's own space (x: its left, y: up, z: forward). */
+  function turnBone(a, name, x, y, z, ang) {
     const bn = boneOf(a, name);
     if (!bn || !bn.parent) return;
     bn.parent.updateWorldMatrix(true, false);
     bn.parent.getWorldQuaternion(armP);
     a.root.getWorldQuaternion(armR);
-    fwd.set(0, 0, 1).applyQuaternion(armR);
+    fwd.set(x, y, z).applyQuaternion(armR);
     armQ.setFromAxisAngle(fwd, ang);
     // local' = parent^-1 * turn * parent * local
-    bn.quaternion.premultiply(armP.clone().invert().multiply(armQ).multiply(armP));
+    bn.quaternion.premultiply(armT.copy(armP).invert().multiply(armQ).multiply(armP));
   }
 
   /** Creatures have no walk, strike or death clips: bob, lean, lunge and collapse instead. */
