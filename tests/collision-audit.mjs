@@ -6,7 +6,7 @@
 // "Invisible": blocking tiles (not walls or rock) with nothing drawn on them.
 import { MODEL_BOX } from '../js/data/models.js';
 import { PH_BOX } from '../js/data/ph.js';
-import { WRECK_POSE } from '../js/gen/dress.js';
+import { wreckFit } from '../js/gen/dress.js';
 import { SOLID, ROCK, TILE, PX } from '../js/content.js';
 import { generateLevel } from '../js/gen/index.js';
 import * as R from '../js/rules.js';
@@ -21,7 +21,7 @@ function covered(L) {
   // in the wall's frame (gen/dress.js), measured from the wall face
   const all = [...L.pieces,
     ...(L.clutter || []).map((c) => ({ ...c, m: '@ph', b: PH_BOX[c.m.slice(3)] })),
-    ...(L.wrecks || []).map((w) => { const P = WRECK_POSE[w.pose], f = P.foot; return { m: '@wreck', x: w.x - Math.cos(w.out) * P.off, z: w.z - Math.sin(w.out) * P.off, r: Math.atan2(Math.cos(w.out), Math.sin(w.out)), f }; })];
+    ...(L.wrecks || []).map((w) => { const P = wreckFit(w.look, w.pose), f = P.foot; return { m: '@wreck', x: w.x - Math.cos(w.out) * P.off, z: w.z - Math.sin(w.out) * P.off, r: Math.atan2(Math.cos(w.out), Math.sin(w.out)), f }; })];
   L.pieces = all;
   all.forEach((p, i) => {
     let x0, x1, z0, z1, y0, y1;

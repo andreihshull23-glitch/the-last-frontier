@@ -10,7 +10,7 @@ import { Merger } from './assets.js';
 import { registerTints } from './tints.js';
 import { createPost } from './post.js';
 import { PLACES, placeOf, paintEnvironment } from './places.js';
-import { buildWrecks } from './wrecks.js';
+import { buildWrecks, measureWreck } from './wrecks.js';
 import { makeCase } from './cases.js';
 import { createGore } from './gore.js';
 import { drawHUD, toast } from '../hud.js';
@@ -2155,5 +2155,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
   };
 
   r.resize();
+  // tests/wreckfoot.mjs: how much floor a posed wreck covers
+  r.measureWreck = (look, pose, off, turn) => measureWreck(THREE, actors, look, pose, off, turn);
   return r;
 }

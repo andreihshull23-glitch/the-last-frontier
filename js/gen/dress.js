@@ -9,6 +9,7 @@
 // cover a body cannot walk through but a bullet clears and a jump can.
 import { TILE, PX, SOLID, OPAQUE, BLOCKS_SHOT } from '../content.js';
 import { PH_BOX } from '../data/ph.js';
+import { WRECK_FOOT } from '../data/wrecks.js';
 import { buildNav, floodFrom } from '../level.js';
 
 const TM = TILE / PX;
@@ -34,13 +35,19 @@ export const WRECKS = {
   mine: { count: 2, list: [{ look: 'grunt', pose: 'dead' }, { look: 'deputy', pose: 'slump' }] },
   hollow: { count: 2, list: [{ look: 'trooper', pose: 'dead', wash: 0.5 }, { look: 'grunt', pose: 'slump', wash: 0.5 }] },
 };
-// where a posed figure lies, in metres from the wall face: [along0, along1, out0, out1, height], and how far
-// out from the wall its root stands (`off`); `turn` is added to the facing (a body lies along the wall)
+// How a pose sits against its wall: `off` metres from the wall face to the figure's root, `turn` added to its
+// facing, `foot` the floor it covers [along0, along1, out0, out1, height]. These are fallbacks: the measured
+// numbers per figure and pose are js/data/wrecks.js (tests/wreckfoot.mjs), read through wreckFit().
 export const WRECK_POSE = {
   dead: { off: 0.55, turn: Math.PI / 2, foot: [-1.05, 1.05, 0.1, 1.0, 0.35] },
   slump: { off: 0.32, turn: 0, foot: [-0.38, 0.38, 0.0, 1.05, 1.0] },
   idle: { off: 0.4, turn: 0, foot: [-0.3, 0.3, 0.1, 0.7, 1.8] },
 };
+
+/** How a wreck (look, pose) sits against its wall: { off, turn, foot } (measured, else the pose's fallback). */
+export function wreckFit(look, pose) {
+  return WRECK_FOOT[`${look}/${pose}`] || WRECK_POSE[pose] || WRECK_POSE.idle;
+}
 
 /** Which entry of PLACES (gfx/places.js) a level wears; the generators need it too, for its dressing. */
 export function placeOf(L) {
@@ -147,11 +154,18 @@ export function dressLevel(L, seed) {
   const placed = [];   // [{ list, entry, tiles, height }]
   // wrecks: a figure posed against the wall, a body lying along it
   if (W) {
-    const wide = Math.max(...W.list.map((d) => { const f = (WRECK_POSE[d.pose] || WRECK_POSE.idle).foot; return f[1] - f[0] + 0.1; }));
-    const spots = wallSpots(L, seed + 911, { every: 40, width: wide, depth: 1.6, minStart: 10 });
-    for (let k = 0; k < Math.min(W.count, spots.length); k++) {
-      const s = spots[Math.floor((k / W.count) * spots.length)];
-      const def = W.list[(seed + k) % W.list.length], P = WRECK_POSE[def.pose] || WRECK_POSE.idle;
+    // each wreck needs its own width of wall and its depth of floor plus a walkway past it
+    const cache = new Map();
+    const spotsFor = (f) => {
+      const wide = Math.round((2 * Math.max(-f[0], f[1]) + 0.1) * 2) / 2, deep = Math.round((f[3] + 1.2) * 2) / 2, key = wide + ',' + deep;
+      if (!cache.has(key)) cache.set(key, wallSpots(L, seed + 911, { every: 24, width: wide, depth: deep, minStart: 10 }));
+      return cache.get(key);
+    };
+    for (let k = 0; k < W.count; k++) {
+      const def = W.list[(seed + k) % W.list.length], P = wreckFit(def.look, def.pose);
+      const spots = spotsFor(P.foot);
+      if (!spots.length) continue;
+      const s = spots[Math.floor(((k + hash(k, 7, seed)) / W.count) * spots.length) % spots.length];
       const facing = Math.PI / 2 - s.out + P.turn;
       const x = s.x + Math.cos(s.out) * P.off, z = s.z + Math.sin(s.out) * P.off;
       // footprint in the wall's frame: along the wall (a) and out from it (b); the frame's turn r puts +b on `out`

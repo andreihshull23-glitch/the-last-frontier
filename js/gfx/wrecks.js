@@ -40,6 +40,20 @@ function bakeFigure(THREE, actors, look, pose, x, z, facing) {
   return { pos, col, idx, n };
 }
 
+/**
+ * Measure a posed figure for gen/dress.js: baked with its root `off` metres out from a wall along +x (the wall
+ * face at x = 0), facing as dress.js faces it. Returns the box it covers, [x0, z0, x1, z1, top] (tools:
+ * tests/wreckfoot.mjs writes js/data/wrecks.js from it).
+ */
+export function measureWreck(THREE, actors, lookName, pose, off, turn) {
+  const look = LOOKS[lookName];
+  if (!look) return null;
+  const b = bakeFigure(THREE, actors, look, pose, off, 0, Math.PI / 2 + turn);
+  const bb = [Infinity, Infinity, -Infinity, -Infinity, 0];
+  for (let i = 0; i < b.n; i++) { const x = b.pos[i * 3], y = b.pos[i * 3 + 1], z = b.pos[i * 3 + 2]; bb[0] = Math.min(bb[0], x); bb[1] = Math.min(bb[1], z); bb[2] = Math.max(bb[2], x); bb[3] = Math.max(bb[3], z); bb[4] = Math.max(bb[4], y); }
+  return bb;
+}
+
 /** The wrecks the level lists (L.wrecks): a Group (one merged mesh), or null. */
 export function buildWrecks(THREE, assets, actors, L) {
   const parts = [];

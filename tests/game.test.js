@@ -2043,7 +2043,7 @@ test('a reload keeps the deck as it was grown, and a shutter says what opens it'
 
 test('clutter and wrecks are chosen at level build: deterministic, solid, and they cut nothing off', async () => {
   const { PH_BOX } = await import('../js/data/ph.js');
-  const { footTiles, WRECK_POSE, SHOT_H } = await import('../js/gen/dress.js');
+  const { footTiles, wreckFit, SHOT_H } = await import('../js/gen/dress.js');
   const specs = [{ gen: 'town', seed: 20251 }, ...Object.values(CHAPTERS).map((d) => d.level).filter(Boolean).slice(0, 7).map((l) => ({ ...l, seed: 3 })),
     ...[1, 2, 3].map((floor) => ({ gen: 'descent', floor, seed: 9 }))];
   let clutter = 0, wrecks = 0;
@@ -2065,7 +2065,7 @@ test('clutter and wrecks are chosen at level build: deterministic, solid, and th
       }
     }
     for (const w of L.wrecks) {
-      const P = WRECK_POSE[w.pose];
+      const P = wreckFit(w.look, w.pose);
       const tiles = footTiles(L, w.x - Math.cos(w.out) * P.off, w.z - Math.sin(w.out) * P.off, Math.atan2(Math.cos(w.out), Math.sin(w.out)), P.foot[0], P.foot[1], P.foot[2], P.foot[3]);
       assert.ok(tiles.length > 0);
       for (const i of tiles) assert.ok(L.flags[i] & CONTENT.SOLID, `${w.look} wreck blocks`);
