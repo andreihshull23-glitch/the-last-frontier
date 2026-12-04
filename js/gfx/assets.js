@@ -563,6 +563,36 @@ export class Merger {
     face(p101, p100, p110, p111, N(1, 0, 0), 1);
     face(p000, p001, p011, p010, N(-1, 0, 0), 1);
   }
+  // A face from 4 points (the last may repeat the third for a triangle), its normal from its own corners.
+  _face(p, colors) {
+    const ax = p[3] - p[0], ay = p[4] - p[1], az = p[5] - p[2], bx = p[6] - p[0], by = p[7] - p[1], bz = p[8] - p[2];
+    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const l = Math.hypot(nx, ny, nz) || 1;
+    this.addQuad(p, [nx / l, ny / l, nz / l], colors);
+  }
+  // A box like addBox with its upright edges and top edges chamfered by `b` metres, so light catches an
+  // edge instead of a hard corner (the surface library's normal map does the rest).
+  addBevelBox(x, y, z, sx, sy, sz, ry, cTop, cBot = null, b = 0.03) {
+    const c = Math.cos(ry), s = Math.sin(ry);
+    const hx = sx / 2, hz = sz / 2, y1 = sy - b;
+    const bot = cBot || [cTop[0] * 0.8, cTop[1] * 0.8, cTop[2] * 0.8];
+    const mid = [0, 1, 2].map((i) => bot[i] + (cTop[i] - bot[i]) * (y1 / sy));
+    const P = (lx, ly, lz) => [x + lx * c + lz * s, y + ly, z - lx * s + lz * c];
+    // the outline, corners cut, anticlockwise seen from above (-z first)
+    const oct = [[-hx + b, -hz], [hx - b, -hz], [hx, -hz + b], [hx, hz - b], [hx - b, hz], [-hx + b, hz], [-hx, hz - b], [-hx, -hz + b]];
+    const inner = [[-hx + b, -hz + b], [hx - b, -hz + b], [hx - b, -hz + b], [hx - b, hz - b], [hx - b, hz - b], [-hx + b, hz - b], [-hx + b, hz - b], [-hx + b, -hz + b]];
+    for (let i = 0; i < 8; i++) {
+      const a = oct[i], d = oct[(i + 1) % 8];
+      // the side, floor to the start of the bevel
+      this._face([...P(d[0], 0, d[1]), ...P(a[0], 0, a[1]), ...P(a[0], y1, a[1]), ...P(d[0], y1, d[1])], [...bot, ...bot, ...mid, ...mid]);
+      // the bevel up to the top face (a triangle at the corners)
+      const ia = inner[i], id = inner[(i + 1) % 8];
+      if (ia[0] === id[0] && ia[1] === id[1]) this._face([...P(d[0], y1, d[1]), ...P(a[0], y1, a[1]), ...P(ia[0], sy, ia[1]), ...P(ia[0], sy, ia[1])], [...mid, ...mid, ...cTop, ...cTop]);
+      else this._face([...P(d[0], y1, d[1]), ...P(a[0], y1, a[1]), ...P(ia[0], sy, ia[1]), ...P(id[0], sy, id[1])], [...mid, ...mid, ...cTop, ...cTop]);
+    }
+    this._face([...P(-hx + b, sy, hz - b), ...P(hx - b, sy, hz - b), ...P(hx - b, sy, -hz + b), ...P(-hx + b, sy, -hz + b)], [...cTop, ...cTop, ...cTop, ...cTop]);
+    this._face([...P(-hx, 0, -hz), ...P(hx, 0, -hz), ...P(hx, 0, hz), ...P(-hx, 0, hz)], [...bot, ...bot, ...bot, ...bot]);
+  }
   // A tapered cylinder (radius r0 at the base, r1 at the top), flat shaded. With axis 'x' it lies on
   // its side, centred on (x, y, z), turned by ry: a wheel. Then cTop colours the faces, cBot the rim.
   addCyl(x, y, z, r0, h, r1, cTop, cBot = null, seg = 10, axis = 'y', ry = 0) {

@@ -1,9 +1,9 @@
 // Mercy Deck: the walkable hub between runs. Level 12 of the Spire, a sealed concourse of open-fronted
 // stalls under neon. The layout is fixed; what stands in it depends on the campaign (investments,
 // names on the Wall, how well the deck is doing).
-import { PX, MACRO, ROCK, GROUND, SHOPS, DECK_AREAS } from '../content.js';
+import { PX, MACRO, ROCK, SOLID, GROUND, SHOPS, DECK_AREAS } from '../content.js';
 import { makeRng } from '../rng.js';
-import { createLevel, place, box, cyl, paint, setTile, reserve, WALL } from '../level.js';
+import { createLevel, place, box, cyl, paint, setTile, reserve, addFlags, WALL } from '../level.js';
 
 const P = (m) => m * PX;
 const M = 4;                    // metres per macro cell
@@ -44,7 +44,7 @@ export const ROOMS = {
     seats: [[3.6, 3.1, -Math.PI / 2], [5.6, 5.9, Math.PI], [9.4, 5.6, 0]],
     dress: [
       ['booth', 3.0, 0, C.pink], ['booth', 7.5, 0, C.amber], ['booth', 12.0, 0, C.pink],
-      ['box', 11.5, 5.6, 2.6, 0.8, 1.4, '#1d4a36', { c2: '#14151f', solid: true }],          // the pool table
+      ['pool', 11.5, 5.6],                                                                       // the pool table
       ['neon', 11.5, 0.81, 4.92, 2.6, 0.03, 0.04, C.cyan], ['neon', 11.5, 0.81, 6.28, 2.6, 0.03, 0.04, C.cyan],
       ['lamp', 11.5, 5.6, C.warm, 2.6], ['lamp', 3.0, 1.25, C.amber, 2.7], ['lamp', 7.5, 1.25, C.amber, 2.7], ['lamp', 12.0, 1.25, C.amber, 2.7],
       ['box', 0.45, 5.2, 0.7, 1.6, 0.9, '#2a1d30', { c2: '#14151f', solid: true }],          // the jukebox
@@ -95,7 +95,7 @@ export const ROOMS = {
       ['prop', 'station/chair', 4.4, 2.0, { s: 0.6 }], ['prop', 'station/chair', 7.6, 2.0, { s: 0.6 }],
       ['prop', 'cyber/computer-large', 1.1, 0.8, { s: 0.7 }], ['prop', 'station/computer-system', 3.2, 0.7, { s: 0.6 }],
       ['prop', 'cyber/antenna-1', 1.1, 0.6, { y: 2.2, solid: false }],
-      ['prop', 'station/bed-single', 10.6, 2.0, { s: 0.6 }], ['prop', 'scifi/prop-crate3', 11.0, 6.6, { y: 0.5, r: 0.4 }],
+      ['prop', 'station/bed-single', 10.6, 2.0, { s: 0.6, t: 'bedding' }], ['prop', 'scifi/prop-crate3', 11.0, 6.6, { y: 0.5, r: 0.4 }],
       ['prop', 'scifi/prop-crate4', 10.6, 5.4, { y: 0.6 }],
       ['pinboard', 0.06, 4.4],
       ['sign', 'NOBODY IS LISTED HERE EITHER', 6.0, 2.9, 0.06, 4.4, 0.5, 0, 1, C.green],
@@ -192,8 +192,12 @@ export function generateTown(spec = {}) {
 
   /** A service counter: dark body, a lit edge on the customer's side. */
   const counter = (x, z, len, col, towards) => {
-    box(L, x, 0, z, len, 1.0, 0.8, STEEL, { c2: STEEL2, solid: true });
-    box(L, x, 1.0, z, len + 0.14, 0.07, 0.94, '#3c4060');
+    // a recessed kick plate, the body in panels, a worn steel edge and a top that overhangs the customer's side
+    box(L, x, 0, z - towards * 0.04, len - 0.1, 0.12, 0.7, '#0e0f14', { solid: true });
+    box(L, x, 0.12, z, len, 0.88, 0.8, STEEL, { c2: STEEL2, solid: true });
+    for (let k = 1; k < Math.round(len / 0.9); k++) box(L, x - len / 2 + k * (len / Math.round(len / 0.9)), 0.16, z + towards * 0.395, 0.025, 0.78, 0.01, STEEL2, { bevel: 0 });
+    box(L, x, 0.98, z + towards * 0.04, len + 0.16, 0.03, 0.96, '#6a665e', { bevel: 0.01 });
+    box(L, x, 1.0, z + towards * 0.04, len + 0.14, 0.05, 0.94, '#3a3430', { c2: '#2a2622' });
     glow(x, 0.5, z + towards * 0.42, len - 0.2, 0.05, 0.04, col);
   };
   /** Shelving against a wall with rows of stock. */
@@ -206,10 +210,20 @@ export function generateTown(spec = {}) {
     }
   };
   const table = (x, z, col) => {
-    cyl(L, x, 0, z, 0.1, 0.78, STEEL2);
-    cyl(L, x, 0.78, z, 0.62, 0.06, '#34384f', { solid: true, seg: 12 });
-    const ring = cyl(L, x, 0.74, z, 0.66, 0.03, col, { seg: 12 }); ring.glow = true;
-    for (const a of [0.6, 2.7, 4.6]) cyl(L, x + Math.cos(a) * 1.05, 0, z + Math.sin(a) * 1.05, 0.2, 0.48, '#2c2f44', { solid: true, seg: 8 });
+    // a cafe table: weighted foot, steel column, a laminate top in a worn metal band; stools with a
+    // footring and a padded seat
+    cyl(L, x, 0, z, 0.3, 0.04, STEEL2, { seg: 16, top: 0.26 });
+    cyl(L, x, 0.04, z, 0.05, 0.72, '#4a4a52', { seg: 10 });
+    cyl(L, x, 0.74, z, 0.63, 0.04, '#6a665e', { seg: 20, solid: true });
+    cyl(L, x, 0.78, z, 0.6, 0.02, '#2e2a28', { seg: 20 });
+    const ring = cyl(L, x, 0.72, z, 0.5, 0.015, col, { seg: 16 }); ring.glow = true;
+    for (const a of [0.6, 2.7, 4.6]) {
+      const sx = x + Math.cos(a) * 1.0, sz = z + Math.sin(a) * 1.0;
+      cyl(L, sx, 0, sz, 0.18, 0.03, STEEL2, { seg: 12, solid: true });
+      cyl(L, sx, 0.03, sz, 0.035, 0.42, '#4a4a52', { seg: 8, solid: true });
+      cyl(L, sx, 0.2, sz, 0.15, 0.02, '#5a5a62', { seg: 12, solid: true });
+      cyl(L, sx, 0.45, sz, 0.19, 0.07, '#3a2430', { c2: '#24161c', seg: 14, solid: true });
+    }
   };
 
   // ---- the stalls --------------------------------------------------------------------
@@ -326,9 +340,9 @@ export function generateTown(spec = {}) {
   {
     const F = frames.stable;
     stand('stable', F.W / 2 + 1.2, 4.6, 3.6, 'keeper_stable');
-    prop('station/container-flat', ...F.T(1.6, F.D - 2.0), { s: 0.8, r: F.r });
-    prop('station/container', ...F.T(1.3, 2.2), { s: 0.7 });
-    prop('station/container-tall', ...F.T(F.W - 1.1, F.D - 1.1), { s: 0.7 });
+    prop('station/container-flat', ...F.T(1.6, F.D - 2.0), { s: 0.8, t: 'freight', r: F.r });
+    prop('station/container', ...F.T(1.3, 2.2), { s: 0.7, t: 'freight' });
+    prop('station/container-tall', ...F.T(F.W - 1.1, F.D - 1.1), { s: 0.7, t: 'freight' });
     prop('cyber/lever', ...F.T(F.W / 2 + 3.4, 4.6), { r: F.r });
     prop('scifi/prop-pipeholder', ...F.T(F.W / 2 - 1.0, F.D - 0.8), { r: F.r });
   }
@@ -439,13 +453,13 @@ export function generateTown(spec = {}) {
     sign('FREIGHT LIFT', 9.47, 3.85, lz, 6.4, 0.86, 1, 0, NEON.gold);
     light(8, 3, lz, NEON.gold, 11);
     L.items.push({ kind: 'ride', x: P(lx), y: P(lz), r: 120 });
-    prop('station/container-wide', 5.0, lz - 6.8, { s: 0.8 });
+    prop('station/container-wide', 5.0, lz - 6.8, { s: 0.8, t: 'freight' });
     // the QuikCred kiosk: a tired company terminal that still takes deposits from people who do not exist
     prop('cyber/computer', 7.2, lz - 7.2, { r: Math.PI / 2 });
     sign('QUIKCRED', 7.2, 2.5, lz - 6.6, 1.8, 0.45, 0, 1, NEON.green);
     light(7.2, 2.2, lz - 6.2, NEON.green, 6);
     shopSpot('atm', 7.2, lz - 5.9, 50);
-    if (!has('gantry')) prop('station/container-flat', 5.4, lz + 6.8, { s: 0.8, r: Math.PI / 2 });   // where the gantry hatch is
+    if (!has('gantry')) prop('station/container-flat', 5.4, lz + 6.8, { s: 0.8, r: Math.PI / 2, t: 'freight' });   // where the gantry hatch is
     if (invest.includes('watchtower')) {
       for (const dz of [-4.2, 4.2]) {
         box(L, 10.6, 0, lz + dz, 0.5, 2.2, 0.5, STEEL, { c2: STEEL2, solid: true });
@@ -509,7 +523,7 @@ export function generateTown(spec = {}) {
     for (let k = 0; k < 4; k++) {
       const x = x0 + 1.8 + k * 2.8, z = 6.4 + (k % 2) * 1.6;
       L.spawns.push({ kind: 'target', x: P(x), y: P(z + 1.0), respawn: 2.5 });
-      box(L, x, 0, z, 0.5, 0.9, 0.5, STEEL, { c2: STEEL2 });
+      box(L, x, 0, z, 0.5, 0.9, 0.5, STEEL, { c2: STEEL2, solid: true });
       glow(x, 0.9, z, 0.56, 0.04, 0.56, NEON.red);
     }
     for (let z = 8; z <= 16; z += 4) { glow(x0 + 0.2, 0.02, z, 0.06, 0.02, 3.0, NEON.red); glow(x1 - 0.2, 0.02, z, 0.06, 0.02, 3.0, NEON.red); }
@@ -616,7 +630,7 @@ function buildRooms(L, areas, h) {
       edgeBox(R.door, 0.12, w, 0, 2.8, 0.14, '#3a3c4c', { c2: '#202230' });
       for (let k = 0; k < 9; k++) edgeBox(R.door, 0.2, w - 0.1, 0.25 + k * 0.28, 0.04, 0.03, '#25262f');
       edgeBox(R.door, 0.2, w - 0.2, 0.1, 0.06, 0.04, C.amber).glow = true;
-      for (const t of [g0 - 0.3, g1 + 0.3]) edgeBox(t, 0.2, 0.3, 0, 3.1, 0.3, DARK, { c2: DARK2 });
+      for (const t of [g0 - 0.3, g1 + 0.3]) edgeBox(t, 0.2, 0.3, 0, 3.1, 0.3, DARK, { c2: DARK2, solid: 'wall' });
       edgeBox(R.door, 0.2, w + 0.6, 2.8, 0.3, 0.3, DARK, { c2: DARK2 });
       const [sx, sz] = at(R.door, 0.38);
       L.signs.push({ text: A.sign || A.name.toUpperCase(), x: sx, y: 3.35, z: sz, w: Math.min(3.2, w + 0.8), h: 0.5, nx, nz, bg: '#0a0b14', fg: '#6c7088', glow: false, area: id });
@@ -709,12 +723,34 @@ function furnish(L, R, id, h) {
     } else if (kind === 'booth') {
       // against the north wall: a high-backed bench, a table, a bench facing it
       const [, dx, dz, col] = e;
+      // upholstered benches on a dark plinth, a laminate table on one steel leg with a metal edge
       const x = X(dx), z = Z(dz);
-      box(L, x, 0, z + 0.35, 2.0, 1.15, 0.55, '#3a2030', { c2: '#1a1018', solid: true });
-      box(L, x, 0, z + 1.25, 1.4, 0.75, 0.75, '#34384f', { c2: STEEL2, solid: true });
-      h.glow(x, 0.74, z + 1.25 + 0.39, 1.3, 0.03, 0.03, col);
-      box(L, x, 0, z + 2.1, 2.0, 0.45, 0.5, '#3a2030', { c2: '#1a1018', solid: true });
-      box(L, x, 0.45, z + 2.32, 2.0, 0.55, 0.12, '#3a2030', { c2: '#1a1018' });
+      const bench = (zc, back) => {
+        box(L, x, 0, zc, 2.0, 0.1, 0.55, '#141014', { solid: true });                                        // plinth (kick)
+        box(L, x, 0.1, zc, 2.0, 0.34, 0.55, '#4a2430', { c2: '#2a141c', solid: true });                       // seat
+        box(L, x, 0.42, zc - back * 0.02, 1.96, 0.05, 0.5, '#5a2c3a');                                         // cushion
+        box(L, x, 0.44, zc + back * 0.21, 2.0, back < 0 ? 0.71 : 0.56, 0.13, '#4a2430', { c2: '#2a141c' });     // backrest
+        for (const dz2 of [-0.66, 0, 0.66]) box(L, x + dz2, 0.5, zc + back * 0.145, 0.02, 0.45, 0.01, '#2a141c', { bevel: 0 });   // tufting seams
+      };
+      bench(z + 0.35, -1);
+      box(L, x, 0, z + 1.25, 0.18, 0.68, 0.18, STEEL2, { solid: true });                                     // table leg
+      box(L, x, 0, z + 1.25, 0.7, 0.04, 0.5, STEEL2);                                                       // its foot
+      box(L, x, 0.68, z + 1.25, 1.44, 0.035, 0.79, '#7a7468', { bevel: 0.01 });                             // metal edge
+      box(L, x, 0.7, z + 1.25, 1.4, 0.04, 0.75, '#3a3634', { c2: '#2a2624' });                               // laminate top
+      { const tx0 = Math.floor((x - 0.7) / TM), tx1 = Math.floor((x + 0.7) / TM), tz0 = Math.floor((z + 0.9) / TM), tz1 = Math.floor((z + 1.6) / TM);
+        for (let ty = tz0; ty <= tz1; ty++) for (let tx = tx0; tx <= tx1; tx++) addFlags(L, tx, ty, SOLID, 7); }
+      h.glow(x, 0.69, z + 1.25 + 0.4, 1.3, 0.02, 0.02, col);
+      bench(z + 2.1, 1);
+    } else if (kind === 'pool') {
+      // a pool table: dark wood body on four legs, green cloth inside a cushioned rail, corner pockets
+      const [, dx, dz] = e;
+      const x = X(dx), z = Z(dz);
+      for (const a of [-1.15, 1.15]) for (const b of [-0.58, 0.58]) box(L, x + a, 0, z + b, 0.14, 0.62, 0.14, '#24160e');
+      box(L, x, 0.56, z, 2.5, 0.2, 1.3, '#3a2216', { c2: '#24160e', solid: true });
+      box(L, x, 0.76, z, 2.36, 0.02, 1.16, '#1d4a36', { bevel: 0 });
+      for (const b of [-0.62, 0.62]) box(L, x, 0.76, z + b, 2.6, 0.06, 0.12, '#2e1a10', { bevel: 0.015 });
+      for (const a of [-1.24, 1.24]) box(L, x + a, 0.76, z, 0.12, 0.06, 1.36, '#2e1a10', { bevel: 0.015 });
+      for (const a of [-1.17, 0, 1.17]) for (const b of [-0.56, 0.56]) box(L, x + a, 0.775, z + b, 0.1, 0.01, 0.1, '#0a0806', { bevel: 0 });
     } else if (kind === 'stool') {
       const [, dx, dz, col] = e;
       cyl(L, X(dx), 0, Z(dz), 0.08, 1.05, STEEL2);

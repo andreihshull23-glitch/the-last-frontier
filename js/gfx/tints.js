@@ -57,9 +57,17 @@ export function registerTints(assets) {
   T('clinic', remap([{ sat: [0, 1], h: 0.42, s: 0.18, lMul: 1.0 }]));
   T('machine', chain(remap([{ sat: [0, 1], sMul: 0.55, lMul: 0.8 }]), multiply(0.9, 0.82, 0.74)));
   T('mine', chain(remap([{ sat: [0, 1], sMul: 0.72 }]), multiply(0.74, 0.7, 0.72)));
-  T('hollow', remap([{ sat: [0, 1], h: 0.74, s: 0.28, lMul: 0.62 }]));
-  T('hollow_glow', remap([{ sat: [0, 1], h: 0.72, s: 0.6, lMul: 1.15 }]));
+  // the Hollow: dark stone and black glass, cold grey-brown; violet and sick green only in what grows and glows
+  T('hollow', chain(remap([{ sat: [0, 1], h: 0.07, s: 0.07, lMul: 0.5 }]), multiply(0.94, 0.92, 0.94)));
+  T('hollow_glow', remap([{ sat: [0, 1], h: 0.76, s: 0.55, lMul: 1.0 }]));
+  T('hollow_sick', remap([{ sat: [0, 1], h: 0.27, s: 0.45, lMul: 0.85 }]));
+  T('hollow_growth', remap([{ sat: [0, 1], h: 0.2, s: 0.18, lMul: 0.4 }]));
   T('dark', multiply(0.62, 0.6, 0.62));
+  // freight containers and crates: the kit's yellow and blue stripes become rust-red paint on worn grey steel
+  T('freight', remap([{ sat: [0.3, 1], h: 0.05, s: 0.3, lMul: 0.5 }, { sat: [0, 0.3], h: 0.6, s: 0.07, lMul: 0.55 }]));
+  T('freight_red', remap([{ sat: [0.3, 1], h: 0.99, s: 0.42, lMul: 0.46 }, { sat: [0, 0.3], h: 0.6, s: 0.07, lMul: 0.5 }]));
+  // a cot or bunk somebody slept in: grey-brown canvas and dull frame, not the kit's blue and white stripes
+  T('bedding', remap([{ sat: [0, 1], h: 0.08, s: 0.14, lMul: 0.5 }]));
   T('timber', remap([{ sat: [0, 1], h: 0.64, s: 0.14, lMul: 0.55 }]));
   T('canvas', remap([{ hue: [0.5, 0.75], h: 0.6, s: 0.12, lMul: 0.7 }]));
   T('tent_red', remap([{ hue: [0.5, 0.75], h: 0.95, s: 0.55, lMul: 0.75 }]));

@@ -412,11 +412,11 @@ function post(ctx, p, F, u, v, faction, a = null) {
 function cacheAt(ctx, F, u, v, tier = 0) { ctx.caches.push({ x: P(F.X + u), y: P(F.Z + v), tier }); }
 /** A squatter's shack: a container with one side open, a tarp, a light. (Once a tent.) */
 function tent(L, x, z, r, kind = 0) {
-  place(L, kind === 1 ? 'station/container-flat' : 'station/container-flat-open', x, z, { r, s: 0.85, t: kind === 2 ? 'tent_red' : 'deckprop' });
+  place(L, kind === 1 ? 'station/container-flat' : 'station/container-flat-open', x, z, { r, s: 0.85, t: kind === 2 ? 'freight_red' : 'freight' });
   const g = box(L, x, 1.6, z, 0.06, 0.06, 1.8, ['#ff3fa4', '#3fe0ff', '#ffb43f'][kind % 3], { r }); g.glow = true;
 }
 /** Things that were wood and canvas once. */
-function cot(L, x, z, r) { place(L, 'station/bed-single', x, z, { r, s: 0.6, t: 'deckprop', solid: 'low' }); }
+function cot(L, x, z, r) { place(L, 'station/bed-single', x, z, { r, s: 0.6, t: 'bedding', solid: 'low' }); }
 function bench(L, x, z, r) { box(L, x, 0, z, 1.4, 0.45, 0.42, '#3a3e52', { r, c2: '#22252f', solid: true }); }
 function fence(L, x, z, r) { place(L, 'cyber/fence', x, z, { r, s: [2.2, 0.62, 1], t: 'street', solid: 'auto' }); }
 function sign(L, x, z, r) {
@@ -668,7 +668,7 @@ const BUILDERS = {
     tent(L, ...F.at(cx - 2.6, cz - 1.6), 0.6, 2); tent(L, ...F.at(cx + 2.4, cz - 2), -0.4, 1);
     campfire(L, ...F.at(cx, cz + 0.8), false);
     crate(L, ...F.at(cx + 3, cz + 1.8), 0.4, 0.8); cot(L, ...F.at(cx - 2.2, cz + 2.4), 2);
-    L.lights.push({ x: F.X + cx + 3, y: 1.0, z: F.Z + cz + 1.8, c: hollow ? [0.6, 0.5, 1] : [1, 0.7, 0.4], r: 7, kind: 'lantern' });
+    L.lights.push({ x: F.X + cx + 3, y: 1.0, z: F.Z + cz + 1.8, c: hollow ? [0.5, 0.9, 0.55] : [1, 0.7, 0.4], r: 7, kind: 'lantern' });
     post(ctx, p, F, cx - 0.6, cz + 2.6, 'hollow');
     cacheAt(ctx, F, cx + 0.6, cz - 1.8, 1); cacheAt(ctx, F, cx - 3.6, cz + 0.6, 0);
     return { name: 'Lost camp', objective: F.sim(cx + 1.4, cz + 0.2), boss: F.sim(cx, cz + 3) };

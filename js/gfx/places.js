@@ -98,12 +98,12 @@ export const PLACES = {
     env: { sky: '#0e0b08', floor: '#060504', bands: [], bulbs: '#ffb060' },
   },
   hollow: {
-    grade: { shadows: '#1a1030', mids: '#6a7a8a', highs: '#c8ffd8', strength: 0.36, sat: 0.72, contrast: 1.05, lift: [0.010, 0.004, 0.020], exposure: 1.0 },
-    haze: { color: '#7a58c0', density: 0.6, fog: 1.0 },
-    look: { surface: 0.9, bump: 1.3, wet: 0.35, wetGain: 2.0, grime: 0.2, grid: 1.0, env: 0.45, rim: [0.45, 0.3, 0.75] },
-    env: { sky: '#160e26', floor: '#08060e', bands: [['#7dffb0', 0.55, 0.01], ['#a070ff', 0.62, 0.03]] },
-    // the air: dimmer and greyer than the level's violet, so the Hollow's own glow (green, violet) carries it
-    light: { sky: '#58507a', ground: '#141020', hemi: 0.36 },
+    grade: { shadows: '#141216', mids: '#76787a', highs: '#d6f0dc', strength: 0.32, sat: 0.7, contrast: 1.08, lift: [0.007, 0.006, 0.008], exposure: 1.1 },
+    haze: { color: '#4c4850', density: 0.6, fog: 1.0 },
+    look: { surface: 0.9, bump: 1.3, wet: 0.35, wetGain: 2.0, grime: 0.2, grid: 1.0, env: 0.45, rim: [0.4, 0.38, 0.46] },
+    env: { sky: '#121012', floor: '#080707', bands: [['#7dffb0', 0.55, 0.01], ['#a070ff', 0.62, 0.03]] },
+    // the air: cold grey-brown, so the Hollow's own glow (green, violet) carries the colour, not a wash
+    light: { sky: '#56545a', ground: '#14110f', hemi: 0.36 },
   },
 };
 

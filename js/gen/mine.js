@@ -5,7 +5,7 @@ import { TILE, PX, MACRO, SOLID, ROCK, WATER, GROUND, LOOT_NAMES, ENEMIES, DEALS
 import { makeRng } from '../rng.js';
 import { createLevel, skinRock, place, box, cyl, paint, reserve, centreM, tileCentre, addFlags, setTile, validateLevel, inb, buildNav, floodFrom, WALL } from '../level.js';
 import { scatter, clearAround, PEBBLES, TM, pickSystems } from './common.js';
-import { barrel, crate, campfire, railTrack } from './props.js';
+import { barrel, crate, campfire, railTrack, liftPlatform } from './props.js';
 
 const P = (m) => m * PX;
 const TAU = Math.PI * 2;
@@ -154,6 +154,7 @@ function build(spec, seed) {
       paint(L, Math.floor((cx - 1.5) / TM), Math.floor((cz - 1.5) / TM), Math.floor((cx + 1.5) / TM), Math.floor((cz + 1.5) / TM), GROUND.plank);
       for (const [a, b] of [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]]) { box(L, cx + a, 0, cz + b, 0.24, 3.4, 0.24, '#7a5236', { c2: '#4a3220' }); addFlags(L, Math.floor((cx + a) / TM), Math.floor((cz + b) / TM), WALL, 34); }
       box(L, cx, 3.3, cz, 3.4, 0.2, 3.4, '#6e4a30', { c2: '#4a3220' });
+      liftPlatform(L, cx, cz, 0, 2.8, { lamp: false });
       box(L, cx, 3.5, cz, 0.3, 2.5, 0.3, '#3a3a42');
       lantern(L, cx - 3.4, cz - 1.6); lantern(L, cx + 3.6, cz + 1.2);
       crate(L, cx + 3.2, cz - 2.2, 0.3, 0.9); barrel(L, cx - 3.6, cz + 2.4);
@@ -162,8 +163,8 @@ function build(spec, seed) {
     } else if (r.role === 'camp') {
       paint(L, r.tx + 4, r.ty + 4, r.tx + r.tw - 5, r.ty + r.th - 5, GROUND.camp);
       campfire(L, cx, cz, true);
-      place(L, 'station/bed-single', cx - 2.6, cz - 1.6, { r: 0.6, s: 0.6, t: 'deckprop', solid: 'low' }); place(L, 'station/bed-single', cx + 2.4, cz - 2.2, { r: -0.5, s: 0.6, t: 'deckprop', solid: 'low' });
-      place(L, 'station/bed-single', cx - 1.8, cz + 2.6, { r: 2.2, s: 0.6, t: 'deckprop', solid: 'low' });
+      place(L, 'station/bed-single', cx - 2.6, cz - 1.6, { r: 0.6, s: 0.6, t: 'bedding', solid: 'low' }); place(L, 'station/bed-single', cx + 2.4, cz - 2.2, { r: -0.5, s: 0.6, t: 'bedding', solid: 'low' });
+      place(L, 'station/bed-single', cx - 1.8, cz + 2.6, { r: 2.2, s: 0.6, t: 'bedding', solid: 'low' });
       crate(L, cx + 4.2, cz + 1.6, 0.4, 1.0); crate(L, cx + 4.4, cz + 2.7, 1.0, 0.7); barrel(L, cx - 4.6, cz + 0.6);
       for (const [u, v] of [[-2, 1.2], [2.2, 1], [0.4, -2.4], [3.6, -0.6], [-3.8, -2.2]]) posts.push({ x: P(cx + u), y: P(cz + v), faction: 'outlaw', depth: roomDepth(r) });
       caches.push({ x: P(cx - 4.6), y: P(cz - 2.6), tier: 1 });

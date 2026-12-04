@@ -138,19 +138,20 @@ if kind == 'city':
         box(math.cos(a) * (r - 26), math.sin(a) * (r - 26), 320, 2, 2, 660, rng.choice(neon))
     haze(0.0009, (0.55, 0.4, 0.75))
 elif kind == 'hollow':
-    world((0.002, 0.001, 0.006), (0.04, 0.015, 0.07), 1.0)
-    rock = emit_mat('rock', (0.008, 0.005, 0.014), 1.0)
-    vein = [emit_mat('v1', (0.6, 0.3, 1.0), 10), emit_mat('v2', (0.35, 0.9, 0.7), 6)]
+    # dark stone and black glass under a cold grey-brown murk; violet and sick green only in the veins
+    world((0.0025, 0.0022, 0.0022), (0.026, 0.022, 0.022), 1.0)
+    rock = emit_mat('rock', (0.009, 0.008, 0.008), 1.0)
+    vein = [emit_mat('v1', (0.55, 0.25, 1.0), 2.2), emit_mat('v2', (0.4, 1.0, 0.45), 1.6)]
     for k in range(120):
         a = rng.random() * math.tau; r = rng.uniform(70, 420); h = rng.uniform(40, 500)
         x, y = math.cos(a) * r, math.sin(a) * r
         o = box(x, y, h / 2 - 10, rng.uniform(10, 50), rng.uniform(10, 50), h, rock, rz=rng.random() * 3)
         o.rotation_euler[0] = rng.uniform(-0.15, 0.15); o.rotation_euler[1] = rng.uniform(-0.15, 0.15)
-        if rng.random() < 0.6:
-            for v in range(rng.randint(1, 3)):
+        if rng.random() < 0.45:
+            for v in range(rng.randint(1, 2)):
                 box(x - math.cos(a) * 12, y - math.sin(a) * 12, rng.uniform(5, h * 0.8), 0.8, 0.8, rng.uniform(6, 40), rng.choice(vein), rz=rng.random() * 3)
     box(0, 0, 560, 2400, 2400, 40, rock)
-    haze(0.0028, (0.45, 0.3, 0.7))
+    haze(0.0028, (0.34, 0.31, 0.32))
 
 cam = bpy.data.cameras.new('cam'); cam.type = 'PANO'
 try: cam.panorama_type = 'EQUIRECTANGULAR'
