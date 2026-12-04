@@ -1,0 +1,63 @@
+{
+  "id": "june",
+  "kind": "humanoid",
+  "source": "rigged",
+  "mesh": "Tripo rigged FBX tripo_convert_f0f52d87-9c6b-4 (June Rourke, bar owner; arms crossed in the source; Mixamo skeleton, 65 bones) with its .fbm folder; kept outside the repo",
+  "texture": "<.fbm>/*_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": false,
+  "targetHeight": 1.8,
+  "autoLevel": {
+    "median": 0.25,
+    "p90": 0.55,
+    "maxGamma": 1.15
+  },
+  "weld": true,
+  "capHoles": true,
+  "pieces": true,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "clipsFrom": "man",
+  "cleanup": {
+    "armReach": {
+      "pct": 75,
+      "pad": 0.03,
+      "min": 0.07
+    },
+    "armDropToLegBelow": 0.12,
+    "hip": {
+      "above": 0.02,
+      "band": 0.12
+    },
+    "limbIslands": true,
+    "webs": true,
+    "armpitBelow": 0.15,
+    "websUpperArm": false,
+    "crumbs": [
+      40,
+      600
+    ],
+    "crossLimb": true
+  },
+  "look": {
+    "scale": 1.0,
+    "armsIn": 0,
+    "replaces": "keeper_saloon"
+  },
+  "notes": "Built from the amos.json template (rig joints and weights, every clean-up on). jointShift UpperLeg: the clips put Body at the human rig's height, so the hip pivots move by about the rest base build.py printed (+0.015), leaving it near -0.01 like Amos: feet neither sink nor float in Walk/Run. lockArms Chest: the arms are modelled folded over the chest and fused to it; every arm weight left after the reach clean-up goes to Chest, so she keeps them folded while the clips move body, head and legs (she stands behind the bar). The rag on her hip was within the right hand's reach and also rides the chest.",
+  "lockArms": "Chest",
+  "jointShift": {
+    "UpperLeg.L": [
+      0,
+      0.025,
+      0
+    ],
+    "UpperLeg.R": [
+      0,
+      0.025,
+      0
+    ]
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "id": "nell",
+  "kind": "humanoid",
+  "source": "rigged",
+  "mesh": "Tripo rigged FBX tripo_convert_7b440f86-ba1f-4 (Nell Dunmore, courier, cyan hair; Mixamo skeleton, 65 bones) with its .fbm folder; kept outside the repo",
+  "texture": "<.fbm>/*_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": false,
+  "targetHeight": 1.8,
+  "autoLevel": {
+    "median": 0.25,
+    "p90": 0.55,
+    "maxGamma": 1.15
+  },
+  "weld": true,
+  "capHoles": true,
+  "pieces": true,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "clipsFrom": "man",
+  "cleanup": {
+    "armReach": {
+      "pct": 75,
+      "pad": 0.03,
+      "min": 0.07
+    },
+    "armDropToLegBelow": 0.12,
+    "hip": {
+      "above": 0.02,
+      "band": 0.12
+    },
+    "limbIslands": true,
+    "webs": true,
+    "armpitBelow": 0.15,
+    "websUpperArm": false,
+    "crumbs": [
+      40,
+      600
+    ],
+    "crossLimb": true
+  },
+  "look": {
+    "scale": 1.0,
+    "armsIn": 9,
+    "replaces": "rider"
+  },
+  "notes": "Built from the amos.json template (rig joints and weights, every clean-up on). Hips already fit (base -0.011). jointShift Shoulder: Tripo put the clavicle root high by the neck; lowered to the UpperArm joint's height so Idle does not shrug the shoulders up (UpperArm rose 0.10 in Idle, now about 0.06 like Rook). Known: in wave the backpack's top corner stretches toward the raised arm (seen from behind only).",
+  "jointShift": {
+    "Shoulder.L": [
+      0,
+      -0.028,
+      0
+    ],
+    "Shoulder.R": [
+      0,
+      -0.035,
+      0
+    ]
+  }
+}
