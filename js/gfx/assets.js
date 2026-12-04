@@ -374,7 +374,8 @@ export function createAssets() {
   const STD = { world: { roughness: 0.8, metalness: 0.0, envMapIntensity: 0.6 }, figure: { roughness: 0.6, metalness: 0.0, envMapIntensity: 0.5 }, glass: { roughness: 0.08, metalness: 0.2, envMapIntensity: 1.4 } };
   function twin(opts, flags, std = STD.world) {
     const THREE = T();
-    const lo = patch(new THREE.MeshLambertMaterial({ vertexColors: true, ...opts }), flags);
+    const { roughness, metalness, envMapIntensity, ...lambert } = opts;   // Lambert has none of these
+    const lo = patch(new THREE.MeshLambertMaterial({ vertexColors: true, ...lambert }), flags);
     const hi = patch(new THREE.MeshStandardMaterial({ vertexColors: true, ...std, ...opts }), flags);
     hi.userData.std = std;
     const rec = { lo, hi };

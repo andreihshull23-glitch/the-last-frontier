@@ -563,6 +563,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     const W = {
       built, group, level: L, actors: new Map(), npcs: new Map(), corpses: [], props: new Map(), pickups: new Map(), bombs: new Map(),
       telegraphs: new Map(), targets: new Map(), player: null, echo: null, decals: [], decalNext: 0, fires: [],
+      // steam: vents and AC units breathe in the city and the works (presentation only)
+      vents: (L.city || /^(works|foundry|deck)$/.test(L.theme)) ? L.pieces.filter((p) => /vent|\/ac|hopper|pipe/.test(p.m)).slice(0, 40).map((p) => ({ x: p.x, y: (p.y || 0) + 0.4, z: p.z })) : [],
     };
     for (let i = 0; i < 24; i++) {
       const d = new THREE.Mesh(G.disc, decalMat);
@@ -2070,6 +2072,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       const P = sim.state.player;
       if (P.oc > 0 && Math.random() < 0.7) emit(sparks, { x: P.x * U + (Math.random() - 0.5) * 0.4, y: 0.3 + Math.random() * 1.4, z: P.y * U + (Math.random() - 0.5) * 0.4, vy: 0.4, life: 0.35, size: 0.08, color: '#ff3fa4' });
       if (P.crash > 0 && Math.random() < 0.25) emit(sparks, { x: P.x * U, y: 1.5, z: P.y * U, vx: (Math.random() - 0.5) * 2, vy: Math.random() * 2, vz: (Math.random() - 0.5) * 2, life: 0.2, size: 0.06, color: '#ff5a4a' });
+      // steam from the vents near Rook
+      for (const v of W.vents) if (Math.random() < 0.18 && (v.x - P.x * U) ** 2 + (v.z - P.y * U) ** 2 < 600) emit(dust, { x: v.x + (Math.random() - 0.5) * 0.4, y: v.y, z: v.z + (Math.random() - 0.5) * 0.4, vx: (Math.random() - 0.5) * 0.2, vy: 0.5 + Math.random() * 0.4, vz: (Math.random() - 0.5) * 0.2, life: 2.6, size: 0.5, grow: 2.6, a: 0.1, color: '#9aa0b8', drag: 0.3 });
       // burning wreckage
       for (const h of sim.state.hazards || []) if (Math.random() < 0.8) { const an = Math.random() * TAU, rr = Math.random() * h.r * U; emit(sparks, { x: h.x * U + Math.cos(an) * rr, y: 0.1, z: h.y * U + Math.sin(an) * rr, vx: (Math.random() - 0.5) * 0.5, vy: 1.5 + Math.random() * 2, vz: (Math.random() - 0.5) * 0.5, life: 0.6 + Math.random() * 0.4, size: 0.16, color: Math.random() < 0.5 ? '#ff8a3a' : '#ffd27a', drag: 0.6 }); }
     }
