@@ -86,6 +86,27 @@ for z in C.get('zones', []):
 sig = C.get('sigma', 0.02) * C['height']
 prob = np.exp(-(D - D.min(1, keepdims=True)) / sig); prob /= prob.sum(1, keepdims=True)
 sk, lab = plates(pos, ind, prob, smooth=C.get('smooth', 1.0), crease=C.get('crease', 0.35), band=C.get('band', 1))
+# `cut`: limbs that only touch at rest (a claw hanging against the arm below it) are split apart where they meet, so
+# moving them opens a seam instead of stretching a sheet between them: each triangle on such a line keeps its own
+# copies of its corners, skinned to its own bone alone. A limb is a bone name's suffix (UpperArm.UR -> UR).
+limb = [n.split('.')[-1] for n in names]
+cuts = {frozenset(c) for c in C.get('cut', [])}
+if cuts:
+    tris = ind.reshape(-1, 3); extra, nsplit = {}, 0
+    P2, N2, C2, U2, S2 = [pos], [nrm], [col], [uv], [sk]
+    nv = len(pos)
+    for t in range(len(tris)):
+        bs = {limb[sk[v, 0]] for v in tris[t]} | {limb[sk[v, 1]] for v in tris[t] if sk[v, 2] < 255}
+        if not any(frozenset((x, y)) in cuts for x in bs for y in bs if x != y): continue
+        nsplit += 1
+        for j in range(3):
+            v = tris[t, j]; kk = (int(v), int(lab[t]))
+            if kk not in extra:
+                extra[kk] = nv; nv += 1
+                P2.append(pos[v:v + 1]); N2.append(nrm[v:v + 1]); C2.append(col[v:v + 1]); U2.append(uv[v:v + 1]); S2.append(np.array([[lab[t], lab[t], 255]], np.uint8))
+            tris[t, j] = extra[kk]
+    pos, nrm, col, uv, sk = map(np.concatenate, (P2, N2, C2, U2, S2)); ind = tris.reshape(-1)
+    print('cut:', nsplit, 'triangles between limbs', sorted(map(sorted, cuts)), 'took their own corners')
 used = np.bincount(sk[:, 0], minlength=len(B))
 print('vertices per bone:', {n: int(u) for n, u in zip(names, used) if u})
 
