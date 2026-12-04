@@ -112,13 +112,15 @@ export const LOOKS = {
   rider: { fam: 'nell', model: 'Nell', armsIn: 9 },
   agent: { fam: 'ashby', model: 'Ashby', armsIn: 9 },
   undertaker: { fam: 'engraver', model: 'Engraver', armsIn: 6 },
-  townsman: { fam: 'man', model: 'Adventurer', tint: 'cloth_violet' },
-  townswoman: { fam: 'woman', model: 'Adventurer', tint: 'cloth_teal' },
-  towns2: { fam: 'man', model: 'Spacesuit', tint: 'cloth_green' },
-  towns3: { fam: 'woman', model: 'SciFi', tint: 'cloth_pink' },
-  towns5: { fam: 'woman', model: 'Soldier', tint: 'cloth_teal' },
-  towns6: { fam: 'man', model: 'Adventurer', tint: 'cloth_blue' },
-  towns7: { fam: 'woman', model: 'Adventurer', tint: 'cloth_rust' },
+  // the deck's people: the worker and courier bodies, recoloured so nobody reads as the Hollow walker or as Nell
+  // (the vest and the jacket are their only saturated colours, so the tints change clothes and hair and leave skin)
+  townsman: { fam: 'walker', model: 'Walker', tint: 'tf_w1', stride: 1 },
+  townswoman: { fam: 'nell', model: 'Nell', tint: 'tf_n1', armsIn: 9 },
+  towns2: { fam: 'walker', model: 'Walker', tint: 'tf_w2', stride: 1 },
+  towns3: { fam: 'nell', model: 'Nell', tint: 'tf_n2', armsIn: 9 },
+  towns5: { fam: 'nell', model: 'Nell', tint: 'tf_n4', armsIn: 9 },
+  towns6: { fam: 'walker', model: 'Walker', tint: 'tf_w3', stride: 1 },
+  towns7: { fam: 'nell', model: 'Nell', tint: 'tf_n3', armsIn: 9 },
 };
 // One runner. The index is kept for old saves; everybody is Rook now.
 const DRIFTER_BODIES = [['rook', 'Rook', null, null]];
@@ -141,6 +143,17 @@ function registerCharacterTints(assets) {
   // TIN's frame ships near-black gunmetal, all grey: plates and works part by lightness alone.
   // TIN wears the deck's salvage paint, a worn ochre over warm dark works, and reads against blue and magenta neon;
   // the grunt keeps Meridian's cold grey-blue over near-black, with a red eye (look.eyes) to say which is which.
+  // townsfolk: a worker's hi-vis vest (yellow-green) and a courier's magenta jacket and cyan hair, each recoloured
+  const vest = (h, sat, lMul = 1) => ({ hue: [0.11, 0.32], sat: [0.2, 1], h, s: sat, lMul });
+  const coat = (h, sat, lMul = 1) => ({ hue: [0.78, 1.0], sat: [0.2, 1], h, s: sat, lMul });
+  const hair = (h, sat, lMul) => ({ hue: [0.42, 0.66], sat: [0.15, 1], h, s: sat, lMul });
+  R('tf_w1', remap([vest(0.03, 0.5, 0.85)]));
+  R('tf_w2', remap([vest(0.5, 0.32, 0.8)]));
+  R('tf_w3', remap([vest(0.6, 0.06, 0.75)]));
+  R('tf_n1', remap([coat(0.2, 0.32, 0.9), hair(0.07, 0.4, 0.5)]));
+  R('tf_n2', remap([coat(0.04, 0.48, 0.95), hair(0.6, 0.04, 0.32)]));
+  R('tf_n3', remap([coat(0.5, 0.36, 0.95), hair(0.12, 0.45, 1.5)]));
+  R('tf_n4', remap([coat(0.62, 0.18, 0.85), hair(0.03, 0.55, 0.7)]));
   R('grunt', remap([{ lit: [0.17, 1], h: 0.6, s: 0.15, lMul: 0.88 }, { lit: [0, 0.17], h: 0.62, s: 0.1, lMul: 0.7 }]));
   R('brass', remap([{ sat: [0.15, 1], hue: [0.25, 0.55], h: 0.1, s: 0.55, lMul: 0.95 }]));
   // clothes only: greens and blues are cloth on these models, while skin, leather and hair sit in the oranges
