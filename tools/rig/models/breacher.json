@@ -1,0 +1,50 @@
+{
+  "id": "breacher",
+  "kind": "humanoid",
+  "source": "rigged",
+  "mesh": "Tripo rigged FBX tripo_convert_21b38cdb-1158-40b9-a72d-4b953471c6fe (Saint breacher (armored soldier); Mixamo skeleton, 65 bones) with its .fbm folder; kept outside the repo",
+  "texture": "<.fbm>/armored_soldier_3d_model_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": false,
+  "targetHeight": 1.84,
+  "autoLevel": {
+    "median": 0.25,
+    "p90": 0.55,
+    "maxGamma": 1.15
+  },
+  "weld": true,
+  "capHoles": true,
+  "pieces": true,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "clipsFrom": "man",
+  "cleanup": {
+    "armReach": {
+      "pct": 75,
+      "pad": 0.03,
+      "min": 0.07
+    },
+    "armDropToLegBelow": 0.12,
+    "hip": {
+      "above": 0.02,
+      "band": 0.12
+    },
+    "limbIslands": true,
+    "webs": true,
+    "armpitBelow": 0.15,
+    "websUpperArm": false,
+    "crumbs": [
+      40,
+      600
+    ],
+    "crossLimb": true
+  },
+  "look": {
+    "scale": 1.0,
+    "replaces": "dynamiter",
+    "armsIn": 0
+  },
+  "notes": "Saint breacher in plate and pouches. Soft weights with every clean-up on: a rigid build stretched the backpack straps into a fan toward the raised arm, the soft one does not. targetHeight 1.84: the height build.py measures in its rest pose is about 4 cm more than the skinned figure stands (check.cjs read 1.762 m with 1.8); 1.84 makes it 1.80."
+}
