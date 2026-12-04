@@ -21,14 +21,14 @@
 //   0..1; `fog` multiplies the fog colour the renderer would use.
 // look: surface library strength, bump, `wet` (puddles 0..1, `wetGain` their reflections), `grime`
 //   (walls darkened toward the floor, streaks), `grid` (gain of the level's light grid), `env`
-//   (reflection strength), `fill` (extra soft light on figures so dark scans read), `rim` [r, g, b].
+//   (reflection strength), `rim` [r, g, b] (the figures' rim light).
 // env: the environment map, painted: `sky` and `floor` colours, `bands` of neon [colour, height 0..1,
 //   width], `bulbs` (a row of warm lamps) or none.
 export const PLACES = {
   deck: {
     grade: { shadows: '#2b2440', mids: '#c89a74', highs: '#ffd6a0', strength: 0.32, sat: 0.94, contrast: 1.07, lift: [0.010, 0.007, 0.014], exposure: 1.04 },
     haze: { color: '#d4925a', density: 0.42, fog: 1.0 },
-    look: { surface: 0.9, bump: 1.0, wet: 0.12, wetGain: 1.6, grime: 0.75, grid: 1.15, env: 0.35, fill: 0.16, rim: [0.42, 0.3, 0.22] },
+    look: { surface: 0.9, bump: 1.0, wet: 0.12, wetGain: 1.6, grime: 0.75, grid: 1.15, env: 0.35, rim: [0.42, 0.3, 0.22] },
     env: { sky: '#1a1420', floor: '#0e0a0c', bands: [['#ff3fa4', 0.56, 0.015], ['#3fe0ff', 0.62, 0.01]], bulbs: '#ffb468' },
     // the air: tungsten-warm hemisphere and lamps; the neon outside keeps its own colour
     light: { sky: '#8a7060', ground: '#2e2220', hemi: 0.5, sun: '#ffc890', sunI: 0.14, tint: [1.06, 0.97, 0.84], kinds: { lantern: '#ffb672', window: '#ffc07a' } },
@@ -38,19 +38,19 @@ export const PLACES = {
   lowtide: {
     grade: { shadows: '#2a1a1c', mids: '#d29a62', highs: '#ffcf8a', strength: 0.45, sat: 0.9, contrast: 1.1, lift: [0.012, 0.006, 0.004], exposure: 1.06 },
     haze: { color: '#e09a58', density: 0.8, fog: 1.0 },
-    look: { surface: 0.9, bump: 1.0, wet: 0.0, wetGain: 1.0, grime: 0.8, grid: 1.3, env: 0.3, fill: 0.2, rim: [0.55, 0.36, 0.2] },
+    look: { surface: 0.9, bump: 1.0, wet: 0.0, wetGain: 1.0, grime: 0.8, grid: 1.3, env: 0.3, rim: [0.55, 0.36, 0.2] },
     light: { sky: '#9a6a48', ground: '#2a1a14', hemi: 0.42 },
   },
   stacks: {
     grade: { shadows: '#241c48', mids: '#9a7aa0', highs: '#ffc27a', strength: 0.24, sat: 1.04, contrast: 1.08, lift: [0.008, 0.006, 0.022], exposure: 1.0 },
     haze: { color: '#7a5cc8', density: 0.55, fog: 1.0 },
-    look: { surface: 0.85, bump: 1.0, wet: 0.85, wetGain: 2.2, grime: 0.55, grid: 1.2, env: 0.45, fill: 0.14, rim: [0.22, 0.52, 0.72] },
+    look: { surface: 0.85, bump: 1.0, wet: 0.85, wetGain: 2.2, grime: 0.55, grid: 1.2, env: 0.45, rim: [0.22, 0.52, 0.72] },
     env: { sky: '#120f2a', floor: '#07060c', bands: [['#ff3fa4', 0.52, 0.02], ['#3fe0ff', 0.58, 0.015], ['#ffb43f', 0.64, 0.01], ['#a070ff', 0.7, 0.012]] },
   },
   works: {
     grade: { shadows: '#16222a', mids: '#8a9aa2', highs: '#e8f6ff', strength: 0.3, sat: 0.82, contrast: 1.1, lift: [0.004, 0.008, 0.012], exposure: 1.02 },
     haze: { color: '#8ab8c8', density: 0.3, fog: 1.0 },
-    look: { surface: 0.95, bump: 1.1, wet: 0.15, wetGain: 1.4, grime: 0.45, grid: 1.1, env: 0.6, fill: 0.14, rim: [0.5, 0.3, 0.36] },
+    look: { surface: 0.95, bump: 1.1, wet: 0.15, wetGain: 1.4, grime: 0.45, grid: 1.1, env: 0.6, rim: [0.5, 0.3, 0.36] },
     env: { sky: '#1a2228', floor: '#0a0d10', bands: [['#dff4ff', 0.6, 0.02], ['#dff4ff', 0.66, 0.02], ['#ff6a3a', 0.54, 0.006]] },
     // strip light, cold and even; the level's warm lamps cooled toward it
     light: { sky: '#7a8898', ground: '#1e242a', hemi: 0.6, sun: '#dfeeff', sunI: 0.3, fog: '#0b0f14', tint: [0.86, 0.96, 1.1], kinds: { lantern: '#e4f2ff' } },
@@ -58,25 +58,25 @@ export const PLACES = {
   foundry: {
     grade: { shadows: '#14202c', mids: '#86929e', highs: '#ffe2c0', strength: 0.28, sat: 0.86, contrast: 1.1, lift: [0.004, 0.007, 0.012], exposure: 1.02 },
     haze: { color: '#c08a60', density: 0.38, fog: 1.0 },
-    look: { surface: 0.95, bump: 1.1, wet: 0.1, wetGain: 1.4, grime: 0.6, grid: 1.1, env: 0.6, fill: 0.14, rim: [0.3, 0.45, 0.6] },
+    look: { surface: 0.95, bump: 1.1, wet: 0.1, wetGain: 1.4, grime: 0.6, grid: 1.1, env: 0.6, rim: [0.3, 0.45, 0.6] },
     env: { sky: '#1c2026', floor: '#0a0b0e', bands: [['#ffd0a0', 0.6, 0.02], ['#dff4ff', 0.66, 0.015]] },
   },
   ship: {
     grade: { shadows: '#1a1630', mids: '#8a8aa8', highs: '#e6e2ff', strength: 0.3, sat: 0.85, contrast: 1.1, lift: [0.006, 0.006, 0.016], exposure: 1.02 },
     haze: { color: '#8a7ad8', density: 0.35, fog: 1.0 },
-    look: { surface: 0.95, bump: 1.1, wet: 0.05, wetGain: 1.4, grime: 0.35, grid: 1.1, env: 0.7, fill: 0.15, rim: [0.45, 0.3, 0.75] },
+    look: { surface: 0.95, bump: 1.1, wet: 0.05, wetGain: 1.4, grime: 0.35, grid: 1.1, env: 0.7, rim: [0.45, 0.3, 0.75] },
     env: { sky: '#181628', floor: '#09080e', bands: [['#9670ff', 0.58, 0.02], ['#dff4ff', 0.65, 0.015]] },
   },
   mine: {
     grade: { shadows: '#1a1410', mids: '#9a7a5a', highs: '#ffd09a', strength: 0.3, sat: 0.9, contrast: 1.08, lift: [0.006, 0.004, 0.003], exposure: 1.04 },
     haze: { color: '#b07a4a', density: 0.4, fog: 1.0 },
-    look: { surface: 0.95, bump: 1.2, wet: 0.2, wetGain: 1.4, grime: 0.6, grid: 1.2, env: 0.3, fill: 0.16, rim: [0.3, 0.24, 0.2] },
+    look: { surface: 0.95, bump: 1.2, wet: 0.2, wetGain: 1.4, grime: 0.6, grid: 1.2, env: 0.3, rim: [0.3, 0.24, 0.2] },
     env: { sky: '#0e0b08', floor: '#060504', bands: [], bulbs: '#ffb060' },
   },
   hollow: {
     grade: { shadows: '#1a1030', mids: '#6a7a8a', highs: '#c8ffd8', strength: 0.36, sat: 0.8, contrast: 1.05, lift: [0.010, 0.004, 0.020], exposure: 1.0 },
     haze: { color: '#7a58c0', density: 0.6, fog: 1.0 },
-    look: { surface: 0.9, bump: 1.3, wet: 0.35, wetGain: 2.0, grime: 0.2, grid: 1.2, env: 0.45, fill: 0.14, rim: [0.45, 0.3, 0.75] },
+    look: { surface: 0.9, bump: 1.3, wet: 0.35, wetGain: 2.0, grime: 0.2, grid: 1.2, env: 0.45, rim: [0.45, 0.3, 0.75] },
     env: { sky: '#160e26', floor: '#08060e', bands: [['#7dffb0', 0.55, 0.01], ['#a070ff', 0.62, 0.03]] },
   },
 };

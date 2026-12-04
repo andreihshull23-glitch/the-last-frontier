@@ -363,7 +363,6 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     const look = lerpObj(a.look, b.look, t);
     assets.setLook(look);
     assets.setRim(...look.rim);
-    r.fill = look.fill || 0;
     if (post) post.setLook(lerpObj(a.grade, b.grade, t), lerpObj(a.haze, b.haze, t));
     r.hazeFog = lerpObj(a.haze, b.haze, t).fog ?? 1;
     setEnvironment(r.place);
@@ -2005,7 +2004,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         B && B.kind !== 'full' ? { x: B.x * U, z: B.y * U, r: (B.r || 0) * U, keep: B.corrupt && Math.random() < 0.05 ? 0.8 : 0.04 } : null);
     }
     const lin = (c) => c.clone().convertSRGBToLinear();
-    scene.fog.color.copy(lin(fogCol));
+    scene.fog.color.copy(lin(fogCol)).multiplyScalar(r.hazeFog ?? 1);   // places.js haze.fog
     scene.fog.near = fogNear; scene.fog.far = fogFar;
     scene.background = scene.fog.color;
     hemi.color.copy(lin(hemiSky)); hemi.groundColor.copy(lin(hemiGround)); hemi.intensity = hemiI;
