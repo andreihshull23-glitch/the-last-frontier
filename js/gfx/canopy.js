@@ -28,18 +28,18 @@ function windowTexture(THREE) {
   for (let j = 0; j < CELLS; j++) for (let i = 0; i < CELLS; i++) {
     const x = i * C, y = j * C;
     // the slab and mullions stay dark; the glass is lit, dim or dark, sometimes behind blinds
-    g.fillStyle = '#0b0d16'; g.fillRect(x + 4, y + 6, C - 8, C - 16);
+    g.fillStyle = '#0b0d16'; g.fillRect(x + 8, y + 11, C - 16, C - 28);
     const roll = R();
     if (roll < 0.34) {
       const c = lit[Math.floor(R() * lit.length)];
       const grad = g.createLinearGradient(x, y + 6, x, y + C - 10);
       grad.addColorStop(0, c); grad.addColorStop(1, '#000000');
-      g.globalAlpha = 0.55 + R() * 0.45; g.fillStyle = c; g.fillRect(x + 5, y + 7, C - 10, C - 18);
-      g.globalAlpha = 0.35; g.fillStyle = grad; g.fillRect(x + 5, y + 7, C - 10, C - 18);
+      g.globalAlpha = 0.55 + R() * 0.45; g.fillStyle = c; g.fillRect(x + 9, y + 12, C - 18, C - 30);
+      g.globalAlpha = 0.35; g.fillStyle = grad; g.fillRect(x + 9, y + 12, C - 18, C - 30);
       g.globalAlpha = 1;
       if (R() < 0.4) { g.fillStyle = 'rgba(10,8,6,0.55)'; for (let k = y + 9; k < y + C - 12; k += 4) g.fillRect(x + 5, k, C - 10, 2); }   // blinds
       else if (R() < 0.25) { g.fillStyle = 'rgba(8,6,10,0.8)'; g.fillRect(x + 10 + R() * 20, y + 20, 10, C - 31); }                  // someone at the window
-    } else if (roll < 0.55) { g.fillStyle = '#1a1c2e'; g.fillRect(x + 5, y + 7, C - 10, C - 18); }
+    } else if (roll < 0.55) { g.fillStyle = '#1a1c2e'; g.fillRect(x + 9, y + 12, C - 18, C - 30); }
     // the mullion down the middle
     g.fillStyle = '#05060a'; g.fillRect(x + C / 2 - 1, y + 6, 2, C - 16);
   }
@@ -197,7 +197,7 @@ export function buildCanopy(THREE, assets, L, seed = 1) {
           const c = Math.cos(ry), sn = Math.sin(ry);
           const pt = (u, v) => [x + u * c + v * sn, z - u * sn + v * c];
           const corners = [pt(-wd / 2, -dp / 2), pt(wd / 2, -dp / 2), pt(wd / 2, dp / 2), pt(-wd / 2, dp / 2)];
-          const k2 = 0.35 + R() * 0.5;
+          const k2 = 0.22 + R() * 0.4;
           for (let f = 0; f < 4; f++) {
             const [p0, p1] = [corners[f], corners[(f + 1) % 4]];
             farFaces.add(p0[0], p0[1], p1[0], p1[1], y0, ht, R(), k2);
@@ -265,7 +265,7 @@ export function buildCanopy(THREE, assets, L, seed = 1) {
         const c = Math.cos(ry), sn = Math.sin(ry);
         const pt = (u, v) => [x + u * c + v * sn, z - u * sn + v * c];
         const corners = [pt(-wd / 2, -dp / 2), pt(wd / 2, -dp / 2), pt(wd / 2, dp / 2), pt(-wd / 2, dp / 2)];
-        const k2 = 0.35 + R() * 0.55;
+        const k2 = 0.22 + R() * 0.4;
         for (let f = 0; f < 4; f++) farFaces.add(corners[f][0], corners[f][1], corners[(f + 1) % 4][0], corners[(f + 1) % 4][1], base, top, R(), k2);
         solid.addBox(x, top - 0.2, z, wd, 0.6, dp, ry, dark(10));
         if (R() < 0.4) { const cc = NEONS[Math.floor(R() * NEONS.length)]; glow.addBox(x, top, z, wd * 0.9, 0.3, dp * 0.9, ry, cc, cc); }
