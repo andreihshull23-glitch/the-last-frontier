@@ -91,8 +91,15 @@ from joints import J
 RIG = json.load(open(sys.argv[1])) if sys.argv[1].endswith('.json') else None
 # joints from a rigged export (from_rig.py) can also come on their own, as the 7th argument
 JSRC = RIG or (json.load(open(sys.argv[7])) if len(sys.argv) > 7 and sys.argv[7].endswith('.json') else None)
+if JSRC: J = dict(JSRC['joints'])
+# config jointShift {joint: [dx, dy, dz]} (metres, the mesh's frame): moves a joint before anything is built on it. The clips
+# put Body at the human rig's height and the feet where its feet go, so a body whose hip pivot sits higher or lower than
+# that (the rest `base` this script prints, far from 0) sinks or floats in Walk; moving UpperLeg.L/R up by about the
+# base (down for a negative base) fits the legs. And the clips set each clavicle to the human rig's angle, so a Shoulder
+# joint that Tripo put high by the neck (the clavicle sloping 20-35 degrees down to UpperArm) shrugs the shoulders up
+# 8-16 cm in Idle; moving Shoulder.L/R down to the UpperArm joint's height levels it. Off by default.
+for _k, _d in CFG.get('jointShift', {}).items(): J[_k] = [float(a) + float(b) for a, b in zip(J[_k], _d)]
 if JSRC:
-    J = dict(JSRC['joints'])
     # the clips move Body to the human rig's height: keep Body, Hips and the hip joints as far apart as the human rig has them
     hy = (J['UpperLeg.L'][1] + J['UpperLeg.R'][1]) / 2
     J['Body'] = [J['Hips'][0], hy - 0.099, J['Hips'][2]]
@@ -229,6 +236,13 @@ hipY = (J['UpperLeg.L'][1] + J['UpperLeg.R'][1]) / 2
 trunk_segs = {'Hips': (J['Pelvis'], J['Abdomen']), 'Abdomen': (J['Abdomen'], J['Torso']), 'Torso': (J['Torso'], J['Chest'])}
 nearest_trunk = np.array(list(trunk_segs))[np.argmin([seg_dist(pos, a, b) for a, b in trunk_segs.values()], axis=0)]
 moved = [0, 0]; moved_y = []
+# config lockArms (a trunk bone name, or true for Chest): every arm weight left after the clean-up above goes to that bone,
+# so arms modelled fused to the body (folded over the chest) stay as they are while the clips move the trunk, head and
+# legs. For a figure that only stands; the arm bones still animate but carry no mesh. {"to": bone, "side": "L" or "R"} locks
+# one arm only (a hand on the hip), and the other keeps its clips. Off by default.
+LOCK = CFG.get('lockArms'); LOCK = 'Chest' if LOCK is True else LOCK; locked = 0
+LOCK_SIDES = LOCK.get('side', 'LR') if isinstance(LOCK, dict) else 'LR'
+if isinstance(LOCK, dict): LOCK = LOCK.get('to', 'Chest')
 for k, w in enumerate(wj):
     ws = [list(x) for x in w['w']]
     if not ws: continue
@@ -239,9 +253,11 @@ for k, w in enumerate(wj):
         elif n.startswith('UpperLeg'):
             f = np.clip((hipY + CLEAN['hip']['above'] - pos[k][1]) / CLEAN['hip']['band'], 0, 1)   # 1 well below the hip joint, 0 above it
             if f < 1: acc_w["Hips"] = acc_w.get("Hips", 0) + x * (1 - f); x *= f; moved[1] += 1
+        if LOCK and n.startswith(('Shoulder', 'UpperArm', 'LowerArm', 'Wrist')) and n[-1] in LOCK_SIDES: n = LOCK; locked += 1
         if x > 0: acc_w[n] = acc_w.get(n, 0) + x
     w["w"] = sorted(acc_w.items(), key=lambda t: -t[1])[:4]
 print('clean-up: arm weights moved', moved[0], 'at heights', np.percentile(moved_y, [5, 50, 95]).round(2) if moved_y else '-', 'hem weights moved to the hips', moved[1])
+if LOCK: print('arms locked to', LOCK, ':', locked, 'weights')
 sk = np.zeros((len(pos), 3), np.uint8); missing = [k for k, w in enumerate(wj) if not w['w']]
 from numpy.linalg import norm
 for k, w in enumerate(wj):

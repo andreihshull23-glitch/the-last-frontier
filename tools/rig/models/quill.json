@@ -1,0 +1,63 @@
+{
+  "id": "quill",
+  "kind": "humanoid",
+  "source": "rigged",
+  "mesh": "Tripo rigged FBX tripo_convert_e26b1e5f-5764-4 (Marshal Silas Quill, military officer coat; Mixamo skeleton, 65 bones) with its .fbm folder; kept outside the repo",
+  "texture": "<.fbm>/*_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": false,
+  "targetHeight": 1.8,
+  "autoLevel": {
+    "median": 0.25,
+    "p90": 0.55,
+    "maxGamma": 1.15
+  },
+  "weld": true,
+  "capHoles": true,
+  "pieces": true,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "clipsFrom": "man",
+  "cleanup": {
+    "armReach": {
+      "pct": 75,
+      "pad": 0.03,
+      "min": 0.07
+    },
+    "armDropToLegBelow": 0.12,
+    "hip": {
+      "above": 0.02,
+      "band": 0.12
+    },
+    "limbIslands": true,
+    "webs": true,
+    "armpitBelow": 0.15,
+    "websUpperArm": false,
+    "crumbs": [
+      40,
+      600
+    ],
+    "crossLimb": true
+  },
+  "look": {
+    "scale": 1.0,
+    "armsIn": 0,
+    "replaces": "marshal"
+  },
+  "notes": "Built from the amos.json template (rig joints and weights, every clean-up on). jointShift UpperLeg: the clips put Body at the human rig's height, so the hip pivots move by about the rest base build.py printed (-0.028), leaving it near -0.01 like Amos: feet neither sink nor float in Walk/Run. lockArms Chest: the source stands at parade rest, hands clasped behind the back; animated, the arms tore out of the coat with puffed shoulders and a torn hand, so the arms ride the chest and keep the pose (the marshal is fixed on the deck; wave and interact move only the body).",
+  "jointShift": {
+    "UpperLeg.L": [
+      0,
+      -0.02,
+      0
+    ],
+    "UpperLeg.R": [
+      0,
+      -0.02,
+      0
+    ]
+  },
+  "lockArms": "Chest"
+}
