@@ -45,7 +45,7 @@ export const ROOMS = {
     dress: [
       ['booth', 3.0, 0, C.pink], ['booth', 7.5, 0, C.amber], ['booth', 12.0, 0, C.pink],
       ['box', 11.5, 5.6, 2.6, 0.8, 1.4, '#1d4a36', { c2: '#14151f', solid: true }],          // the pool table
-      ['neon', 11.5, 0.8, 5.6, 2.7, 0.04, 1.5, C.cyan],
+      ['neon', 11.5, 0.81, 4.92, 2.6, 0.03, 0.04, C.cyan], ['neon', 11.5, 0.81, 6.28, 2.6, 0.03, 0.04, C.cyan],
       ['lamp', 11.5, 5.6, C.warm, 2.6], ['lamp', 3.0, 1.25, C.amber, 2.7], ['lamp', 7.5, 1.25, C.amber, 2.7], ['lamp', 12.0, 1.25, C.amber, 2.7],
       ['box', 0.45, 5.2, 0.7, 1.6, 0.9, '#2a1d30', { c2: '#14151f', solid: true }],          // the jukebox
       ['neon', 0.82, 0.7, 5.2, 0.04, 0.8, 0.7, C.violet], ['neon', 0.82, 1.45, 5.2, 0.04, 0.06, 0.8, C.amber],
@@ -58,19 +58,22 @@ export const ROOMS = {
     ],
   },
   clinic: {
-    cells: [10, 10, 11, 11], side: 'n', door: 44.4, dw: 1.8, col: C.green, roof: true,
-    seats: [[1.6, 3.4, Math.PI / 2]], start: [4.0, 3.4, -Math.PI / 2],
+    cells: [9, 10, 11, 11], side: 'n', door: 44.4, dw: 1.8, col: C.green, roof: true,
+    seats: [[5.6, 3.4, Math.PI / 2]], start: [8, 3.4, -Math.PI / 2],
     dress: [
-      ['prop', 'station/bed-single', 1.4, 6.0, { s: 0.64, r: Math.PI, t: 'clinic' }], ['prop', 'station/bed-single', 4.0, 6.0, { s: 0.64, r: Math.PI, t: 'clinic' }],
-      ['prop', 'station/bed-single', 6.6, 6.0, { s: 0.64, r: Math.PI, t: 'clinic' }],
-      ['box', 2.7, 6.2, 0.04, 1.9, 2.4, '#cfd8d0', { y: 0.35 }], ['box', 5.3, 6.2, 0.04, 1.9, 2.4, '#cfd8d0', { y: 0.35 }],     // curtains
-      ['box', 4.0, 5.0, 7.8, 0.04, 0.04, '#8a90a8', { y: 2.3 }],
-      ['drip', 2.4, 4.6], ['drip', 5.6, 4.6],
-      ['rack', 7.6, 2.4, 3.0, ['#e8e6de', '#b5483a', '#e8e6de', '#3f7f9a'], false],
-      ['box', 0.5, 1.2, 0.7, 0.9, 1.0, '#c8cede', { c2: '#8a90a8', solid: true }],            // the sink
-      ['neon', 4.0, 2.6, 7.88, 1.0, 0.3, 0.05, C.green], ['neon', 4.0, 2.25, 7.88, 0.3, 1.0, 0.05, C.green],
-      ['panel', 4.0, 3.0, '#e8fff0'], ['light', 4.0, 2.4, 7.0, C.green, 5, 'neon'],
-      ['haze', 4, 4, 5, 0.25],
+      ['prop', 'station/bed-single', 5.4, 6.0, { s: 0.64, r: Math.PI, t: 'clinic' }], ['prop', 'station/bed-single', 8, 6.0, { s: 0.64, r: Math.PI, t: 'clinic' }],
+      ['prop', 'station/bed-single', 10.6, 6.0, { s: 0.64, r: Math.PI, t: 'clinic' }],
+      ['box', 6.7, 6.2, 0.04, 1.9, 2.4, '#cfd8d0', { y: 0.35 }], ['box', 9.3, 6.2, 0.04, 1.9, 2.4, '#cfd8d0', { y: 0.35 }],     // curtains
+      ['box', 8, 5.0, 7.8, 0.04, 0.04, '#8a90a8', { y: 2.3 }],
+      ['drip', 6.4, 4.6], ['drip', 9.6, 4.6],
+      ['rack', 11.6, 2.4, 3.0, ['#e8e6de', '#b5483a', '#e8e6de', '#3f7f9a'], false],
+      ['box', 4.5, 1.2, 0.7, 0.9, 1.0, '#c8cede', { c2: '#8a90a8', solid: true }],            // the sink
+      ['neon', 8, 2.6, 7.88, 1.0, 0.3, 0.05, C.green], ['neon', 8, 2.25, 7.88, 0.3, 1.0, 0.05, C.green],
+      ['panel', 8, 3.0, '#e8fff0'], ['light', 8, 2.4, 7.0, C.green, 5, 'neon'],
+      ['box', 1.4, 1.0, 1.8, 0.8, 0.9, '#3a3d50', { c2: '#1a1c2a', solid: true }], ['prop', 'station/computer-screen', 1.4, 0.9, { s: 0.55, y: 0.8, solid: false }],   // Doc's desk
+      ['prop', 'station/chair', 1.4, 2.0, { s: 0.6, r: Math.PI }], ['lamp', 1.4, 1.6, C.warm, 2.4],
+      ['prop', 'scifi/prop-crate3', 0.8, 6.8, { y: 0.5, r: 0.3 }], ['box', 0.06, 4.2, 0.05, 1.0, 1.6, '#c8cede', { y: 1.3 }],
+      ['haze', 6, 4, 6, 0.25],
     ],
   },
   wall: {
@@ -101,17 +104,17 @@ export const ROOMS = {
     ],
   },
   gantry: {
-    cells: [0, 4, 0, 9], side: 'e', door: 34.3, dw: 1.8, span: [20, 36], col: C.cyan, roof: false, outlook: true,
+    cells: [0, 4, 0, 9], side: 'e', door: 34.3, dw: 1.8, span: [20, 36], col: C.cyan, roof: false, outlook: true, low: true,
     seats: [[1.0, 9.0, Math.PI], [1.0, 15.0, Math.PI]],
     dress: [
       ['rail'],
-      ['box', 3.45, 6.0, 0.6, 0.42, 2.2, '#2a2d40', { c2: '#1a1c2a', solid: true }], ['neon', 3.45, 0.05, 6.0, 0.7, 0.04, 2.3, C.cyan],
+      ['box', 3.45, 2.6, 0.6, 0.42, 2.2, '#2a2d40', { c2: '#1a1c2a', solid: true }], ['neon', 3.45, 0.05, 2.6, 0.7, 0.04, 2.3, C.cyan],
       ['box', 3.4, 1.0, 0.8, 2.0, 0.9, '#2c2440', { c2: '#14151f', solid: true }],             // a vending machine
       ['neon', 2.98, 1.2, 1.0, 0.04, 1.2, 0.7, C.pink], ['light', 2.6, 1.4, 1.0, C.pink, 4, 'neon'],
-      ['prop', 'cyber/ac', 3.7, 12.0, { y: 2.6, r: -Math.PI / 2, solid: false }], ['prop', 'cyber/ac-stacked', 3.7, 20.5, { r: -Math.PI / 2 }],
+      ['prop', 'cyber/ac-stacked', 3.4, 21.2, { r: -Math.PI / 2 }],
       ['prop', 'scifi/prop-crate4', 3.2, 22.8, { y: 0.6 }],
-      ['streetlamp', 3.7, 3.0], ['streetlamp', 3.7, 11.0], ['streetlamp', 3.7, 19.5],
-      ['sign', 'OUTER GANTRY // HOLD THE RAIL', 3.6, 2.9, 9.0, 3.6, 0.5, -1, 0, C.cyan],
+      ['streetlamp', 3.7, 4.2], ['streetlamp', 3.7, 12.0], ['streetlamp', 3.7, 19.5],
+      ['sign', 'OUTER GANTRY // HOLD THE RAIL', 3.85, 3.3, 2.0, 3.4, 0.5, -1, 0, C.cyan],
       ['haze', 2, 12, 12, 0.3],
     ],
   },
@@ -624,11 +627,19 @@ function buildRooms(L, areas, h) {
     // ---- open: a partition with a doorway, a frame in the area's colour, its name over the door ----
     for (const [a, b] of [[edge.a, g0 - 0.2], [g1 + 0.2, edge.b]]) {
       if (b - a < 0.05) continue;
+      if (R.low) {
+        // a waist-high rail you can see (and the camera can swing) over, not a wall
+        edgeBox((a + b) / 2, 0, b - a, 0, 0.5, 0.3, STEEL2, { solid: true });
+        edgeBox((a + b) / 2, 0, b - a, 1.0, 0.08, 0.12, '#4a4e66', { solid: true });
+        for (let t = a + 0.2; t < b; t += 2) edgeBox(t, 0, 0.1, 0.5, 0.5, 0.1, '#3a3d50');
+        edgeBox((a + b) / 2, 0.08, b - a - 0.1, 0.95, 0.03, 0.03, R.col).glow = true;
+        continue;
+      }
       edgeBox((a + b) / 2, 0, b - a, 0, WALL_H, 0.4, DARK2, { c2: DARK, solid: 'wall' });
       edgeBox((a + b) / 2, 0, b - a, WALL_H - 0.16, 0.07, 0.07, R.col).glow = true;
     }
     for (const t of [g0 - 0.1, g1 + 0.1]) {
-      edgeBox(t, 0, 0.3, 0, WALL_H, 0.5, DARK, { c2: DARK2, solid: 'wall' });
+      edgeBox(t, 0, 0.3, 0, WALL_H, 0.5, DARK, { c2: DARK2, solid: R.low ? true : 'wall' });
       edgeBox(t, 0.27, 0.06, 0.2, 2.5, 0.05, R.col).glow = true;
     }
     edgeBox(R.door, 0, R.dw + 0.6, 2.7, WALL_H - 2.7, 0.5, DARK, { c2: DARK2 });
