@@ -252,6 +252,26 @@ export function buildCanopy(THREE, assets, L, seed = 1) {
       const c = R() < 0.8 ? [255, 236, 214] : NEONS[Math.floor(R() * NEONS.length)];
       glow.addBox(x, TOP - 0.75, z, 1.8, 0.05, 0.6, 0, c, c);
     }
+    // ---- the outer gantry's view (L.outlook): towers beyond the rail, rising out of a drop with no floor,
+    // lit windows above and below, so the deck reads as one storey of something miles tall
+    for (const o of L.outlook || []) {
+      const [ox, oz] = o.dir, px = -oz, pz = ox;
+      const cx = (o.x0 + o.x1) / 2 + ox * Math.abs(o.x1 - o.x0) / 2, cz = (o.z0 + o.z1) / 2 + oz * Math.abs(o.z1 - o.z0) / 2;
+      const len = ox !== 0 ? Math.abs(o.z1 - o.z0) : Math.abs(o.x1 - o.x0);
+      for (let k = 0; k < 26; k++) {
+        const d = 14 + R() * R() * 140, a = (R() - 0.5) * (len + d * 1.6);
+        const x = cx + ox * d + px * a, z = cz + oz * d + pz * a;
+        const wd = 10 + R() * 18, dp = 10 + R() * 18, top = 14 + R() * 90, base = -120, ry = R() * 0.3;
+        const c = Math.cos(ry), sn = Math.sin(ry);
+        const pt = (u, v) => [x + u * c + v * sn, z - u * sn + v * c];
+        const corners = [pt(-wd / 2, -dp / 2), pt(wd / 2, -dp / 2), pt(wd / 2, dp / 2), pt(-wd / 2, dp / 2)];
+        const k2 = 0.35 + R() * 0.55;
+        for (let f = 0; f < 4; f++) farFaces.add(corners[f][0], corners[f][1], corners[(f + 1) % 4][0], corners[(f + 1) % 4][1], base, top, R(), k2);
+        solid.addBox(x, top - 0.2, z, wd, 0.6, dp, ry, dark(10));
+        if (R() < 0.4) { const cc = NEONS[Math.floor(R() * NEONS.length)]; glow.addBox(x, top, z, wd * 0.9, 0.3, dp * 0.9, ry, cc, cc); }
+        if (R() < 0.25) { const cc = NEONS[Math.floor(R() * NEONS.length)]; glow.addBox(x - ox * (dp / 2 + 0.2), top - 8 - R() * 30, z - oz * (dp / 2 + 0.2), ox !== 0 ? 0.2 : 2.5, 6, ox !== 0 ? 2.5 : 0.2, 0, cc, cc); }   // a tall sign
+      }
+    }
   }
 
   const g = new THREE.Group();

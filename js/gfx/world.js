@@ -168,7 +168,9 @@ export function buildWorld(assets, L, opts = {}) {
   if (opts.skirt !== false) {
     const far = 60, W = w * TM, H = h * TM, y = 3.97;
     const sk = new Merger(assets);
-    for (const [x0, z0, x1, z1] of [[-far, -far, W + far, 0], [-far, H, W + far, H + far], [-far, 0, 0, H], [W, 0, W + far, H]]) capQuad(sk, x0, z0, x1, z1, y);
+    // no skirt where the deck looks out on the city (L.outlook): there the drop has no floor
+    const open = (dx, dz) => (L.outlook || []).some((o) => o.dir[0] === dx && o.dir[1] === dz);
+    for (const [x0, z0, x1, z1, dx, dz] of [[-far, -far, W + far, 0, 0, -1], [-far, H, W + far, H + far, 0, 1], [-far, 0, 0, H, -1, 0], [W, 0, W + far, H, 1, 0]]) if (!open(dx, dz)) capQuad(sk, x0, z0, x1, z1, y);
     const mesh = new THREE.Mesh(sk.build(), mat);
     mesh.receiveShadow = true;
     group.add(mesh);

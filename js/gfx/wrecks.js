@@ -12,10 +12,10 @@ import { LOOKS } from './actors.js';
 
 export const WRECKS = {
   deck: { count: 1, list: [{ look: 'deputy', pose: 'slump', wash: 0.75 }] },
-  stacks: { count: 3, list: [{ look: 'grunt', pose: 'dead' }, { look: 'deputy', pose: 'slump' }, { look: 'trooper', pose: 'dead' }, { look: 'heavy', pose: 'dead' }] },
-  works: { count: 3, list: [{ look: 'grunt', pose: 'slump' }, { look: 'deputy', pose: 'dead' }, { look: 'heavy', pose: 'dead' }] },
-  foundry: { count: 3, list: [{ look: 'grunt', pose: 'dead' }, { look: 'deputy', pose: 'slump' }, { look: 'trooper', pose: 'dead' }] },
-  ship: { count: 2, list: [{ look: 'grunt', pose: 'slump' }, { look: 'trooper', pose: 'dead' }] },
+  stacks: { count: 3, list: [{ look: 'guard', pose: 'dead' }, { look: 'deputy', pose: 'slump' }, { look: 'enforcer', pose: 'dead' }, { look: 'bandit', pose: 'dead' }] },
+  works: { count: 3, list: [{ look: 'crusher', pose: 'dead' }, { look: 'grunt', pose: 'slump' }, { look: 'guard', pose: 'dead' }] },
+  foundry: { count: 3, list: [{ look: 'enforcer', pose: 'dead' }, { look: 'deputy', pose: 'slump' }, { look: 'guard', pose: 'dead' }] },
+  ship: { count: 2, list: [{ look: 'grunt', pose: 'slump' }, { look: 'crusher', pose: 'dead' }] },
   mine: { count: 2, list: [{ look: 'grunt', pose: 'dead' }, { look: 'deputy', pose: 'slump' }] },
   hollow: { count: 2, list: [{ look: 'trooper', pose: 'dead', wash: 0.5 }, { look: 'grunt', pose: 'slump', wash: 0.5 }] },
 };

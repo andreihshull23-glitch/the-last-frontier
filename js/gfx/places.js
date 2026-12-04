@@ -32,13 +32,36 @@ export const PLACES = {
     env: { sky: '#1a1420', floor: '#0e0a0c', bands: [['#ff3fa4', 0.56, 0.015], ['#3fe0ff', 0.62, 0.01]], bulbs: '#ffb468' },
     // the air: tungsten-warm hemisphere and lamps; the neon outside keeps its own colour
     light: { sky: '#8a7060', ground: '#2e2220', hemi: 0.5, sun: '#ffc890', sunI: 0.14, tint: [1.06, 0.97, 0.84], kinds: { lantern: '#ffb672', window: '#ffc07a' } },
-    interior: 'lowtide',
+    interior: 'lowtide',     // any other roofed room
+    // the deck's rooms by L.areas id (town.js ROOMS): each eases in as Rook walks through its door
+    interiors: { lowtide: 'lowtide', clinic: 'clinic', backroom: 'backroom', wall: 'wall' },
   },
   // inside on the deck (the Low Tide, the back rooms): smoke, tungsten, blind-slat light
   lowtide: {
     grade: { shadows: '#2a1a1c', mids: '#d29a62', highs: '#ffcf8a', strength: 0.45, sat: 0.9, contrast: 1.1, lift: [0.012, 0.006, 0.004], exposure: 1.06 },
     haze: { color: '#e09a58', density: 0.8, fog: 1.0 },
-    look: { surface: 0.9, bump: 1.0, wet: 0.0, wetGain: 1.0, grime: 0.8, grid: 1.3, env: 0.3, rim: [0.55, 0.36, 0.2] },
+    light: { sky: '#9a6a48', ground: '#2a1a14', hemi: 0.42 },
+  },
+  // Doc's back room: a clinic under one cold tube, the only clean white on the deck
+  clinic: {
+    grade: { shadows: '#1a2622', mids: '#a8b8a8', highs: '#f0fff4', strength: 0.3, sat: 0.85, contrast: 1.06, lift: [0.006, 0.009, 0.008], exposure: 1.04 },
+    haze: { color: '#b8e0c8', density: 0.3, fog: 1.0 },
+    look: { surface: 0.8, bump: 0.9, wet: 0.0, wetGain: 1.0, grime: 0.45, grid: 1.2, env: 0.45, rim: [0.3, 0.45, 0.4] },
+    light: { sky: '#8a9a90', ground: '#1e2622', hemi: 0.5 },
+  },
+  // Quill's back room: a planning table under green glass, a desk lamp, smoke
+  backroom: {
+    grade: { shadows: '#16201a', mids: '#a89068', highs: '#e8ffd0', strength: 0.4, sat: 0.9, contrast: 1.12, lift: [0.006, 0.008, 0.004], exposure: 1.04 },
+    haze: { color: '#c0b080', density: 0.65, fog: 1.0 },
+    look: { surface: 0.9, bump: 1.0, wet: 0.0, wetGain: 1.0, grime: 0.8, grid: 1.3, env: 0.3, rim: [0.4, 0.42, 0.25] },
+    light: { sky: '#7a7050', ground: '#1c1a12', hemi: 0.38 },
+  },
+  // the Wall: names under cold light, candle-amber below
+  wall: {
+    grade: { shadows: '#1c1a30', mids: '#9a92b0', highs: '#ffe0b0', strength: 0.32, sat: 0.85, contrast: 1.08, lift: [0.008, 0.007, 0.016], exposure: 1.0 },
+    haze: { color: '#a898d0', density: 0.5, fog: 1.0 },
+    look: { surface: 0.9, bump: 1.0, wet: 0.1, wetGain: 1.4, grime: 0.6, grid: 1.2, env: 0.4, rim: [0.4, 0.36, 0.6] },
+    light: { sky: '#6a6488', ground: '#1e1a26', hemi: 0.45 },
     light: { sky: '#9a6a48', ground: '#2a1a14', hemi: 0.42 },
   },
   stacks: {

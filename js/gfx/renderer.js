@@ -379,6 +379,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     assets.setRim(...look.rim);
     if (post) post.setLook(lerpObj(a.grade, b.grade, t), lerpObj(a.haze, b.haze, t));
     r.hazeFog = lerpObj(a.haze, b.haze, t).fog ?? 1;
+    r.hazeHex = lerpObj(a.haze, b.haze, t).color;
     setEnvironment(r.place);
   }
 
@@ -578,7 +579,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     const L = sim.level;
     const built = buildWorld(assets, L, { seed: (L.seed || 1) & 0xffff, light: PLACES[placeOf(L)].light, place: placeOf(L) });
     // the place's look (places.js): grade, haze, surfaces, light; the level's light grid
-    r.place = placeOf(L); r.placeNow = null; r.placeMix = 0;
+    r.place = placeOf(L); r.interior = null; r.indoor = 0; r.placeMix = 0;
     applyPlace(PLACES[r.place], PLACES[r.place], 0);
     assets.setGrid(built.grid);
     const group = new THREE.Group();
@@ -589,6 +590,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     const W = {
       built, group, level: L, actors: new Map(), npcs: new Map(), corpses: [], props: new Map(), pickups: new Map(), bombs: new Map(),
       telegraphs: new Map(), targets: new Map(), player: null, echo: null, decals: [], decalNext: 0, fires: [],
+      haze: L.haze || [],   // smoke in the deck's bars and back rooms (town.js furnish)
       // steam: vents and AC units breathe in the city and the works (presentation only)
       vents: (L.city || /^(works|foundry|deck)$/.test(L.theme)) ? L.pieces.filter((p) => /vent|\/ac|hopper|pipe/.test(p.m)).slice(0, 40).map((p) => ({ x: p.x, y: (p.y || 0) + 0.4, z: p.z })) : [],
     };
@@ -740,7 +742,10 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     const side = Math.min(r.side, sideWant + 0.25) * cam.side;
     const sx = r.pivot.x + b.rx * side, sz = r.pivot.z + b.rz * side;
     r.camDist = r.camDist === undefined ? cam.dist : lerp(r.camDist, cam.dist, 1 - Math.exp(-(dt || 0.016) * 6));
-    const dist = (r.view.w < r.view.h ? 5.4 : 4.9) * (sim.state.player.sprinting ? 1.07 : 1) * r.camDist;
+    // inside the deck's rooms (8 m deep, low ceilings) the camera comes in closer and rises less, rather than
+    // craning over the partition and looking down into the room
+    r.indoorK = lerp(r.indoorK || 0, r.camMode === 'high' ? 0 : r.indoor || 0, 1 - Math.exp(-(dt || 0.016) * 4));
+    const dist = (r.view.w < r.view.h ? 5.4 : 4.9) * (sim.state.player.sprinting ? 1.07 : 1) * r.camDist * lerp(1, 0.7, r.indoorK);
     const dx = -b.fx * dist, dz = -b.fz * dist;
     const hd = Math.hypot(dx, dz) || 1;
     const free = castRay(sim, sx / U, sz / U, dx / hd, dz / hd, (hd + 0.4) / U, OPAQUE) * U;
@@ -749,7 +754,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     // pull in quickly but not in one frame, ease back out slowly
     r.camScale = want < r.camScale ? Math.max(want, lerp(r.camScale, want, 1 - Math.exp(-dt * 30)) - 0.0) : lerp(r.camScale, want, 1 - Math.exp(-dt * 4));
     // Squeezed by a wall: rise over it and tip down toward the drifter (roofs hide while you are inside).
-    const crane = (1 - r.camScale) * 2.2;
+    const crane = (1 - r.camScale) * 2.2 * lerp(1, 0.3, r.indoorK);
     const shake = reduced || !r.shakeOn ? 0 : r.shake * 0.012;
     camera.position.set(
       sx + dx * r.camScale + (Math.random() - 0.5) * shake,
@@ -1939,12 +1944,17 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
   function updateEnvironment(sim, dt) {
     const s = sim.state, p = s.player, L = sim.level;
     // under a roof on the deck (the Low Tide, the back rooms) the look eases into the interior's
+    // (places.js `interiors`, by L.areas id; `interior` for any other roofed room)
     const placeDef = r.place && PLACES[r.place];
-    if (placeDef?.interior && r.world?.built.insideRoof) {
-      const want = r.world.built.insideRoof(p.x * U, p.y * U) ? 1 : 0;
-      if (want !== r.placeMix) {
+    if ((placeDef?.interior || placeDef?.interiors) && r.world) {
+      const area = (L.areas || []).find((a) => a.open && p.x > a.x0 && p.x < a.x1 && p.y > a.y0 && p.y < a.y1);
+      const inName = (area && placeDef.interiors?.[area.id]) || (r.world.built.insideRoof?.(p.x * U, p.y * U) ? placeDef.interior : null);
+      if (inName && inName !== r.interior && r.placeMix <= 0.01) r.interior = inName;   // switch only from outside
+      const want = inName && inName === r.interior ? 1 : 0;
+      r.indoor = area ? (placeDef.interiors?.[area.id] ? 1 : 0) || (r.world.built.insideRoof?.(p.x * U, p.y * U) ? 1 : 0) : 0;
+      if (want !== r.placeMix && r.interior) {
         r.placeMix = clamp(r.placeMix + Math.sign(want - r.placeMix) * dt * 1.5, 0, 1);
-        applyPlace(placeDef, PLACES[placeDef.interior], r.placeMix);
+        applyPlace(placeDef, PLACES[r.interior], r.placeMix);
       }
     }
     const town = s.mode === 'town';
@@ -2012,7 +2022,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     // the place may set its own air (places.js light: the deck's warm tungsten rather than the level's blue)
     const PL = r.place && PLACES[r.place].light;
     if (PL && PL.sky) {
-      const inner = r.placeMix > 0 && PLACES[PLACES[r.place].interior]?.light;
+      const inner = r.placeMix > 0 && r.interior && PLACES[r.interior]?.light;
       const pick = (k) => (inner && inner[k] != null ? mix(PL[k], inner[k], r.placeMix) : new THREE.Color(PL[k]));
       hemiSky = pick('sky'); hemiGround = pick('ground'); hemiI = lerp(PL.hemi, inner?.hemi ?? PL.hemi, r.placeMix || 0);
       if (PL.sun) { sunCol = new THREE.Color(PL.sun); sunI = PL.sunI ?? sunI; }
@@ -2100,6 +2110,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       const P = sim.state.player;
       if (P.oc > 0 && Math.random() < 0.7) emit(sparks, { x: P.x * U + (Math.random() - 0.5) * 0.4, y: 0.3 + Math.random() * 1.4, z: P.y * U + (Math.random() - 0.5) * 0.4, vy: 0.4, life: 0.35, size: 0.08, color: '#ff3fa4' });
       if (P.crash > 0 && Math.random() < 0.25) emit(sparks, { x: P.x * U, y: 1.5, z: P.y * U, vx: (Math.random() - 0.5) * 2, vy: Math.random() * 2, vz: (Math.random() - 0.5) * 2, life: 0.2, size: 0.06, color: '#ff5a4a' });
+      // smoke hanging in the rooms that have it (L.haze), lit in the place's air colour
+      for (const h of W.haze) if (Math.random() < h.density * 0.3 && (h.x - P.x * U) ** 2 + (h.z - P.y * U) ** 2 < 500) { const an = Math.random() * TAU, rr = Math.sqrt(Math.random()) * h.r * 0.5; emit(dust, { x: h.x + Math.cos(an) * rr, y: 1.1 + Math.random() * 1.6, z: h.z + Math.sin(an) * rr, vx: (Math.random() - 0.5) * 0.12, vy: 0.04, vz: (Math.random() - 0.5) * 0.12, life: 7, size: 0.9, grow: 2.2, a: 0.045 + h.density * 0.04, color: r.hazeHex || '#c8a080', drag: 0.1 }); }
       // steam from the vents near Rook
       for (const v of W.vents) if (Math.random() < 0.18 && (v.x - P.x * U) ** 2 + (v.z - P.y * U) ** 2 < 600) emit(dust, { x: v.x + (Math.random() - 0.5) * 0.4, y: v.y, z: v.z + (Math.random() - 0.5) * 0.4, vx: (Math.random() - 0.5) * 0.2, vy: 0.5 + Math.random() * 0.4, vz: (Math.random() - 0.5) * 0.2, life: 2.6, size: 0.5, grow: 2.6, a: 0.1, color: '#9aa0b8', drag: 0.3 });
       // burning wreckage
