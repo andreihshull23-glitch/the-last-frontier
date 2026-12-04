@@ -1,0 +1,51 @@
+{
+  "id": "gunhand",
+  "kind": "humanoid",
+  "source": "rigged",
+  "mesh": "Tripo rigged FBX tripo_convert_504a57dc-7f2f-4e58-94ab-c0613c2f258d (Saint gunhand (soldier character); Mixamo skeleton, 65 bones) with its .fbm folder; kept outside the repo",
+  "texture": "<.fbm>/soldier_character_3d_model_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": false,
+  "targetHeight": 1.8,
+  "autoLevel": {
+    "median": 0.25,
+    "p90": 0.55,
+    "maxGamma": 1.15
+  },
+  "weld": true,
+  "capHoles": true,
+  "pieces": true,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "clipsFrom": "man",
+  "cleanup": {
+    "armReach": {
+      "pct": 75,
+      "pad": 0.03,
+      "min": 0.07
+    },
+    "armDropToLegBelow": 0.12,
+    "hip": {
+      "above": 0.02,
+      "band": 0.12
+    },
+    "limbIslands": true,
+    "webs": true,
+    "armpitBelow": 0.15,
+    "websUpperArm": false,
+    "crumbs": [
+      40,
+      600
+    ],
+    "crossLimb": true
+  },
+  "look": {
+    "scale": 1.0,
+    "gun": "qg/Revolver_3",
+    "replaces": "gunman",
+    "armsIn": 0
+  },
+  "notes": "Saint gunhand. The source has a rifle modelled into the right hand, hanging muzzle-down along the thigh, and Tripo's rig put Wrist.R on the rifle. Before build.py the rig export was cleaned (scratch script derifle.py, kept outside the repo): vertices near the rifle's fitted axis (radius 8.5 cm) but more than 6.2 cm from a hand/forearm segment, plus the magazine and stock pieces, were dropped (triangles with two or more of them), the cut's boundary loops were closed with fans, and Wrist.R/Tip.R were moved into the hand ([-0.322, 0.965, 0.0], [-0.34, 0.8, 0.03]). About 1170 triangles went; the hand keeps a flat cap on its palm side where the grip was fused. Soft weights, every clean-up on."
+}
