@@ -1174,7 +1174,7 @@ export const INVESTIGATIONS = {
 export const REGISTRY = {
   head: 'REGISTRY UPDATE',
   lines: ['UNLISTED ENTITY // TERMINATED.', 'The entity has been removed from active records.', 'Recovered equipment has been reassigned.'],
-  foot: 'Doc Merritt would like the registry to know that the entity is on her table, and complaining.',
+  foot: 'Doc Merritt would like the registry to know that the entity is on his table, and complaining.',
 };
 
 /**
@@ -1484,7 +1484,7 @@ export const DECK_AREAS = {
     hint: 'The Low Tide\'s back bar. June keeps it for regulars: finish a chapter.',
     people: [{ role: 'townsfolk', name: 'A regular', look: 'towns6' }, { role: 'townsfolk', name: 'A regular', look: 'towns7' }, { role: 'drinker', name: 'Mags Holloway', look: 'towns5' }] },
   clinic: { name: 'Doc Merritt\'s back room', sign: 'RECOVERY', opens: { any: [{ deaths: 1 }, { invest: 'clinic' }] },
-    arrive: 'Doc Merritt has cleared a bed for you in the back room. She says it is not personal.',
+    arrive: 'Doc Merritt has cleared a bed for you in the back room. He says it is not personal.',
     hint: 'Doc Merritt\'s recovery room. Patients only, and you have not been carried in yet.',
     people: [{ role: 'townsfolk', name: 'A patient', look: 'towns2' }] },
   wall: { name: 'The Wall', sign: 'THE WALL', opens: { runs: 1 },
@@ -1540,7 +1540,7 @@ export const DECK_ASK = {
       'Every time you come back up, somebody opens another door. My aunt says the deck is breathing out.',
     ] },
     { q: 'What is out on the gantry?', area: 'gantry', a: 'The rest of the city. Lit up, flying about, pretending we are not here. It is lovely if you do not think about it.' },
-    { q: 'Been in the clinic\'s back room?', area: 'clinic', a: 'Doc stitched me up there after the vents went. She hums while she works. Nobody knows the song.' },
+    { q: 'Been in the clinic\'s back room?', area: 'clinic', a: 'Doc stitched me up there after the vents went. He hums while he works. Nobody knows the song.' },
   ],
   drinker: [
     { q: 'What is this room?', a: 'It was the cold store when this was a freight concourse. June knocked the wall through and kept the cold. Good for beer, bad for the knees.' },
