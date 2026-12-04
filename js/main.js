@@ -741,6 +741,9 @@ function showCursor(on) {
   if (cursor.el) cursor.el.style.display = on ? 'block' : 'none';
 }
 window.addEventListener('mousemove', () => { if (cursor.on) showCursor(false); });
+// while a controller drives the menus, every focused button shows the focus ring (index.html, .using-pad)
+const padFocus = (on) => document.body?.classList.toggle('using-pad', on);
+for (const ev of ['mousemove', 'pointerdown']) window.addEventListener(ev, () => padFocus(false), { passive: true });
 
 /** Drive menus and panels with a controller: the stick moves a cursor, the D-pad steps, A presses, B goes back. */
 function padMenus(dt) {
@@ -750,6 +753,7 @@ function padMenus(dt) {
   const rootEl = inPanel ? panelEl : uiRoot;
   if (!rootEl || rootEl.hidden) { if (cursor.on) showCursor(false); return; }
   const st = controls.padSticks();
+  if (st?.lx || st?.ly || st?.ry || nav.up || nav.down || nav.left || nav.right || nav.accept) padFocus(true);
   const scroller = inPanel ? panelEl.querySelector('.sheet') || panelEl : uiRoot;
   if (st) {
     if (st.lx || st.ly) {
@@ -860,6 +864,7 @@ function restoreRun(json) {
   return restoreSim(state, generateLevel(state.config.level));
 }
 
+const CANVAS_FONTS = ['700 20px "Chakra Petch"', '600 20px "Chakra Petch"', '800 20px "Big Shoulders Display"', '500 12px "IBM Plex Mono"', '700 12px "IBM Plex Mono"'];
 async function boot(hotData = {}) {
   ui.show('loading', { progress: 0 });
   if (!webglAvailable() || !window.THREE) {
@@ -871,7 +876,8 @@ async function boot(hotData = {}) {
     const [, save] = await Promise.all([
       assets.load('assets/', (p) => ui.setLoading(p * 0.9)),
       saves.load().catch((err) => { console.error('Could not load the save', err); return null; }),
-      document.fonts?.ready ? Promise.race([document.fonts.ready, sleep(1500)]) : null,
+      // the HUD and the title's painted pan draw text on canvases, so their faces are asked for by name
+      document.fonts?.ready ? Promise.race([Promise.all([document.fonts.ready, ...CANVAS_FONTS.map((f) => document.fonts.load(f).catch(() => null))]), sleep(1500)]) : null,
     ]);
     loaded = save;
     renderer = createRenderer(canvas3d, hudCanvas, assets);
