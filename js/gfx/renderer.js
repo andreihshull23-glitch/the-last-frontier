@@ -227,6 +227,20 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
           for (let c = 0; c < n; c++) lanes.push({ alongX, y: y + (rnd() - 0.5) * 1.5, across: across + (rnd() - 0.5) * 2, len, dir, speed, off: rnd() * len, col: dir > 0 ? [1, 0.96, 0.88] : [1, 0.22, 0.3] });
         }
         lanes = lanes.slice(0, CAR_N);
+      } else if (L.outlook?.length) {
+        // Mercy Deck's outer gantry: lanes going past out beyond its rail, some below the deck, some level with it
+        let s = 977;
+        const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+        for (const o of L.outlook) {
+          const alongX = o.dir[0] === 0, D = alongX ? L.w * TS * U : L.h * TS * U;
+          for (let k = 0; k < 6; k++) {
+            const y = -14 + rnd() * 30, off = 14 + k * 12 + rnd() * 8;
+            const across = alongX ? (o.dir[1] < 0 ? o.z0 - off : o.z1 + off) : (o.dir[0] < 0 ? o.x0 - off : o.x1 + off);
+            const len = D + 240, dir = k % 2 ? 1 : -1, speed = 10 + rnd() * 14, n = 4 + Math.floor(rnd() * 4);
+            for (let c = 0; c < n; c++) lanes.push({ alongX, y: y + (rnd() - 0.5) * 1.5, across: across + (rnd() - 0.5) * 2, len, dir, speed, off: rnd() * len, col: dir > 0 ? [1, 0.96, 0.88] : [1, 0.22, 0.3] });
+          }
+        }
+        lanes = lanes.slice(0, CAR_N);
       }
     }
     carMesh.count = lanes.length;

@@ -16,6 +16,7 @@ import {
   ECHO_STAGES, MEMORY, RUN_EVENTS,
   SHORTCUTS, SHORTCUT_RULES,
 } from './content.js';
+import { DECK_AREAS } from './content.js';
 import { makeRng, mixSeed } from './rng.js';
 
 export const SAVE_FORMAT = 'last-frontier-save';
@@ -432,7 +433,7 @@ export function townConfig(c, arrive = 'trail') {
     mode: 'town',
     seed: TOWN_SEED,
     level: {
-      gen: 'town', seed: TOWN_SEED, arrive, investments: [...c.investments], prosperity: c.prosperity, sections: [...(c.sections || [])],
+      gen: 'town', seed: TOWN_SEED, arrive, investments: [...c.investments], prosperity: c.prosperity, sections: [...(c.sections || [])], areas: deckAreas(c),
       fallen: c.fallen.slice(-9).map((f) => ({ name: f.name, epitaph: `Killed by ${f.killedBy}. ${f.expeditions} run${f.expeditions === 1 ? '' : 's'}.` })),
     },
     objective: null,
@@ -1388,5 +1389,24 @@ export function fromSavePayload(payload) {
   if (c.character?.alive && c.character.trait && !c.plugins.includes(c.character.trait)) c.plugins.push(c.character.trait);
   return { ok: true, campaign: c, savedAt: num(payload.savedAt, 0), migrated: old };
 }
+
+// ---- Mercy Deck grows -----------------------------------------------------------------------------
+// Which of the deck's areas (DECK_AREAS) are open. Derived from fields the campaign already keeps,
+// so there is nothing new to save: a reload gives the same deck.
+function areaCondHolds(c, o) {
+  if (!o) return true;
+  if (o.any && !o.any.some((x) => areaCondHolds(c, x))) return false;
+  if (o.chapter !== undefined && (c.chapter || 0) < o.chapter) return false;
+  if (o.depth !== undefined && (c.depth || 0) < o.depth) return false;
+  if (o.section !== undefined && !sectionOpen(c, o.section)) return false;
+  if (o.intel !== undefined && (c.intel || 0) < o.intel) return false;
+  if (o.runs !== undefined && (c.runs || []).length < o.runs) return false;
+  if (o.deaths !== undefined && (c.deaths || 0) < o.deaths) return false;
+  if (o.invest !== undefined && !(c.investments || []).includes(o.invest)) return false;
+  return true;
+}
+/** The open areas, in DECK_AREAS order. */
+export const deckAreas = (c) => Object.keys(DECK_AREAS).filter((id) => areaCondHolds(c, DECK_AREAS[id].opens));
+export const deckAreaOpen = (c, id) => deckAreas(c).includes(id);
 
 export { ITEMS };

@@ -131,6 +131,10 @@ function drawMapMarkers(ctx, sim, x, y, sc, big, ui) {
     } else if (it.kind === 'shop' || it.kind === 'board') {
       ctx.fillStyle = LAMP;
       ctx.fillRect(mx - 2, my - 2, 4, 4);
+    } else if (it.kind === 'shutter') {
+      // a shut part of the deck: a grey bar across its door
+      ctx.fillStyle = '#6c7088'; ctx.fillRect(mx - 3.5, my - 1, 7, 2);
+      if (big) label(ctx, 'SHUT', mx, my - 7, '#6c7088', `700 9px ${FONT_MONO}`);
     } else if (it.kind === 'ride') {
       ctx.strokeStyle = SAGE; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(mx, my, big ? 6 : 3.5, 0, TAU); ctx.stroke();

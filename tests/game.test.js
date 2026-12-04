@@ -5,6 +5,7 @@ import * as R from '../js/rules.js';
 import { CHAPTERS, JOBS, INVESTMENTS, GUNS, GUN_ORDER, ENEMIES, TALK, RELICS, DESCENT, START_GUN, TRAITS } from '../js/content.js';
 import { generateLevel } from '../js/gen/index.js';
 import { validateLevel } from '../js/level.js';
+import { buildNav, floodFrom, nearestNav } from '../js/level.js';
 import { createSim, update, snapshot, restoreSim, abandon, giveGun, giveRelic, runMods, sysDef, objectiveList, focusPrompt, startBlackout } from '../js/sim.js';
 import * as CONTENT from '../js/content.js';
 
@@ -1949,4 +1950,93 @@ test('shortcuts: a floor with one is deterministic through a snapshot', () => {
   const back = restoreSim(JSON.parse(snapshot(a.sim)), a.level);
   run(a.sim, 2, input); run(back, 2, input);
   assert.equal(JSON.stringify(snapshot(a.sim)), JSON.stringify(snapshot(back)));
+});
+
+// ---- Mercy Deck grows ------------------------------------------------------------------------------
+
+/** A campaign at each stage of the deck's growth. */
+function deckStages() {
+  const c = campaign();
+  const stages = [['new', JSON.parse(JSON.stringify(c))]];
+  c.chapter = 1; stages.push(['chapter 1', JSON.parse(JSON.stringify(c))]);
+  c.deaths = 1; stages.push(['first death', JSON.parse(JSON.stringify(c))]);
+  c.runs = [{ n: 1, outcome: 'died', st: 0, where: 'The Stacks', cleared: 1, boss: false, chapters: [], systems: [], contraband: [], lost: 0, killedBy: 'a Rust Saint', line: 'x' }];
+  stages.push(['first trip', JSON.parse(JSON.stringify(c))]);
+  c.intel = 4; c.sections = ['network']; stages.push(['network', JSON.parse(JSON.stringify(c))]);
+  c.depth = 2; c.chapter = 4; stages.push(['site 9 open', JSON.parse(JSON.stringify(c))]);
+  return stages;
+}
+
+test('the deck grows: areas open when their condition is met, from fields the campaign already has', () => {
+  const want = [
+    ['market', 'lift'], ['market', 'lift', 'lowtide'], ['market', 'lift', 'lowtide', 'clinic'], ['market', 'lift', 'lowtide', 'clinic', 'wall'],
+    ['market', 'lift', 'lowtide', 'clinic', 'wall', 'backroom'], ['market', 'lift', 'lowtide', 'clinic', 'wall', 'backroom', 'gantry'],
+  ];
+  deckStages().forEach(([name, c], k) => assert.deepEqual(R.deckAreas(c), want[k], name));
+  const c = campaign();
+  c.investments = ['clinic'];
+  assert.ok(R.deckAreaOpen(c, 'clinic'), 'restocking the clinic opens its back room too');
+  for (const [id, A] of Object.entries(CONTENT.DECK_AREAS)) {
+    assert.ok(A.name, id);
+    if (A.opens) assert.ok(A.arrive && A.hint, `${id} has an arrival line and a hint`);
+  }
+});
+
+test('the deck at every growth stage validates, holds its people, and shutters what is shut', () => {
+  for (const [name, c] of deckStages()) for (const arrive of ['trail', 'saloon', 'clinic']) {
+    const cfg = R.townConfig(c, arrive);
+    const L = generateLevel(cfg.level);
+    assert.deepEqual(validateLevel(L), [], `${name} (${arrive})`);
+    const open = R.deckAreas(c);
+    // everyone who can be talked to, and every counter, can be walked up to
+    const nav = buildNav(L), dist = floodFrom(L, nav, L.start.x, L.start.y);
+    for (const n of L.npcs) {
+      const i = nearestNav(L, nav, Math.floor(n.y / 16) * L.w + Math.floor(n.x / 16), 4);
+      assert.ok(i >= 0 && dist[i] >= 0, `${name}: ${n.name} can be reached`);
+    }
+    for (const shop of ['saloon', 'store', 'hall', 'gunsmith', 'stable', 'outfitter', 'clinic', 'telegraph', 'atm']) assert.ok(L.items.some((it) => it.kind === 'shop' && it.shop === shop), `${name}: ${shop}`);
+    assert.ok(L.items.some((it) => it.kind === 'board') && L.items.some((it) => it.kind === 'ride'), `${name}: the board and the lift`);
+    assert.ok(L.npcs.some((n) => n.role === 'marshal'), `${name}: the marshal`);
+    for (const a of L.areas) {
+      assert.equal(a.open, open.includes(a.id), `${name}: ${a.id}`);
+      assert.equal(L.items.some((it) => it.kind === 'shutter' && it.area === a.id), !a.open, `${name}: ${a.id} shutter`);
+      for (const who of CONTENT.DECK_AREAS[a.id].people || []) assert.equal(L.npcs.some((n) => n.name === who.name && n.area === a.id), a.open, `${name}: ${who.name}`);
+    }
+    assert.equal(L.items.some((it) => it.kind === 'grave'), open.includes('wall'), `${name}: the Wall`);
+    if (open.includes('backroom')) {
+      const spot = L.items.find((it) => it.shop === 'network');
+      const room = L.areas.find((a) => a.id === 'backroom');
+      assert.ok(spot.x > room.x0 && spot.x < room.x1 && spot.y > room.y0 && spot.y < room.y1, 'the Network spot is in the back room');
+    }
+    if (open.includes('gantry')) assert.ok(L.outlook.length, 'the gantry looks out on the city');
+    // compact: every shop counter is a short walk from the lift
+    const lift = L.items.find((it) => it.kind === 'ride');
+    for (const it of L.items.filter((x) => x.kind === 'shop')) assert.ok(Math.hypot(it.x - lift.x, it.y - lift.y) / 32 < 70, `${name}: ${it.shop} is near the lift`);
+    // the deck runs as a town
+    const sim = createSim(cfg, L);
+    run(sim, 0.5, { mx: 1 });
+    if (open.includes('lowtide')) {
+      const shut = sim.state.interactables.filter((i) => i.kind === 'shutter');
+      for (const i of shut) assert.match(i.text, /\w/);
+    }
+  }
+  // waking up in the clinic's back room once it is open
+  const [, last] = deckStages().at(-1);
+  const L = generateLevel(R.townConfig(last, 'clinic').level);
+  const ward = L.areas.find((a) => a.id === 'clinic');
+  assert.ok(L.start.x > ward.x0 && L.start.x < ward.x1 && L.start.y > ward.y0 && L.start.y < ward.y1, 'Rook wakes in the back room');
+});
+
+test('a reload keeps the deck as it was grown, and a shutter says what opens it', () => {
+  const [, c] = deckStages().at(-2);
+  const back = R.fromSavePayload(JSON.parse(JSON.stringify(R.toSavePayload(c)))).campaign;
+  assert.deepEqual(R.deckAreas(back), R.deckAreas(c));
+  assert.deepEqual(R.townConfig(back).level.areas, R.townConfig(c).level.areas);
+  const L = generateLevel(R.townConfig(back).level);
+  const sim = createSim(R.townConfig(back), L);
+  const shut = sim.state.interactables.find((i) => i.kind === 'shutter');
+  assert.ok(shut && shut.text.includes(CONTENT.DECK_AREAS.gantry.hint), 'the gantry is still shut, with its hint');
+  sim.state.player.x = shut.x; sim.state.player.y = shut.y;
+  run(sim, 0.2);
+  assert.match(focusPrompt(sim).label, /^Shut\./);
 });
