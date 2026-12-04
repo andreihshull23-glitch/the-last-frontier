@@ -73,7 +73,10 @@ export const GRID_MAX = 4;   // texels hold sqrt(light / GRID_MAX)
  * Sum L.lights into two RGBA textures over the level (one texel per tile, a zero border round it):
  * light colour and its mean direction. Walls (solid tiles of 2 m or more) stop light.
  */
-export function buildLightGrid(THREE, L) {
+export function buildLightGrid(THREE, L, light = {}) {
+  const tint = light.tint || [1, 1, 1], kinds = light.kinds || {};
+  const hexC = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+  const kindC = Object.fromEntries(Object.entries(kinds).map(([k, h]) => [k, hexC(h)]));
   const TM = TILE / PX, B = 2;
   const w = L.w + B * 2, h = L.h + B * 2;
   const acc = new Float32Array(w * h * 3), dir = new Float32Array(w * h * 3), tot = new Float32Array(w * h);
@@ -81,6 +84,8 @@ export function buildLightGrid(THREE, L) {
   const Y = 1.2;   // the height the grid is taken at: a runner's chest
   for (const l of L.lights || []) {
     const k = SPILL[l.kind] ?? 0.6;
+    // the place may recolour a kind of lamp (the deck's tungsten) and warm or cool them all
+    const lc = kindC[l.kind] || l.c, cr = lc[0] * tint[0], cg = lc[1] * tint[1], cb = lc[2] * tint[2];
     const R = Math.min(16, (l.r || 8) * 1.2);
     const ly = l.y ?? 2;
     const lx = l.x / TM, lz = l.z / TM;   // in tiles
@@ -108,8 +113,8 @@ export function buildLightGrid(THREE, L) {
       if (blocked) continue;
       const f = (1 - d / R) ** 2 * k;
       const o = (tz + B) * w + (tx + B);
-      acc[o * 3] += l.c[0] * f; acc[o * 3 + 1] += l.c[1] * f; acc[o * 3 + 2] += l.c[2] * f;
-      const lum = (l.c[0] * 0.3 + l.c[1] * 0.55 + l.c[2] * 0.15) * f;
+      acc[o * 3] += cr * f; acc[o * 3 + 1] += cg * f; acc[o * 3 + 2] += cb * f;
+      const lum = (cr * 0.3 + cg * 0.55 + cb * 0.15) * f;
       const inv = d > 0.01 ? lum / d : 0;
       dir[o * 3] += dx * inv; dir[o * 3 + 1] += dy * inv; dir[o * 3 + 2] += dz * inv;
       tot[o] += lum;

@@ -9,6 +9,7 @@ import { createActors, LOOKS, drifterLook, lookHeight } from './actors.js';
 import { Merger } from './assets.js';
 import { registerTints } from './tints.js';
 import { createPost } from './post.js';
+import { PLACES, placeOf, paintEnvironment } from './places.js';
 import { createGore } from './gore.js';
 import { drawHUD, toast } from '../hud.js';
 
@@ -51,6 +52,25 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
   try { post = createPost(gl); } catch (err) { console.warn('No post-processing', err); }
   const bufSize = new THREE.Vector2();
   registerTints(assets);
+  assets.setContext(gl);
+  // reflections for the standard materials: the place's painted environment, prefiltered (places.js)
+  let pmrem = null, envTex = null, envKey = '';
+  function setEnvironment(name) {
+    const place = PLACES[name];
+    if (!assets.pbr || !place?.env) { scene.environment = null; return; }
+    if (envKey === name && envTex) { scene.environment = envTex; return; }
+    try {
+      pmrem = pmrem || new THREE.PMREMGenerator(gl);
+      const src = new THREE.CanvasTexture(paintEnvironment(place.env));
+      src.mapping = THREE.EquirectangularReflectionMapping;
+      src.encoding = THREE.sRGBEncoding;
+      const rt = pmrem.fromEquirectangular(src);
+      src.dispose();
+      if (envTex) envTex.dispose();
+      envTex = rt.texture; envKey = name;
+      scene.environment = envTex;
+    } catch (err) { console.warn('No environment map', err); scene.environment = null; }
+  }
   const actors = createActors(assets);
 
   const col = (hex) => new THREE.Color(hex).convertSRGBToLinear();
@@ -326,6 +346,28 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
   const decalMat = new THREE.MeshBasicMaterial({ color: col('#3a120d'), transparent: true, opacity: 0.55, depthWrite: false });
   const echoGunMat = assets.makeMaterial({ transparent: true, opacity: 0.42, depthWrite: false, emissive: new THREE.Color(0.1, 0.3, 0.45) });
 
+  // ---------------------------------------------------------------- the look of the place
+  const lerpHex = (a, b, t) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
+  const lerpObj = (a, b, t) => {
+    if (!a || !b || t <= 0) return a; if (t >= 1) return b;
+    const o = {};
+    for (const k of Object.keys(a)) {
+      const x = a[k], y = b[k] ?? x;
+      o[k] = typeof x === 'number' ? lerp(x, y, t) : typeof x === 'string' && x[0] === '#' ? lerpHex(x, y, t) : Array.isArray(x) && typeof x[0] === 'number' ? x.map((v, i) => lerp(v, y[i], t)) : t < 0.5 ? x : y;
+    }
+    return o;
+  };
+  /** Wear place `a`, or partway (t) toward `b` (the deck's interiors). */
+  function applyPlace(a, b, t) {
+    const look = lerpObj(a.look, b.look, t);
+    assets.setLook(look);
+    assets.setRim(...look.rim);
+    r.fill = look.fill || 0;
+    if (post) post.setLook(lerpObj(a.grade, b.grade, t), lerpObj(a.haze, b.haze, t));
+    r.hazeFog = lerpObj(a.haze, b.haze, t).fog ?? 1;
+    setEnvironment(r.place);
+  }
+
   // ---------------------------------------------------------------- world
   function disposeWorld() {
     const W = r.world;
@@ -508,11 +550,11 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
   function buildLevel(sim) {
     disposeWorld();
     const L = sim.level;
-    const built = buildWorld(assets, L, { seed: (L.seed || 1) & 0xffff });
-    if (L.theme === 'hollow' || L.theme === 'ship') assets.setRim(0.45, 0.3, 0.75);
-    else if (L.theme === 'works') assets.setRim(0.6, 0.3, 0.4);
-    else if (L.neon || L.city || L.ambient) assets.setRim(0.22, 0.5, 0.7);
-    else assets.setRim(0.18, 0.2, 0.24);
+    const built = buildWorld(assets, L, { seed: (L.seed || 1) & 0xffff, light: PLACES[placeOf(L)].light });
+    // the place's look (places.js): grade, haze, surfaces, light; the level's light grid
+    r.place = placeOf(L); r.placeNow = null; r.placeMix = 0;
+    applyPlace(PLACES[r.place], PLACES[r.place], 0);
+    assets.setGrid(built.grid);
     const group = new THREE.Group();
     group.add(built.group);
     scene.add(group);
@@ -882,6 +924,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       sun.shadow.mapSize.set(Q.shadows, Q.shadows);
       if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     }
+    assets.setTier(r.quality, scene);       // Lambert on the lowest tier, standard materials above it
+    if (r.place) setEnvironment(r.place);
     scene.traverse((o) => { if (o.material) for (const mt of [].concat(o.material)) mt.needsUpdate = true; });
     r.resize();
   }
@@ -1456,7 +1500,37 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     for (const a of W.npcs.values()) set(a);
     for (const k of W.corpses) set(k.a);
     if (W.buddy) set(W.buddy);
+    // contact shadows: a soft dark pool under every standing figure near the camera, so feet sit on the
+    // floor under neon that casts no shadow map (and on the lowest tier, which has none at all)
+    let n = 0;
+    const blob = (a, k = 1) => {
+      if (n >= BLOBS || !a.root.visible || a.ghost) return;
+      const p = a.root.position;
+      if (p.distanceToSquared(c) > 30 * 30) return;
+      const s = 0.62 * (a.scale || 1) * k;
+      m4.makeRotationX(-Math.PI / 2).setPosition(p.x, p.y + 0.018, p.z);
+      m4.scale(scl.set(s, s, 1));
+      blobs.setMatrixAt(n++, m4);
+    };
+    if (W.player && W.player.root.visible) blob(W.player);
+    for (const a of W.actors.values()) if (!a.dead) blob(a);
+    for (const a of W.npcs.values()) blob(a);
+    if (W.buddy) blob(W.buddy);
+    blobs.count = n;
+    blobs.instanceMatrix.needsUpdate = true;
   }
+  const BLOBS = 48;
+  const blobs = (() => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const g = cv.getContext('2d');
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(0,0,0,0.62)'); grad.addColorStop(0.45, 'rgba(0,0,0,0.38)'); grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
+    const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false, fog: false }), BLOBS);
+    m.count = 0; m.frustumCulled = false; m.renderOrder = 1;
+    scene.add(m);
+    return m;
+  })();
 
   function syncNpcs(sim, dt) {
     const s = sim.state, W = r.world;
@@ -1832,6 +1906,15 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
 
   function updateEnvironment(sim, dt) {
     const s = sim.state, p = s.player, L = sim.level;
+    // under a roof on the deck (the Low Tide, the back rooms) the look eases into the interior's
+    const placeDef = r.place && PLACES[r.place];
+    if (placeDef?.interior && r.world?.built.insideRoof) {
+      const want = r.world.built.insideRoof(p.x * U, p.y * U) ? 1 : 0;
+      if (want !== r.placeMix) {
+        r.placeMix = clamp(r.placeMix + Math.sign(want - r.placeMix) * dt * 1.5, 0, 1);
+        applyPlace(placeDef, PLACES[placeDef.interior], r.placeMix);
+      }
+    }
     const town = s.mode === 'town';
     const mine = L.dark || Boolean(L.ambient);
     const hollow = L.theme === 'hollow';
@@ -1881,7 +1964,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     if (L.city) {
       // inside the Spire: house lights before lockdown, emergency red after
       sunCol = mix('#9aa8ff', '#ff5a6a', n); sunI = lerp(0.46, 0.2, n);
-      hemiSky = mix('#7a84d0', '#6a3048', n); hemiGround = new THREE.Color('#2a2238'); hemiI = lerp(0.66, 0.42, n);
+      hemiSky = mix('#6c7098', '#6a3048', n); hemiGround = new THREE.Color('#2a2430'); hemiI = lerp(0.58, 0.4, n);   // the light grid brings the colour now
       fogCol = mix('#1a1734', '#170a10', n); fogNear = lerp(16, 3, n); fogFar = lerp(88, R * 1.8 + 6, n);
       skyTop = new THREE.Color('#07060f'); skyHor = mix('#2a1f4a', '#3a1018', n);
       elev = 0.95;
@@ -1894,6 +1977,15 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       skyTop = new THREE.Color(amb.fog); skyHor = new THREE.Color(amb.fog);
       elev = 1.25;
     }
+    // the place may set its own air (places.js light: the deck's warm tungsten rather than the level's blue)
+    const PL = r.place && PLACES[r.place].light;
+    if (PL && PL.sky) {
+      const inner = r.placeMix > 0 && PLACES[PLACES[r.place].interior]?.light;
+      const pick = (k) => (inner && inner[k] != null ? mix(PL[k], inner[k], r.placeMix) : new THREE.Color(PL[k]));
+      hemiSky = pick('sky'); hemiGround = pick('ground'); hemiI = lerp(PL.hemi, inner?.hemi ?? PL.hemi, r.placeMix || 0);
+      if (PL.sun) { sunCol = new THREE.Color(PL.sun); sunI = PL.sunI ?? sunI; }
+      if (PL.fog) fogCol = pick('fog');
+    }
     // the tower's power: a full blackout (or Rook inside a partial one) takes most of the light; low power some
     let pw = 1;
     if (!town && s.blackout && inBlackout(s, p.x, p.y)) pw = s.blackout.corrupt && Math.random() < 0.06 ? 0.85 : s.blackout.kind === 'full' ? 0.32 : 0.5;
@@ -1904,7 +1996,10 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       const full = !town && s.blackout?.kind === 'full';
       const g = full ? (s.blackout.corrupt && Math.random() < 0.08 ? 0.7 : 0.1) : pw < 1 ? 0.55 + pw * 0.45 : 1;
       assets.glowMaterial().color.setScalar(g);       // neon, signs, lit windows
-      assets.worldMaterial().color.setScalar(full ? 0.55 : pw < 1 ? 0.8 + pw * 0.2 : 1);   // the baked light in the walls
+      // the light grid (every lamp in the level): out in a full blackout, cut inside a partial one, low on low power
+      const B = !town && s.blackout;
+      assets.setGridPower(full ? 0.08 : !town && towerValue(s, 'power') < TOWER.low ? 0.6 : 1,
+        B && B.kind !== 'full' ? { x: B.x * U, z: B.y * U, r: (B.r || 0) * U, keep: B.corrupt && Math.random() < 0.05 ? 0.8 : 0.04 } : null);
     }
     const lin = (c) => c.clone().convertSRGBToLinear();
     scene.fog.color.copy(lin(fogCol));
@@ -2000,7 +2095,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     const fx = QUALITY[r.quality].fx;
     if (post && fx >= 0.7 && r.post !== false) {
       gl.getDrawingBufferSize(bufSize);
-      try { post.render(scene, camera, bufSize.x, bufSize.y, { msaa: r.quality === 0, bloom: sim.level.neon || sim.level.city ? 0.9 : sim.level.ambient ? 0.7 : 0.55 }); }
+      try { post.render(scene, camera, bufSize.x, bufSize.y, { msaa: r.quality === 0, top: r.quality === 0, bloom: sim.level.neon || sim.level.city ? 0.9 : sim.level.ambient ? 0.7 : 0.55 }); }
       catch (err) { console.warn('Post-processing failed; drawing directly', err); post = null; gl.setRenderTarget(null); gl.render(scene, camera); }
     } else gl.render(scene, camera);
     hud.setTransform(r.view.dpr, 0, 0, r.view.dpr, 0, 0);
