@@ -9,15 +9,20 @@
 //   scale: times the scan's real size (default 1: real size; the slot's own scale is not applied, since
 //     the kits were scaled to read at a distance, not to match a 1.8 m person)
 //   tint: a named tint (tints.js), e.g. for the Hollow's wash
+//   centre: stand on the middle of the kit piece's box, not its origin
+// Every swap stands on the kit piece's floor (MODEL_BOX), so its stamped footprint and what is drawn agree.
+
+import { MODEL_BOX } from '../data/models.js';
 
 export const SWAPS = {
   'scifi/prop-barrel-large': { pick: ['barrel', 'barrel-blue', 'barrel-rust', 'barrel-blue'] },
   'scifi/prop-crate3': { pick: [[['crate-ammo', 0, 0, 0, 0], ['crate-ammo', 0.05, 0.46, 0, 0.12]], [['crate-wood', -0.2, 0, 0, 0], ['crate-wood', 0.35, 0, 0, 0.1], ['cardboard', 0, 0.46, 0, 0.3]]] },
   'scifi/prop-crate4': { pick: [[['crate-ammo', 0, 0, 0, 0], ['crate-ammo', 0, 0.46, 0, 0], ['crate-plastic', 0.2, 0.92, 0, 0.4]], [['crate-military', 0, 0, 0, 0], ['crate-military', 0, 0.3, 0, 0.05], ['crate-military', 0, 0.6, 0, -0.04]]] },
-  'cyber/tank': { pick: [[['lpg', -0.22, 0, 0, 0], ['lpg', 0.24, 0, 0.1, 1], ['propane', 0, 0, -0.3, 2]], [['propane', 0, 0, 0, 0], ['jerrycan', 0.35, 0, 0.1, 0.7]]] },
+  'cyber/tank': { centre: true, pick: [[['lpg', -0.22, 0, 0, 0], ['lpg', 0.24, 0, 0.1, 1], ['propane', 0, 0, -0.3, 2]], [['propane', 0, 0, 0, 0], ['jerrycan', 0.35, 0, 0.1, 0.7]]] },
   'cyber/ac-stacked': { parts: [['aircon', 0, 0, 0, 0], ['aircon', 0, 0.93, 0, 0]], scale: 0.7 },
   'cyber/light-street-1': { pick: ['street-lamp'], scale: 1.25 },
-  'scifi/prop-chest': { pick: ['tool-chest', 'generator'] },
+  // the kit chest is 1.5 m long: a tool chest beside a generator fills it
+  'scifi/prop-chest': { pick: [[['tool-chest', -0.38, 0, 0, 0], ['generator', 0.36, 0, 0.02, 0.06]], [['generator', -0.34, 0, 0, Math.PI], ['tool-chest', 0.4, 0, -0.04, 0]]] },
 };
 
 // CLUTTER and its placement live in gen/dress.js: chosen and made solid at level build, listed in L.clutter.
@@ -37,10 +42,16 @@ export function drawSwap(assets, m, p, tint = null) {
   const parts = typeof choice === 'string' ? [[choice, 0, 0, 0, 0]] : choice;
   const s = sw.scale || 1;
   const c = Math.cos(p.r || 0), sn = Math.sin(p.r || 0);
-  for (const [name, dx, y, dz, turn] of parts) {
+  // stand on the kit piece's floor (kit crates are modelled round their middle and placed with y at their
+  // half height) and, with `centre`, on the middle of its box (cyber/tank's origin is at one end)
+  const kb = MODEL_BOX[p.m], ks = Array.isArray(p.s) ? p.s : [p.s || 1, p.s || 1, p.s || 1];
+  const y0 = (p.y || 0) + (kb && kb[1] < 0 ? kb[1] * ks[1] : 0);
+  const ox = sw.centre && kb ? (kb[0] + kb[3]) / 2 * ks[0] : 0, oz = sw.centre && kb ? (kb[2] + kb[5]) / 2 * ks[2] : 0;
+  for (const [name, dx0, y, dz0, turn] of parts) {
     const id = 'ph/' + name;
     if (!assets.has(id)) continue;
-    m.add(id, p.x + (dx * c + dz * sn) * s, (p.y || 0) + y * s, p.z + (-dx * sn + dz * c) * s, (p.r || 0) + turn, s, sw.tint || tint);
+    const dx = dx0 * s + ox, dz = dz0 * s + oz;
+    m.add(id, p.x + dx * c + dz * sn, y0 + y * s, p.z - dx * sn + dz * c, (p.r || 0) + turn, s, sw.tint || tint);
   }
   return true;
 }
