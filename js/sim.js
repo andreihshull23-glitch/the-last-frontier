@@ -10,6 +10,7 @@ import {
   TOWER, ALERT, BLACKOUT,
   RELIC_FX, TRAIT_FX, BOSSES, relicPool,
   ECHO_STAGES, ECHO_LINES, FLOOR_SYSTEMS, FLOOR_TERMINALS, CORRUPT_LINES, RECORDS_LINES, RECORDS_RELAY, SECRETS, RUN_EVENTS, EVENT_TONE, MEMORY,
+  SHORTCUTS, SHORTCUT_RULES, COMMS,
 } from './content.js';
 import { makeRng } from './rng.js';
 import { buildNav, nearestNav, floodFrom } from './level.js';
@@ -191,6 +192,7 @@ export function createSim(config, level) {
     // the floor's own terminals, its secrets, what the stratum remembers; on a trip, its run events
     dressFloor(sim);
     if (config.route) planEvents(sim);
+    placeShortcut(sim);
   }
   for (const e of state.enemies) if (e.target) e.known = true;
   const intel = config.intel ?? {};
@@ -878,6 +880,7 @@ export function update(sim, dt, input = {}) {
   updateWaves(sim);
   updateEcho(sim, dt);
   updateRunEvents(sim);
+  updateShortcut(sim);
   updateEnemies(sim, dt);
   updateBullets(sim, dt);
   updateBombs(sim, dt);
@@ -2704,6 +2707,7 @@ function endExpedition(sim, outcome) {
     // the echo, the floor's terminals and run events (rules.js: tripLog, the tower's memory)
     events: [...(s.lore?.fired || [])], echoSeen: Boolean(s.echo.seenFloor), synced: s.lore?.synced || 0, corrupt: s.lore?.corrupt || 0, intel: s.lore?.intel || 0,
     exitVariant: outcome === 'extracted' ? s.interactables.find((i) => i.id === s.extract.id)?.variant || null : null, lockdown: Boolean(s.warned.night),
+    shortcut: shortcutReport(s),
   };
   emit(sim, 'ended', { outcome });
 }
@@ -2937,6 +2941,7 @@ function useSystem(sim, it) {
     case 'sync': it.done = false; toast(`${FLOOR_SYSTEMS.sync.desc} It needs your echo: the Hollow high, or the shard.`, 'muted'); break;
     case 'corrupt': useCorrupt(sim, it); break;
     case 'records': useRecords(sim, it); break;
+    case 'shortcut': useShortcut(sim, it); break;
     default: break;
   }
 }
@@ -3040,6 +3045,7 @@ function useOverride(sim) {
     case 'junction': t.it.surged = true; startBlackout(sim, 'partial', t.it.x, t.it.y); break;
     case 'checkpoint': breachCheckpoint(sim, t.it, true); break;
     case 'beacon': case 'conduit': case 'node': bossPartDown(sim, t.it, 'override'); break;
+    case 'shortcut': openShortcut(sim, t.it, 'override'); break;
     default: break;
   }
   if (t.it) systemDisrupted(sim, t.it.sys);
@@ -3126,11 +3132,13 @@ export function focusPrompt(sim) {
   else if (it.kind === 'board') label = 'Read the job board';
   else if (it.kind === 'ride') label = 'Take the lift out';
   else if (it.kind === 'grave') label = 'Read the Wall: the Run Archive';
+  else if (it.kind === 'shutter') label = `Shut. ${it.text}`;
   else if (it.kind === 'uplink') label = `Black-market uplink. Hold to take ${DEALS[it.deal]?.offer}; it costs ${DEALS[it.deal]?.cost}`;
   else if (it.kind === 'log') label = 'Download the intake record';
   else if (it.kind === 'infra') label = sysDef(it.sys)?.verb ?? 'Use';   // the tower card says the rest
   else if (it.kind === 'contact') label = `Talk to ${it.name}`;
   else label = 'Use';
+  if (it.kind === 'infra' && it.sys === 'shortcut') label = it.survey ? `Survey ${SHORTCUTS[it.short]?.name.replace(/^The /, 'the ')}` : shortcutLocked(s, it) ? `SEALED: ${SHORTCUTS[it.short]?.name}` : `Open ${SHORTCUTS[it.short]?.name.replace(/^The /, 'the ')}`;
   if (it.kind === 'exit' && it.sealT > 0) label = `Sealed by containment (${Math.ceil(it.sealT)}s)`;
   if (powerLocked(s, it)) label = `LOCKED, no power: ${label}`;
   if (secretLocked(s, it)) label = `LOCKED: ${SECRETS[it.secret].label}`;
@@ -3453,18 +3461,18 @@ function updateTower(sim, dt) {
 }
 
 const OVERRIDE_TYPE = { terminal: 'terminal', generator: 'machine', fabricator: 'machine', hatch: 'hatch', junction: 'junction', checkpoint: 'checkpoint', beacon: 'beacon', conduit: 'conduit', node: 'node' };
-const overrideType = (it) => OVERRIDE_TYPE[it.sys] || null;
+const overrideType = (it) => (it.sys === 'shortcut' ? shortcutOverride(it) : OVERRIDE_TYPE[it.sys] || null);
 /** What an override costs: the relics' `hack`, and a third off with the network down. */
 function overrideCost(sim, type) {
   const s = sim.state, md = sim.cache.mods;
   if (md.ocFree && s.player.oc > 0) return 0;   // Short circuit: free while overclocked
   const infra = INFRA_TYPES.has(type);
-  return Math.round(OVERRIDE.cost[type] * md.hack * (networkDown(s) ? TOWER.network.discount : 1)
+  return Math.round((type === 'shortcut' ? SHORTCUT_RULES.override : OVERRIDE.cost[type]) * md.hack * (networkDown(s) ? TOWER.network.discount : 1)
     * (md.relayCap && s.fx?.relay > 0 ? RELIC_FX.relayCap.cost : 1)
     * (infra && s.config.character.trait === 'jtap' ? TRAIT_FX.jtap.cost : 1));
 }
 /** Override types that are tower systems (as opposed to machines and shields): the junction tap's business. */
-const INFRA_TYPES = new Set(['terminal', 'machine', 'hatch', 'junction', 'checkpoint', 'beacon', 'conduit', 'node']);
+const INFRA_TYPES = new Set(['terminal', 'machine', 'hatch', 'junction', 'checkpoint', 'beacon', 'conduit', 'node', 'shortcut']);
 
 const POWERED = new Set(['relay', 'terminal', 'junction', 'checkpoint', 'chute', 'fabricator', 'conduit']);
 const NETWORKED = new Set(['relay', 'terminal', 'junction', 'conduit']);
@@ -3473,6 +3481,7 @@ export function infraStatus(sim, it) {
   const s = sim.state;
   let k = FLOOR_SYSTEMS[it.sys] ? floorStatus(s, it) : null;
   if (k) { /* the floor's own terminals */ }
+  else if (it.sys === 'shortcut') k = it.done ? (it.survey ? 'offline' : 'connected') : shortcutLocked(s, it) ? 'restricted' : 'manual';
   else if (it.done || (it.surged && it.sys !== 'junction') || (POWERED.has(it.sys) && inBlackout(s, it.x, it.y))) k = 'offline';
   else if (it.sys === 'node') k = 'corrupted';
   else if (it.sys === 'beacon') k = 'restricted';
@@ -3494,7 +3503,8 @@ export function towerCard(sim) {
   if (it) {
     const S = sysDef(it.sys) || {}, st = infraStatus(sim, it), type = !it.surged && !it.done ? overrideType(it) : null;
     const cost = type ? overrideCost(sim, type) : null;
-    return { name: S.label || 'System', status: st.name, colour: st.colour, cost, ok: afford(cost), line: S.desc || '', use: !S.overrideOnly && !it.done, hold: it.duration > 0, x: it.x, y: it.y, aimed: Boolean(t) };
+    const sc = it.sys === 'shortcut' ? shortcutCard(s, it) : null;
+    return { name: sc?.name || S.label || 'System', status: st.name, colour: st.colour, cost, ok: afford(cost), line: sc?.line || S.desc || '', use: !S.overrideOnly && !it.done, hold: it.duration > 0, x: it.x, y: it.y, aimed: Boolean(t) };
   }
   if (e) {
     const def = ENEMIES[e.kind], cost = overrideCost(sim, t.type), up = !networkDown(s);
@@ -3621,6 +3631,7 @@ function bossStart(sim, room) {
   const parts = s.interactables.filter((it) => it.kind === 'infra' && it.sys === B.sys && inside(it)).map((it) => it.id);
   s.boss = e.id;
   s.bossSys = { kind: e.kind, id: e.id, room: room.id, parts, down: parts.filter((id) => s.interactables.find((i) => i.id === id)?.done).length, callT: B.call ? B.call.every * 0.6 : 0, tetherT: 0, blind: false, haunt: Boolean(B.haunt), over: false };
+  shortcutBossStart(sim, e, s.bossSys);
   for (const id of parts) { const it = s.interactables.find((i) => i.id === id); it.known = it.seen = true; if (B.hp) it.hp = B.hp; }
   emit(sim, 'boss_system', { kind: e.kind, sys: B.sys, count: parts.length, phase: 0 });
   emit(sim, 'toast', { text: B.lines.start, tone: 'warden', long: true });
@@ -3706,7 +3717,7 @@ function bossEnd(sim) {
 // All of it lives in `s.lore` and `s.echo`, plain JSON, and draws only on sim.rng.
 
 /** A tower system, or one of the floor's own terminals (sync plates, corrupted and records terminals). */
-export const sysDef = (k) => SYSTEMS[k] || FLOOR_SYSTEMS[k] || null;
+export const sysDef = (k) => SYSTEMS[k] || FLOOR_SYSTEMS[k] || (k === 'shortcut' ? SHORTCUT_RULES.sys : null);
 const pickOf = (sim, list) => list[sim.rng.int(0, list.length - 1)];
 const memOf = (s) => s.config.memory || [];
 const hollowMemory = (s) => memOf(s).filter((m) => m === 'hollow_device').length >= MEMORY.hollowAt;
@@ -4157,4 +4168,112 @@ function floorStatus(s, it) {
   if (it.sys === 'sync') return s.echo?.active ? 'corrupted' : 'offline';
   if (it.sys === 'corrupt') return 'corrupted';
   return networkDown(s) ? 'manual' : 'connected';
+}
+
+// ------------------------------------------------------------------ shortcuts: sealed ways through a stratum
+// See SHORTCUTS and SHORTCUT_RULES in content.js. rules.js passes `config.shortcutSeal` (the stratum's shortcuts
+// still sealed, and the leads among them) on a route floor, or `config.shortcutBoss` on a boss floor reached by a
+// shortcut's service lift. `s.shortcut` is plain JSON and draws only on sim.rng; the report says what was found
+// and opened (`report.shortcut`), and rules.js keeps it.
+
+/** Rarely, one sealed shortcut on the floor (likelier when it is a lead); or the boss's system cut short. */
+function placeShortcut(sim) {
+  const s = sim.state, cfg = s.config, L = sim.level, R = SHORTCUT_RULES;
+  if (cfg.shortcutBoss) {
+    // the boss may still be waiting in the boss room's wave: its system's parts are already placed
+    const sysOf = new Set(Object.values(BOSSES).map((B) => B.sys));
+    const parts = s.interactables.filter((it) => it.kind === 'infra' && sysOf.has(it.sys) && !it.done).slice(0, cfg.shortcutBoss.parts || 1);
+    for (const it of parts) { it.done = true; it.cut = true; }
+    s.alert = Math.max(s.alert || 0, cfg.shortcutBoss.alert || 0);
+    s.alertStage = alertStage(s.alert);
+    s.shortcut = { id: cfg.shortcutBoss.id, boss: true, cut: parts.length };
+    return;
+  }
+  const seal = cfg.shortcutSeal;
+  if (!seal?.pool?.length) return;
+  const lead = seal.leads?.length > 0;
+  if (!sim.rng.chance(lead ? R.lead : R.chance)) return;
+  const id = lead ? pickOf(sim, seal.leads) : pickOf(sim, seal.pool), def = SHORTCUTS[id];
+  if (!def) return;
+  const flood = floodFrom(L, sim.cache.nav, L.start.x, L.start.y);
+  const at = clearSpot(sim, flood, 320, 1, 160);
+  if (!at) return;
+  const survey = Boolean(def.survey && !lead);
+  const it = addFloorSystem(sim, 'shortcut', at, { short: id, lock: def.lock, survey, duration: survey ? 1.2 : R.hold });
+  // a power seal needs something on the floor that can cut the power
+  if (def.lock === 'power' && !survey && !s.interactables.some((i) => i.kind === 'infra' && (i.sys === 'junction' || i.sys === 'relay'))) {
+    const j = clearSpot(sim, flood, 200, 1, 160);
+    if (j) addFloorSystem(sim, 'junction', j, { duration: SYSTEMS.junction?.duration ?? 0.6 });
+  }
+  s.shortcut = { id, it: it.id, lead, survey, said: false, found: false, opened: false };
+}
+
+/** Why the seal will not give yet (null once it will). Override-sealed ones only open to Override. */
+export function shortcutLocked(s, it) {
+  if (it.sys !== 'shortcut') return null;
+  const R = SHORTCUT_RULES;
+  if (it.survey) return null;
+  if (it.lock === 'lockdown') return s.warned?.night || alertStage(s.alert || 0) >= R.lockdownStage ? null : R.locked.lockdown;
+  if (it.lock === 'power') return powerOut(s) || inBlackout(s, it.x, it.y) ? null : R.locked.power;
+  return R.locked.override;
+}
+/** Override opens only an override seal, and never one Rook is seeing for the first time on a survey. */
+const shortcutOverride = (it) => (it.lock === 'override' && !it.survey ? 'shortcut' : null);
+
+/** Worked by hand: a survey, a locked seal, or the shortcut opening. */
+function useShortcut(sim, it) {
+  const s = sim.state, S = s.shortcut;
+  if (it.survey) {
+    if (S) S.found = true;
+    emit(sim, 'toast', { text: `${SHORTCUTS[it.short]?.name}: ${SHORTCUT_RULES.survey}`, tone: 'story', long: true });
+    emit(sim, 'system', { sys: 'shortcut', x: it.x, y: it.y });
+    return;
+  }
+  const lock = shortcutLocked(s, it);
+  if (lock) { it.done = false; emit(sim, 'toast', { text: lock, tone: 'bad' }); emit(sim, 'locked', { x: it.x, y: it.y, id: it.id }); return; }
+  openShortcut(sim, it, 'hand');
+}
+function openShortcut(sim, it, how) {
+  const s = sim.state, def = SHORTCUTS[it.short];
+  it.done = true;
+  if (s.shortcut) { s.shortcut.opened = true; s.shortcut.found = true; }
+  raiseAlert(sim, SHORTCUT_RULES.alert);
+  noise(sim, it.x, it.y, 520, 'player');
+  emit(sim, 'toast', { text: `${def?.name}: open. It stays open, for every trip down this stratum after this one.`, tone: 'good', long: true });
+  if (def?.open) emit(sim, 'comms', { who: def.open[0], text: def.open[1] });
+  emit(sim, 'system', { sys: 'shortcut', x: it.x, y: it.y, how });
+  emit(sim, 'shortcut_open', { id: it.short, x: it.x, y: it.y });
+}
+
+/** Per step: the first sight of a sealed shortcut gets a line in Rook's ear. */
+function updateShortcut(sim) {
+  const s = sim.state, S = s.shortcut;
+  if (!S || S.said || S.boss) return;
+  const it = s.interactables.find((i) => i.id === S.it);
+  if (!it?.seen) return;
+  S.said = true;
+  const line = COMMS.shortcut?.[S.lead ? 'lead' : 'found'];
+  if (line) emit(sim, 'comms', { who: line[0], text: line[1] });
+}
+
+/** The boss room seals: the parts the service lift cut are already down (the Saint is in a frenzy from the start). */
+function shortcutBossStart(sim, e, S) {
+  const s = sim.state;
+  if (!s.shortcut?.boss || !S.down) return;
+  const B = BOSSES[S.kind];
+  if (S.kind === 'brute') { e.frenzy = B.frenzy; e.wallStun = B.stun; }
+  emit(sim, 'toast', { text: `${S.down === 1 ? 'One part of its system is' : `${S.down} parts of its system are`} already down: the service lift saw to that.`, tone: 'good' });
+}
+
+/** For the report: what was found and opened on this floor. */
+function shortcutReport(s) {
+  const S = s.shortcut;
+  if (!S || S.boss) return null;
+  const it = s.interactables.find((i) => i.id === S.it);
+  return { found: S.found || it?.seen ? [S.id] : [], opened: S.opened ? [S.id] : [] };
+}
+/** The tower card's name and line for a sealed shortcut. */
+function shortcutCard(s, it) {
+  const def = SHORTCUTS[it.short];
+  return { name: def?.name || SHORTCUT_RULES.sys.label, line: it.survey ? `${def?.sealed} Survey it now; open it on a later trip.` : `${def?.sealed} ${shortcutLocked(s, it) || 'The seal will give now.'}` };
 }

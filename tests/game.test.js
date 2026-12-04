@@ -5,6 +5,7 @@ import * as R from '../js/rules.js';
 import { CHAPTERS, JOBS, INVESTMENTS, GUNS, GUN_ORDER, ENEMIES, TALK, RELICS, DESCENT, START_GUN, TRAITS } from '../js/content.js';
 import { generateLevel } from '../js/gen/index.js';
 import { validateLevel } from '../js/level.js';
+import { buildNav, floodFrom, nearestNav } from '../js/level.js';
 import { createSim, update, snapshot, restoreSim, abandon, giveGun, giveRelic, runMods, sysDef, objectiveList, focusPrompt, startBlackout } from '../js/sim.js';
 import * as CONTENT from '../js/content.js';
 
@@ -1837,4 +1838,205 @@ test('the WARDEN heavy: a rare Meridian unit in Site 9, its elite floors, the Fo
   assert.equal(s.enemies.filter((e) => e.kind === ALERT.high.heavy).length, 1, 'one heavy with the wave');
   triggerWave(sim, units.map((u) => ({ ...u })));
   assert.equal(s.enemies.filter((e) => e.kind === ALERT.high.heavy).length, 1, 'only once a floor');
+});
+
+// ---- shortcuts (SHORTCUTS): sealed ways through a stratum that stay open between trips
+
+/** A stratum-0 floor with shortcut `id` sealed on it for sure (as a lead, unless `lead` is false). */
+function sealedFloor(id, seed = 5, camp = null, lead = true) {
+  const R0 = CONTENT.SHORTCUT_RULES, was = [R0.lead, R0.chance];
+  R0.lead = 1; R0.chance = 1;
+  try {
+    return tripFloor(0, seed, (cfg) => { cfg.shortcutSeal = { pool: [id], leads: lead ? [id] : [] }; }, camp);
+  } finally { [R0.lead, R0.chance] = was; }
+}
+
+test('shortcuts: a sealed one opens on its terms, and stays open through settlement and a reload', () => {
+  const { c, sim, s } = sealedFloor('stacks_bypass');
+  const it = s.interactables.find((i) => i.sys === 'shortcut');
+  assert.ok(it, 'the sealed shortcut is on the floor');
+  assert.equal(it.short, 'stacks_bypass');
+  assert.ok(s.interactables.some((i) => i.sys === 'junction' || i.sys === 'relay'), 'a power seal comes with a way to cut the power');
+  // power-sealed: working it with the lights on does nothing
+  s.player.x = it.x + 20; s.player.y = it.y;
+  run(sim, 3, { interactHeld: true });
+  assert.equal(it.done, false, 'still sealed');
+  assert.ok(focusPrompt(sim).label.startsWith('SEALED'));
+  startBlackout(sim, 'full', it.x, it.y);
+  run(sim, 3, { interactHeld: true });
+  assert.equal(it.done, true, 'with the power cut it opens');
+  assert.ok(s.shortcut.opened);
+  // Rook goes down after: the shortcut still counts
+  s.player.hp = 0;
+  run(sim, 3, {});
+  assert.equal(s.report.outcome, 'died');
+  assert.deepEqual(s.report.shortcut.opened, ['stacks_bypass']);
+  const sum = R.resolveExpedition(c, s.report);
+  assert.ok(sum.ok);
+  assert.ok(R.shortcutOpen(c, 'stacks_bypass'), 'open in the campaign');
+  assert.deepEqual(sum.archive.shortcuts, ['stacks_bypass'], 'in the Run Archive');
+  // save and reload
+  const back = R.fromSavePayload(JSON.parse(JSON.stringify(R.toSavePayload(c)))).campaign;
+  assert.ok(R.shortcutOpen(back, 'stacks_bypass'));
+  assert.deepEqual(back.runs.at(-1).shortcuts, ['stacks_bypass']);
+  const junk = R.fromSavePayload({ format: R.SAVE_FORMAT, version: R.SAVE_VERSION, campaign: { ...c, shortcuts: [{ id: 'nope' }, 'x', { id: 'stacks_shaft', n: 'q' }, { id: 'stacks_shaft' }], shortcutLeads: ['stacks_shaft', 'site9_lift', 4] } }).campaign;
+  assert.deepEqual(junk.shortcuts, [{ id: 'stacks_shaft', n: 0 }]);
+  assert.deepEqual(junk.shortcutLeads, ['site9_lift'], 'leads that are open or unknown are dropped');
+});
+
+test('shortcuts: a service lift is only surveyed the first time; the lead brings it back, openable in a lockdown', () => {
+  const f = sealedFloor('stacks_lift', 5, null, false);
+  const it = f.s.interactables.find((i) => i.sys === 'shortcut');
+  assert.ok(it && it.survey, 'first sight is a survey');
+  f.s.player.x = it.x + 20; f.s.player.y = it.y;
+  run(f.sim, 2, { interactHeld: true });
+  assert.ok(it.done && f.s.shortcut.found && !f.s.shortcut.opened, 'surveyed, not open');
+  f.s.player.hp = 0; run(f.sim, 3, {});
+  R.resolveExpedition(f.c, f.s.report);
+  assert.equal(R.shortcutOpen(f.c, 'stacks_lift'), false);
+  assert.ok(f.c.shortcutLeads.includes('stacks_lift'), 'a lead');
+  // the next trip down: the lead is in the floor's pool, and the seal opens, but only in a lockdown
+  const b = R.beginRoute(f.c, 0, 6);
+  assert.deepEqual(R.routeFloor(f.c, b.route, b.options.find((o) => o.kind !== 'rest')).shortcutSeal.leads, ['stacks_lift']);
+  R.resolveMissing(f.c);
+  const g = sealedFloor('stacks_lift', 6, f.c);
+  const it2 = g.s.interactables.find((i) => i.sys === 'shortcut');
+  assert.equal(it2.survey, false);
+  g.s.player.x = it2.x + 20; g.s.player.y = it2.y;
+  run(g.sim, 3, { interactHeld: true });
+  assert.equal(it2.done, false, 'only in a lockdown');
+  g.s.warned.night = true;
+  run(g.sim, 3, { interactHeld: true });
+  assert.ok(it2.done && g.s.shortcut.opened);
+});
+
+test('shortcuts: open ones are doors at the lift; a skip advances the floor; the boss lift cuts a part', () => {
+  const c = campaign();
+  c.shortcuts = [{ id: 'stacks_shaft', n: 1 }, { id: 'stacks_lift', n: 2 }, { id: 'site9_shaft', n: 3 }];
+  const b = R.beginRoute(c, 0, 5);
+  const skip = b.options.find((o) => o.kind === 'shortcut');
+  assert.ok(skip, 'the shaft is a door at the first stop');
+  assert.equal(skip.gives, 'skip');
+  assert.equal(b.options.filter((o) => o.kind === 'shortcut').length, 1, 'only this stratum\'s, and not the boss lift yet');
+  const t = R.takeShortcut(c, b.route, null, skip, 100);
+  assert.ok(t.ok, t.reason);
+  assert.equal(t.route.f, 1, 'a floor skipped');
+  assert.equal(t.route.cleared, 0, 'and not cleared: no pay for it');
+  assert.equal(t.route.shortcut, 'stacks_shaft');
+  assert.ok(!t.options.some((o) => o.kind === 'shortcut' || o.kind === 'rest'), 'one shortcut a trip; no safehouse right after');
+  assert.equal(R.takeShortcut(c, t.route, null, skip, 100).ok, false, 'not twice');
+  const cfg = R.routeFloor(c, t.route, t.options[0]);
+  assert.match(cfg.title, /floor 2 of 3/);
+  assert.deepEqual(validateLevel(generateLevel(cfg.level)), []);
+  // a trip that did not use one: the boss stop offers the service lift as well as the ordinary door
+  const atBoss = R.routeOptions(c, { ...b.route, f: 2 });
+  assert.equal(atBoss[0].kind, 'boss');
+  const lift = atBoss.find((o) => o.kind === 'shortcut');
+  assert.ok(lift && lift.gives === 'boss');
+  const bc = R.routeFloor(c, { ...b.route, f: 2 }, lift, null);
+  assert.equal(bc.floorKind, 'boss');
+  assert.equal(bc.route.shortcut, 'stacks_lift');
+  const sim = createSim(bc, generateLevel(bc.level));
+  assert.ok(sim.state.interactables.some((i) => i.sys === 'beacon' && i.done), 'the beacon is already down');
+  assert.ok(sim.state.alert >= CONTENT.SHORTCUT_RULES.boss.alert, 'and the alert is up');
+});
+
+test('shortcuts: a floor with one is deterministic through a snapshot', () => {
+  const a = sealedFloor('stacks_shaft', 9), b = sealedFloor('stacks_shaft', 9);
+  assert.ok(a.s.shortcut && a.s.interactables.some((i) => i.sys === 'shortcut'));
+  const input = { mx: 1, my: 0.2, interactHeld: true };
+  run(a.sim, 2, input); run(b.sim, 2, input);
+  assert.equal(JSON.stringify(snapshot(a.sim)), JSON.stringify(snapshot(b.sim)));
+  const back = restoreSim(JSON.parse(snapshot(a.sim)), a.level);
+  run(a.sim, 2, input); run(back, 2, input);
+  assert.equal(JSON.stringify(snapshot(a.sim)), JSON.stringify(snapshot(back)));
+});
+
+// ---- Mercy Deck grows ------------------------------------------------------------------------------
+
+/** A campaign at each stage of the deck's growth. */
+function deckStages() {
+  const c = campaign();
+  const stages = [['new', JSON.parse(JSON.stringify(c))]];
+  c.chapter = 1; stages.push(['chapter 1', JSON.parse(JSON.stringify(c))]);
+  c.deaths = 1; stages.push(['first death', JSON.parse(JSON.stringify(c))]);
+  c.runs = [{ n: 1, outcome: 'died', st: 0, where: 'The Stacks', cleared: 1, boss: false, chapters: [], systems: [], contraband: [], lost: 0, killedBy: 'a Rust Saint', line: 'x' }];
+  stages.push(['first trip', JSON.parse(JSON.stringify(c))]);
+  c.intel = 4; c.sections = ['network']; stages.push(['network', JSON.parse(JSON.stringify(c))]);
+  c.depth = 2; c.chapter = 4; stages.push(['site 9 open', JSON.parse(JSON.stringify(c))]);
+  return stages;
+}
+
+test('the deck grows: areas open when their condition is met, from fields the campaign already has', () => {
+  const want = [
+    ['market', 'lift'], ['market', 'lift', 'lowtide'], ['market', 'lift', 'lowtide', 'clinic'], ['market', 'lift', 'lowtide', 'clinic', 'wall'],
+    ['market', 'lift', 'lowtide', 'clinic', 'wall', 'backroom'], ['market', 'lift', 'lowtide', 'clinic', 'wall', 'backroom', 'gantry'],
+  ];
+  deckStages().forEach(([name, c], k) => assert.deepEqual(R.deckAreas(c), want[k], name));
+  const c = campaign();
+  c.investments = ['clinic'];
+  assert.ok(R.deckAreaOpen(c, 'clinic'), 'restocking the clinic opens its back room too');
+  for (const [id, A] of Object.entries(CONTENT.DECK_AREAS)) {
+    assert.ok(A.name, id);
+    if (A.opens) assert.ok(A.arrive && A.hint, `${id} has an arrival line and a hint`);
+  }
+});
+
+test('the deck at every growth stage validates, holds its people, and shutters what is shut', () => {
+  for (const [name, c] of deckStages()) for (const arrive of ['trail', 'saloon', 'clinic']) {
+    const cfg = R.townConfig(c, arrive);
+    const L = generateLevel(cfg.level);
+    assert.deepEqual(validateLevel(L), [], `${name} (${arrive})`);
+    const open = R.deckAreas(c);
+    // everyone who can be talked to, and every counter, can be walked up to
+    const nav = buildNav(L), dist = floodFrom(L, nav, L.start.x, L.start.y);
+    for (const n of L.npcs) {
+      const i = nearestNav(L, nav, Math.floor(n.y / 16) * L.w + Math.floor(n.x / 16), 4);
+      assert.ok(i >= 0 && dist[i] >= 0, `${name}: ${n.name} can be reached`);
+    }
+    for (const shop of ['saloon', 'store', 'hall', 'gunsmith', 'stable', 'outfitter', 'clinic', 'telegraph', 'atm']) assert.ok(L.items.some((it) => it.kind === 'shop' && it.shop === shop), `${name}: ${shop}`);
+    assert.ok(L.items.some((it) => it.kind === 'board') && L.items.some((it) => it.kind === 'ride'), `${name}: the board and the lift`);
+    assert.ok(L.npcs.some((n) => n.role === 'marshal'), `${name}: the marshal`);
+    for (const a of L.areas) {
+      assert.equal(a.open, open.includes(a.id), `${name}: ${a.id}`);
+      assert.equal(L.items.some((it) => it.kind === 'shutter' && it.area === a.id), !a.open, `${name}: ${a.id} shutter`);
+      for (const who of CONTENT.DECK_AREAS[a.id].people || []) assert.equal(L.npcs.some((n) => n.name === who.name && n.area === a.id), a.open, `${name}: ${who.name}`);
+    }
+    assert.equal(L.items.some((it) => it.kind === 'grave'), open.includes('wall'), `${name}: the Wall`);
+    if (open.includes('backroom')) {
+      const spot = L.items.find((it) => it.shop === 'network');
+      const room = L.areas.find((a) => a.id === 'backroom');
+      assert.ok(spot.x > room.x0 && spot.x < room.x1 && spot.y > room.y0 && spot.y < room.y1, 'the Network spot is in the back room');
+    }
+    if (open.includes('gantry')) assert.ok(L.outlook.length, 'the gantry looks out on the city');
+    // compact: every shop counter is a short walk from the lift
+    const lift = L.items.find((it) => it.kind === 'ride');
+    for (const it of L.items.filter((x) => x.kind === 'shop')) assert.ok(Math.hypot(it.x - lift.x, it.y - lift.y) / 32 < 70, `${name}: ${it.shop} is near the lift`);
+    // the deck runs as a town
+    const sim = createSim(cfg, L);
+    run(sim, 0.5, { mx: 1 });
+    if (open.includes('lowtide')) {
+      const shut = sim.state.interactables.filter((i) => i.kind === 'shutter');
+      for (const i of shut) assert.match(i.text, /\w/);
+    }
+  }
+  // waking up in the clinic's back room once it is open
+  const [, last] = deckStages().at(-1);
+  const L = generateLevel(R.townConfig(last, 'clinic').level);
+  const ward = L.areas.find((a) => a.id === 'clinic');
+  assert.ok(L.start.x > ward.x0 && L.start.x < ward.x1 && L.start.y > ward.y0 && L.start.y < ward.y1, 'Rook wakes in the back room');
+});
+
+test('a reload keeps the deck as it was grown, and a shutter says what opens it', () => {
+  const [, c] = deckStages().at(-2);
+  const back = R.fromSavePayload(JSON.parse(JSON.stringify(R.toSavePayload(c)))).campaign;
+  assert.deepEqual(R.deckAreas(back), R.deckAreas(c));
+  assert.deepEqual(R.townConfig(back).level.areas, R.townConfig(c).level.areas);
+  const L = generateLevel(R.townConfig(back).level);
+  const sim = createSim(R.townConfig(back), L);
+  const shut = sim.state.interactables.find((i) => i.kind === 'shutter');
+  assert.ok(shut && shut.text.includes(CONTENT.DECK_AREAS.gantry.hint), 'the gantry is still shut, with its hint');
+  sim.state.player.x = shut.x; sim.state.player.y = shut.y;
+  run(sim, 0.2);
+  assert.match(focusPrompt(sim).label, /^Shut\./);
 });

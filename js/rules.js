@@ -14,7 +14,9 @@ import {
   FIRST_NAMES, LAST_NAMES, BIOS, OUTLAW_FIRST, OUTLAW_NICK, OUTLAW_LAST, ENEMIES, DRIFTER_LOOKS, DESCENT, START_GUN, GUN_ORDER, HERO, LOGS, COMMS, SYSTEMS, WARDEN, ROUTE, RELICS, ATM,
   CONTRABAND, CONTRABAND_DROP, SECTIONS, WORKSHOP, NETWORK, INVESTIGATIONS, RUN_LINES, relicPool,
   ECHO_STAGES, MEMORY, RUN_EVENTS,
+  SHORTCUTS, SHORTCUT_RULES,
 } from './content.js';
+import { DECK_AREAS } from './content.js';
 import { makeRng, mixSeed } from './rng.js';
 
 export const SAVE_FORMAT = 'last-frontier-save';
@@ -431,7 +433,7 @@ export function townConfig(c, arrive = 'trail') {
     mode: 'town',
     seed: TOWN_SEED,
     level: {
-      gen: 'town', seed: TOWN_SEED, arrive, investments: [...c.investments], prosperity: c.prosperity, sections: [...(c.sections || [])],
+      gen: 'town', seed: TOWN_SEED, arrive, investments: [...c.investments], prosperity: c.prosperity, sections: [...(c.sections || [])], areas: deckAreas(c),
       fallen: c.fallen.slice(-9).map((f) => ({ name: f.name, epitaph: `Killed by ${f.killedBy}. ${f.expeditions} run${f.expeditions === 1 ? '' : 's'}.` })),
     },
     objective: null,
@@ -534,7 +536,7 @@ export function routeOptions(c, route) {
   const pay = ROUTE.pay;
   if (route.f >= S.picks) {
     const F = DESCENT.floors[S.boss - 1];
-    return [{ kind: 'boss', id: 'boss', tag: 'Boss', title: `${F.name}: ${F.bossName ? F.bossName : bossLabel(F.boss).replace(/^(Kill|Destroy) /, '')}`, brief: `The way down is held. Rooms seal behind you. Beat what holds it and the lift opens to ${route.st + 1 < ROUTE.strata.length ? ROUTE.strata[route.st + 1].name : 'the bottom'}.`, reward: `¢${pay.boss}, and the next stratum opens` }];
+    return [{ kind: 'boss', id: 'boss', tag: 'Boss', title: `${F.name}: ${F.bossName ? F.bossName : bossLabel(F.boss).replace(/^(Kill|Destroy) /, '')}`, brief: `The way down is held. Rooms seal behind you. Beat what holds it and the lift opens to ${route.st + 1 < ROUTE.strata.length ? ROUTE.strata[route.st + 1].name : 'the bottom'}.`, reward: `¢${pay.boss}, and the next stratum opens` }, ...shortcutDoors(c, route)];
   }
   const rng = makeRng(mixSeed(route.seed, 1000 + route.f * 37));
   const out = [];
@@ -550,7 +552,10 @@ export function routeOptions(c, route) {
   if ((route.assist || []).includes('safehouse') && route.f > 0 && !route.restUsed && !out.some((o) => o.kind === 'rest')) {
     out.push({ kind: 'rest', id: 'rest', tag: 'Safehouse', title: 'A Network safehouse', brief: 'The Unlisted kept this one open for you. Patch up, restock. Once per trip.', reward: `+${ROUTE.rest.heal} health, a dressing, ammunition, a pulse` });
   }
-  return out;
+  // the shortcuts opened on earlier trips (the section "shortcuts" below)
+  out.push(...shortcutDoors(c, route));
+  // straight down a shaft, Rook is fresh: no safehouse at the stop after it
+  return route.skipped && route.f === 1 ? out.filter((o) => o.kind !== 'rest') : out;
 }
 
 /** Start a trip down into stratum `st`. Returns the first lift stop's doors. */
@@ -588,7 +593,7 @@ export function routeFloor(c, route, option, carry = null) {
   const n = route.f + 1, total = S.picks + 1;
   const where = `${S.name} · floor ${n} of ${total}`;
   let config;
-  if (option.kind === 'boss') {
+  if (option.kind === 'boss' || option.gives === 'boss') {
     const base = runConfig(c, 'descent', DESCENT_DEF, '', 0, id, c.activeExpedition.missionId, seed);
     config = { ...floorConfig({ ...base, descent: true }, S.boss, seed, base.pool), intro: `${where}. The boss floor. Rooms seal behind you.` };
     config.title = `${where}: ${config.title.split(': ').slice(-1)[0]}`;
@@ -619,6 +624,8 @@ export function routeFloor(c, route, option, carry = null) {
   // what the stratum remembers of earlier trips, and the echo a stage on where the Hollow keeps coming back
   config.memory = memoryOf(c, route.st);
   config.echo = { stage: echoStage(c, route.st) };
+  // a sealed shortcut this floor may hold, or the boss floor by a shortcut's service lift
+  shortcutFloor(c, route, option, config);
   if (carry) {
     config.carry = JSON.parse(JSON.stringify(carry));
     // an elite floor's prize: a relic Rook does not have, carried down to this floor
@@ -642,7 +649,7 @@ export function advanceRoute(c, config, report) {
   if (config.floorKind === 'elite') { r.elite += 1; r.relicDue = true; }
   if (config.floorKind === 'boss') r.boss = true;
   r.systems = [...new Set([...(r.systems || []), ...(report.systems || [])])];
-  Object.assign(r, tripLog(r, report));
+  Object.assign(r, tripLog(r, report), shortcutLog(r, report));
   return r;
 }
 
@@ -656,6 +663,113 @@ export function restRoute(route, carry, maxHpValue) {
   if (k.ammo) { k.ammo.cartridges = (k.ammo.cartridges || 0) + R0.cartridges; k.ammo.shells = (k.ammo.shells || 0) + R0.shells; }
   k.pulses = (k.pulses || 0) + R0.pulses;
   return { route: r, carry: k };
+}
+
+// ---------------------------------------------------------------- shortcuts: ways through a stratum that stay open
+// SHORTCUTS and SHORTCUT_RULES in content.js. The sim seals one on a floor now and then (`config.shortcutSeal`)
+// and reports what Rook found and opened (`report.shortcut`); the trip carries that (`route.shortcutsFound`,
+// `route.shortcutsOpened`); settlement opens them for good (`c.shortcuts`, `{ id, n }`) or keeps them as leads
+// (`c.shortcutLeads`). Open ones are doors at the lift stops: one a trip (`route.shortcut`).
+
+/** Is shortcut `id` open? */
+export const shortcutOpen = (c, id) => (c.shortcuts || []).some((x) => x.id === id);
+/** The open shortcuts (of stratum `st`, or all), with their data and the trip that opened them. */
+export const openShortcuts = (c, st = null) => (c.shortcuts || []).filter((x) => SHORTCUTS[x.id] && (st == null || SHORTCUTS[x.id].st === st))
+  .map((x) => ({ ...SHORTCUTS[x.id], id: x.id, n: x.n }));
+const uniq = (a) => [...new Set(a)];
+
+function shortcutReward(k, st) {
+  const R = SHORTCUT_RULES;
+  if (k.gives === 'skip') return 'Straight to floor 2. Floor 1\'s pay and finds are given up';
+  if (k.gives === 'cache') return `Ammunition, a dressing, and a find (¢${R.cache.find[st] ?? R.cache.find[0]}) to carry up`;
+  if (k.gives === 'rest') return `+${ROUTE.rest.heal} health, a dressing, ammunition, a pulse`;
+  return `¢${ROUTE.pay.boss}, and the next stratum opens. The alert starts at ${R.boss.alert}`;
+}
+
+/** The doors the open shortcuts add at this lift stop (none once the trip has used one). */
+function shortcutDoors(c, route) {
+  if (route.shortcut) return [];
+  const S = ROUTE.strata[route.st], boss = route.f >= S.picks;
+  const out = [];
+  for (const k of openShortcuts(c, route.st)) {
+    const g = k.gives;
+    if (boss !== (g === 'boss')) continue;
+    if (g === 'skip' && (route.f !== 0 || S.picks < 2)) continue;
+    if ((g === 'cache' || g === 'rest') && route.f === 0) continue;
+    out.push({ kind: 'shortcut', id: `shortcut:${k.id}`, shortcut: k.id, gives: g, tag: 'Shortcut', title: k.door.title, brief: k.door.brief, reward: shortcutReward(k, route.st) });
+  }
+  return out;
+}
+
+/**
+ * Take a shortcut door that is a lift stop of its own (skip, cache, rest). Returns the route and carry for the
+ * next stop, and its doors. A boss shortcut is a floor: it goes through routeFloor like any door.
+ */
+export function takeShortcut(c, route, carry, option, maxHpValue) {
+  const def = SHORTCUTS[option?.shortcut];
+  if (!def || !shortcutOpen(c, option.shortcut) || def.st !== route.st || route.shortcut || def.gives === 'boss') return fail('That way is shut.');
+  if (def.gives === 'skip' && route.f !== 0) return fail('That shaft only goes from the top of the stratum.');
+  if (def.gives !== 'skip' && !carry) return fail('Not from here.');
+  let r = JSON.parse(JSON.stringify(route)), k = carry ? JSON.parse(JSON.stringify(carry)) : null;
+  if (def.gives === 'skip') { r.f += 1; r.skipped = true; }
+  else if (def.gives === 'rest') { const restUsed = r.restUsed; ({ route: r, carry: k } = restRoute(r, k, maxHpValue)); r.restUsed = restUsed; }
+  else {
+    const R = SHORTCUT_RULES.cache;
+    r.f += 1;
+    k.bandages = Math.min(CARRY.bandages, (k.bandages || 0) + R.bandages);
+    if (k.ammo) { k.ammo.cartridges = (k.ammo.cartridges || 0) + R.cartridges; k.ammo.shells = (k.ammo.shells || 0) + R.shells; }
+    k.loot = [...(k.loot || []), { name: `Stores from ${def.name.replace(/^The /, 'the ')}`, value: R.find[route.st] ?? R.find[0], bulk: R.bulk }];
+  }
+  r.shortcut = option.shortcut;
+  return { ok: true, route: r, carry: k, options: routeOptions(c, r) };
+}
+
+/** A floor's config: a sealed shortcut that may be found on it, or the boss floor by a shortcut's service lift. */
+function shortcutFloor(c, route, option, config) {
+  if (option.gives === 'boss' && SHORTCUTS[option.shortcut]) {
+    config.floorKind = 'boss';
+    config.route.shortcut = option.shortcut;
+    config.shortcutBoss = { id: option.shortcut, parts: 1, alert: SHORTCUT_RULES.boss.alert };
+    config.intro = `${config.intro} You come up by ${SHORTCUTS[option.shortcut].name.replace(/^The /, 'the ')}.`;
+    return;
+  }
+  if (option.kind === 'boss') return;
+  const leads = c.shortcutLeads || [], found = route.shortcutsFound || [];
+  const pool = Object.keys(SHORTCUTS).filter((id) => SHORTCUTS[id].st === route.st && !shortcutOpen(c, id) && !found.includes(id));
+  if (!pool.length) return;
+  config.shortcutSeal = { pool, leads: pool.filter((id) => leads.includes(id)) };
+}
+
+/** The trip's shortcut log, with one more floor's report in it. */
+export function shortcutLog(route, report) {
+  const r = route || {}, sc = report?.shortcut || {};
+  return {
+    shortcutsFound: uniq([...(r.shortcutsFound || []), ...(sc.found || [])]).filter((id) => SHORTCUTS[id]),
+    shortcutsOpened: uniq([...(r.shortcutsOpened || []), ...(sc.opened || [])]).filter((id) => SHORTCUTS[id]),
+  };
+}
+
+/** Settlement: what the trip opened stays open, whatever became of Rook; what it only found is a lead. Returns the ids opened. */
+function settleShortcuts(c, trip, report, summary) {
+  if (report.outcome === 'missing') return [];
+  const log = shortcutLog(trip || report.route, report);
+  const opened = log.shortcutsOpened.filter((id) => !shortcutOpen(c, id));
+  c.shortcuts = [...(c.shortcuts || []), ...opened.map((id) => ({ id, n: c.expeditionCount }))];
+  for (const id of opened) summary.lines.push({ label: 'Shortcut open', value: `${SHORTCUTS[id].name}: it stays open`, tone: 'good' });
+  const leads = c.shortcutLeads || [];
+  const fresh = log.shortcutsFound.filter((id) => !shortcutOpen(c, id) && !leads.includes(id));
+  for (const id of fresh) summary.lines.push({ label: 'Shortcut found', value: `${SHORTCUTS[id].name}: still sealed. It will turn up again`, tone: 'muted' });
+  c.shortcutLeads = uniq([...leads, ...fresh]).filter((id) => !shortcutOpen(c, id));
+  return opened;
+}
+
+/** fromSavePayload: the shortcuts and leads, checked. */
+function loadShortcuts(c, raw) {
+  const list = Array.isArray(raw.shortcuts) ? raw.shortcuts : [];
+  const seen = new Set();
+  c.shortcuts = list.filter((x) => x && SHORTCUTS[x.id] && !seen.has(x.id) && seen.add(x.id))
+    .map((x) => ({ id: x.id, n: Number.isFinite(x.n) ? Math.max(0, Math.round(x.n)) : 0 }));
+  c.shortcutLeads = uniq((Array.isArray(raw.shortcutLeads) ? raw.shortcutLeads : []).filter((id) => typeof id === 'string' && SHORTCUTS[id] && !seen.has(id)));
 }
 
 // ---------------------------------------------------------------- contraband, the deck's sections, investigations
@@ -991,6 +1105,8 @@ export function resolveExpedition(c, report) {
     c.descentBest = Math.max(c.descentBest || 0, (c.depth || 0));
     if (report.outcome !== 'missing') rememberTrip(c, r, summary);
   }
+  // shortcuts opened (or found) on the trip, whatever became of Rook
+  const opened = settleShortcuts(c, trip, report, summary);
 
   if (report.outcome === 'extracted' || report.outcome === 'fled') {
     const kept = report.outcome === 'extracted';
@@ -1116,6 +1232,7 @@ export function resolveExpedition(c, report) {
     contraband: stashed.map((id) => CONTRABAND[id].name), lost: report.outcome === 'extracted' ? 0 : goods.length,
     killedBy: summary.down?.killedBy ?? null,
     events: (trip?.events || []).filter((k) => RUN_EVENTS[k]), synced: trip?.synced || 0,
+    shortcuts: opened,
   };
   entry.line = runLine(entry);
   c.runs = [...(c.runs || []), entry].slice(-RUNS_CAP);
@@ -1200,7 +1317,9 @@ export function fromSavePayload(payload) {
     contraband: strs(r.contraband), lost: Math.max(0, Math.round(num(r.lost, 0))), killedBy: typeof r.killedBy === 'string' ? r.killedBy : null, line: String(r.line ?? ''),
     // entries from before run events keep their old shape
     ...(Array.isArray(r.events) ? { events: strs(r.events).filter((k) => RUN_EVENTS[k]), synced: Math.max(0, Math.round(num(r.synced, 0))) } : {}),
+    ...(Array.isArray(r.shortcuts) ? { shortcuts: strs(r.shortcuts).filter((k) => SHORTCUTS[k]) } : {}),
   }));
+  loadShortcuts(c, raw);
   // the echo's growth, and what each stratum remembers
   c.echo = { seen: Math.max(0, Math.round(num(raw.echo?.seen, 0))), syncs: Math.max(0, Math.round(num(raw.echo?.syncs, 0))) };
   c.memory = Object.fromEntries(ROUTE.strata.map((S) => [S.id, strs(raw.memory?.[S.id]).filter((k) => MEMORY.notes[k]).slice(-MEMORY.cap)]).filter(([, v]) => v.length));
@@ -1270,5 +1389,24 @@ export function fromSavePayload(payload) {
   if (c.character?.alive && c.character.trait && !c.plugins.includes(c.character.trait)) c.plugins.push(c.character.trait);
   return { ok: true, campaign: c, savedAt: num(payload.savedAt, 0), migrated: old };
 }
+
+// ---- Mercy Deck grows -----------------------------------------------------------------------------
+// Which of the deck's areas (DECK_AREAS) are open. Derived from fields the campaign already keeps,
+// so there is nothing new to save: a reload gives the same deck.
+function areaCondHolds(c, o) {
+  if (!o) return true;
+  if (o.any && !o.any.some((x) => areaCondHolds(c, x))) return false;
+  if (o.chapter !== undefined && (c.chapter || 0) < o.chapter) return false;
+  if (o.depth !== undefined && (c.depth || 0) < o.depth) return false;
+  if (o.section !== undefined && !sectionOpen(c, o.section)) return false;
+  if (o.intel !== undefined && (c.intel || 0) < o.intel) return false;
+  if (o.runs !== undefined && (c.runs || []).length < o.runs) return false;
+  if (o.deaths !== undefined && (c.deaths || 0) < o.deaths) return false;
+  if (o.invest !== undefined && !(c.investments || []).includes(o.invest)) return false;
+  return true;
+}
+/** The open areas, in DECK_AREAS order. */
+export const deckAreas = (c) => Object.keys(DECK_AREAS).filter((id) => areaCondHolds(c, DECK_AREAS[id].opens));
+export const deckAreaOpen = (c, id) => deckAreas(c).includes(id);
 
 export { ITEMS };

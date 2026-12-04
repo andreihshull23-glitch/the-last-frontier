@@ -20,6 +20,43 @@ await page.waitForSelector('[data-act="hire"]');
 await page.click('[data-act="hire"][data-i="0"]');
 await page.waitForFunction(() => window.LF_DEBUG.app.mode === 'town');
 
+// ---- the deck grows (DECK_AREAS): a new campaign's deck, then one late in the story ----
+const at = async (name, x, z, yaw, pitch = 0.08) => {
+  await D(([x, z, yaw, pitch]) => { const L = window.LF_DEBUG, p = L.state().player; p.x = x * 32; p.y = z * 32; p.aim = yaw; L.face(yaw, pitch); }, [x, z, yaw, pitch]);
+  await page.waitForTimeout(1400);
+  await shot(name);
+};
+const bigMap = async (name) => {
+  await page.keyboard.press('KeyM');
+  await page.waitForTimeout(600);
+  await shot(name);
+  await page.keyboard.press('KeyM');
+};
+await D(() => window.LF_DEBUG.quality(2));
+check(await D(() => window.LF_DEBUG.state().interactables.filter((i) => i.kind === 'shutter').length === 5), 'a new deck: five shut doors');
+await at('grow-early-1-lowtide-shutter', 17.1, 22.5, -Math.PI / 2, 0.02);
+await at('grow-early-2-lift-hall', 10.5, 29, Math.PI * 0.9, 0.05);
+await at('grow-early-3-concourse', 14, 28, 0, 0.1);
+await bigMap('grow-early-4-map');
+await D(() => {
+  const L = window.LF_DEBUG, c = L.app.campaign;
+  Object.assign(c, { chapter: 4, depth: 2, deaths: 1, intel: 4, sections: ['network'], runs: [{ n: 1, outcome: 'died', st: 0, where: 'The Stacks', cleared: 1, boss: false, chapters: [], systems: [], contraband: [], lost: 0, killedBy: 'a Rust Saint', line: 'x' }] });
+  L.town();
+});
+await page.waitForFunction(() => window.LF_DEBUG.app.mode === 'town');
+await D(() => window.LF_DEBUG.quality(2));
+check(await D(() => window.LF_DEBUG.state().interactables.every((i) => i.kind !== 'shutter')), 'late in the story: every area is open');
+await at('grow-late-1-lowtide-door', 19.5, 23, -Math.PI * 0.6, 0.0);
+await at('grow-late-2-lowtide-bar', 27, 12.5, Math.PI, -0.04);
+await at('grow-late-3-backroom', 55, 12, Math.PI, 0.0);
+await at('grow-late-4-clinic', 47.2, 43, Math.PI, 0.0);
+await at('grow-late-5-wall', 74, 33.2, Math.PI / 2, 0.0);
+await at('grow-late-6-gantry-out', 1.4, 25, Math.PI * 0.94, -0.06);
+await at('grow-late-7-gantry-along', 2.2, 39, -Math.PI / 2, 0.0);
+await at('grow-late-8-lift-hall', 13, 29, Math.PI, 0.0);
+await bigMap('grow-late-9-map');
+await D(() => { const c = window.LF_DEBUG.app.campaign; Object.assign(c, { chapter: 0, depth: 0, deaths: 0, intel: 0, sections: [], runs: [] }); });
+
 // a campaign some way in: contraband in the stash, every section open, a few trips on the Wall
 await D(() => {
   const L = window.LF_DEBUG, c = L.app.campaign;

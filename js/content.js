@@ -384,7 +384,7 @@ export const ENEMIES = {
   gunman: { name: "Saint gunhand", hp: 72, radius: 11, speed: 96, chase: 124, sight: 380, weapon: 'e_revolver', ai: 'skirmish', keep: 215, look: 'gunman', cash: [4, 10] },
   guard: { name: 'sentry unit', hp: 82, radius: 11, speed: 82, chase: 100, sight: 430, weapon: 'e_rifle', ai: 'ranged', look: 'guard', cash: [3, 9], robot: true },
   scout: { name: 'scout walker', hp: 34, radius: 10, speed: 138, chase: 160, sight: 410, weapon: 'e_pistol', ai: 'scout', look: 'scout', cash: [1, 5], robot: true, role: 'controller' },
-  enforcer: { name: 'enforcer unit', hp: 105, radius: 11, speed: 104, chase: 136, sight: 400, weapon: 'e_smg', ai: 'skirmish', keep: 170, look: 'enforcer', cash: [5, 12], robot: true },
+  enforcer: { name: 'enforcer unit', hp: 105, radius: 14, speed: 104, chase: 136, sight: 400, weapon: 'e_smg', ai: 'skirmish', keep: 170, look: 'enforcer', cash: [5, 12], robot: true },
   crusher: { name: 'crusher unit', hp: 240, radius: 15, speed: 80, chase: 112, sight: 360, weapon: 'e_charge', ai: 'charger', look: 'crusher', cash: [10, 18], robot: true },
   trooper: { name: "company trooper", hp: 78, radius: 11, speed: 96, chase: 122, sight: 440, weapon: 'e_fan', ai: 'ranged', look: 'trooper', cash: [6, 14], role: 'support' },
   turret: { name: 'sentry turret', hp: 90, radius: 13, speed: 0, chase: 0, sight: 520, weapon: 'e_ring', ai: 'ranged', look: 'turret', cash: [4, 9], robot: true, rooted: true },
@@ -930,6 +930,8 @@ export const ASK = {
     { q: 'How did you end up Unlisted?', a: 'I asked a Meridian auditor why my mother\'s pension went to a shell account. The registry deleted me before lunch. Efficient people.' },
     { q: 'What do you actually do?', a: 'I move things from where they are not wanted to where they are paid for. Sometimes that thing is a person. Usually it is you.' },
     { q: 'Who buys what I bring up?', section: 'trade', a: 'Hattie fences it and Silas pretends not to know. Give the good pieces to us instead. We read them. We do not sell them.' },
+    // shortcuts (SHORTCUTS)
+    { q: 'Is there a quicker way down?', from: 1, a: 'Every stratum has a way down nobody put on the plans: shafts, bypasses, service lifts. Meridian welds them shut. Open one and it stays open. Welders do not go down there any more.' },
     { q: 'What is this thing from the Hollow?', seen: 'artifact', a: 'Do not put it near the bar. June says the bottles hum back. Whatever it is, it was never made, and it is not finished growing.' },
     { q: 'The courier who died?', from: 1, a: [
       'Teo. Nineteen. Ran faster than anyone I had. The machines were faster.',
@@ -1081,6 +1083,11 @@ export const COMMS = {
     start: ['Nell', 'The freight shaft. Every floor is worse than the last, and every floor pays. Do not get greedy.'],
     wave: ['Nell', 'They seal the rooms behind you. So kill everything. Simple.'],
   },
+  // a sealed shortcut on the floor (SHORTCUTS): `found` when Rook first sees it; each shortcut has its own `open` line
+  shortcut: {
+    found: ['Tess', 'That sealed door is on no floor plan I have. Open it and it stays open. For every trip after this one.'],
+    lead: ['Tess', 'The one you found last time is on this floor too. Same seal. You know what it takes.'],
+  },
 };
 
 // ---- contraband, the deck's new sections, investigations, the Run Archive ----------------------------
@@ -1167,7 +1174,7 @@ export const INVESTIGATIONS = {
 export const REGISTRY = {
   head: 'REGISTRY UPDATE',
   lines: ['UNLISTED ENTITY // TERMINATED.', 'The entity has been removed from active records.', 'Recovered equipment has been reassigned.'],
-  foot: 'Doc Merritt would like the registry to know that the entity is on her table, and complaining.',
+  foot: 'Doc Merritt would like the registry to know that the entity is on his table, and complaining.',
 };
 
 /**
@@ -1378,4 +1385,175 @@ export const MEMORY = {
     route_used: 'Last time you climbed out by a maintenance shaft.',
     echo_synced: 'Your echo closed a circuit here once. The plates remember.',
   },
+};
+
+// ---- shortcuts: ways through the Spire that stay open between trips ------------------------------------
+// (sim.js: the section "shortcuts"; rules.js: the section "shortcuts"; main.js: pickDoor; ui.js: the route screen)
+
+/**
+ * Shortcuts: sealed ways through a stratum (a maintenance shaft, a freight bypass, a service lift). Rarely, a
+ * route floor that is not the boss's has one, sealed (`SHORTCUT_RULES.chance`; a lead makes it likelier). How it
+ * opens (`lock`):
+ *   override: Override it (T) for `SHORTCUT_RULES.override` charge.
+ *   lockdown: worked by hand, only while the floor is locked down (or the alert is HIGH or worse).
+ *   power: worked by hand, only with its power cut (a full blackout, or a partial one over it). The floor gets a
+ *     junction if it has nothing that can cut the power.
+ * `survey`: the first time, it can only be surveyed; it opens on a later trip. A shortcut found and not opened is
+ * a lead (`c.shortcutLeads`), and turns up more often. Opening one counts whatever becomes of Rook after.
+ * Once open (`c.shortcuts`), every later trip down its stratum offers it at a lift stop (`gives`):
+ *   skip: at the first stop, go straight to the second floor (the first floor's pay, finds and chances are given up);
+ *   cache: a stop with no fight, after the first: a supply crate and one find (that still has to be carried up);
+ *   rest: a second safehouse door after the first stop, even with the trip's safehouse used;
+ *   boss: the boss floor by the service lift: one part of the boss's system is already down, but the alert
+ *     starts at `SHORTCUT_RULES.boss.alert` and the way in is loud.
+ * One shortcut a trip (`route.shortcut`). `door` is the door's text, `open` what Rook hears when it opens.
+ */
+export const SHORTCUTS = {
+  stacks_shaft: { st: 0, name: 'The Stacks maintenance shaft', lock: 'override', gives: 'skip',
+    sealed: 'A maintenance shaft, welded shut by a Meridian work order. The weld is networked.',
+    door: { title: 'Down the maintenance shaft', brief: 'Climb past the first floor. Nothing on it is yours: no pay, no finds.' },
+    open: ['Tess', 'That shaft runs the height of the Stacks. Next trip, you can drop straight past the first floor.'] },
+  stacks_bypass: { st: 0, name: 'The Saints\' freight bypass', lock: 'power', gives: 'cache',
+    sealed: 'A freight bypass the Saints mag-locked. The lock is on the floor\'s power: kill the lights and it lets go.',
+    door: { title: 'The freight bypass', brief: 'The Saints\' own back way, and their stash on it. No fight. Once a trip.' },
+    open: ['Nell', 'The Saints use that bypass to move stock. Now so do we. There will be something on it every trip.'] },
+  stacks_lift: { st: 0, name: 'The Stacks service lift', lock: 'lockdown', gives: 'boss', survey: true,
+    sealed: 'A service lift into the boss floor\'s back rooms. Its doors only cycle when the tower locks down.',
+    door: { title: 'The service lift', brief: 'Come up behind the Saint. His beacon is already smashed, so he starts in a frenzy, and everyone heard the lift.' },
+    open: ['Quill', 'The service lift comes out behind the Saint\'s barricade. He will not have a beacon to light. He will be angry about it.'] },
+  site9_shaft: { st: 1, name: 'Site 9 cable shaft', lock: 'lockdown', gives: 'skip',
+    sealed: 'A cable shaft behind a containment door. It only opens during a lockdown, to let the crews out.',
+    door: { title: 'Down the cable shaft', brief: 'Drop past the first floor of the Works. No pay, no finds, nobody shooting.' },
+    open: ['Eli', 'The cable shaft logs you as a maintenance crew now. WARDEN thinks you are very hard-working.'] },
+  site9_safehouse: { st: 1, name: 'The sealed staff lift', lock: 'override', gives: 'rest',
+    sealed: 'A staff lift sealed off the network. Override it and it is ours.',
+    door: { title: 'The staff lift', brief: 'The Network turned the staff lift into a safehouse. Patch up, restock. Even if you used the other one.' },
+    open: ['Quill', 'The staff lift is ours. I will put a cot and a med kit in it. Do not expect a pillow.'] },
+  site9_lift: { st: 1, name: 'The Overseer\'s service lift', lock: 'power', gives: 'boss', survey: true,
+    sealed: 'The Overseer\'s own service lift. Its doors are held by the floor\'s power.',
+    door: { title: 'The Overseer\'s service lift', brief: 'One conduit is cut before you arrive. The Overseer is still shielded, and the alert is already up.' },
+    open: ['Tess', 'I cut one of the Overseer\'s conduits from the lift shaft. It will be waiting for you with half a shield.'] },
+  hollow_shaft: { st: 2, name: 'The Calloway bore', lock: 'power', gives: 'skip',
+    sealed: 'An old bore shaft, mag-sealed by Meridian when the shift went quiet. The seal is on the power.',
+    door: { title: 'Down the Calloway bore', brief: 'The shift\'s own way down. Past the first floor, into the dark. No pay, no finds.' },
+    open: ['Quill', 'The Calloway shift dug that bore to get home faster. Use it. They would have wanted someone to.'] },
+  hollow_cache: { st: 2, name: 'The shift\'s cache', lock: 'lockdown', gives: 'cache',
+    sealed: 'A cache room the shift sealed. The Hollow\'s doors only open when the tower panics.',
+    door: { title: 'The shift\'s cache', brief: 'Forty people\'s stores, still sealed. No fight. Once a trip.' },
+    open: ['Nell', 'The shift kept stores down there for whoever came. You came. There will be something every trip.'] },
+  hollow_lift: { st: 2, name: 'The Warden\'s service lift', lock: 'override', gives: 'boss', survey: true,
+    sealed: 'A service lift into the Warden\'s chamber, grown over with the Hollow. Override would cut it loose.',
+    door: { title: 'The Warden\'s service lift', brief: 'One node is dead before you arrive. The Warden is still tethered, and the alert is already up.' },
+    open: ['Eli', 'That lift goes straight into the Warden\'s chamber. Your echo tells me one of the nodes will not be there.'] },
+};
+/** The numbers. `find` is what a cache stop's find is worth, by stratum. */
+export const SHORTCUT_RULES = {
+  chance: 0.14, lead: 0.7, override: 60, alert: 12, hold: 2.5, lockdownStage: 2,
+  // the sealed door as a tower object (`sysDef('shortcut')`); the tower card names the shortcut itself
+  sys: { label: 'Sealed shortcut', verb: 'Work the seal', duration: 2.5, desc: 'A way through the stratum that is on no plan. Open it and it stays open for every trip after.' },
+  boss: { alert: 40 },
+  cache: { find: [40, 65, 95], bulk: 2, cartridges: 24, shells: 6, bandages: 1 },
+  // what a shortcut's sealed door says to Rook, by lock
+  locked: {
+    override: 'Sealed on the network. Override it (T).',
+    lockdown: 'The seals only cycle when the tower locks down (or the alert is HIGH).',
+    power: 'Mag-sealed on the floor\'s power. Cut the power to it first.',
+  },
+  survey: 'You map its wiring and its seals. Next time down this stratum, you can open it.',
+  // the Run Archive's and the journal's line
+  opened: (name) => `Opened ${name}. It stays open.`,
+};
+
+// ---- Mercy Deck grows (deck areas) ------------------------------------------------------------
+/**
+ * The deck's areas. The market and the lift hall are there from the start; the rest open as the story
+ * moves, worked out from fields the campaign already has (`deckAreas` in rules.js), so a save needs
+ * nothing new. `opens`: every key must hold; `any` is a list of such conditions, one of which must hold.
+ * Keys: chapter (chapters finished), depth (strata opened, `c.depth`), section (an open SECTIONS id),
+ * intel, runs (trips in the Run Archive), deaths, invest (an investment made).
+ * `arrive`: the line shown the first time Rook walks the deck with it open. `hint`: what the shutter
+ * says while it is shut. `people`: who lives there (where they stand is `town.js`'s ROOMS).
+ * `spots`: shop spots that move into it once it is open.
+ */
+export const DECK_AREAS = {
+  market: { name: 'The market', opens: null, arrive: '',
+    holds: 'The stalls: supply, guns, the rig shop, the feed, the customs hall, the Low Tide\'s front bar.' },
+  lift: { name: 'The lift hall', opens: null, arrive: '', holds: 'Amos Keel, the freight lift, the QuikCred kiosk.' },
+  lowtide: { name: 'The Low Tide', sign: 'BACK BAR', opens: { chapter: 1 },
+    arrive: 'June has opened the Low Tide\'s back bar to you. Regulars only, which apparently now means you.',
+    hint: 'The Low Tide\'s back bar. June keeps it for regulars: finish a chapter.',
+    people: [{ role: 'townsfolk', name: 'A regular', look: 'towns6' }, { role: 'townsfolk', name: 'A regular', look: 'towns7' }, { role: 'drinker', name: 'Mags Holloway', look: 'towns5' }] },
+  clinic: { name: 'Doc Merritt\'s back room', sign: 'RECOVERY', opens: { any: [{ deaths: 1 }, { invest: 'clinic' }] },
+    arrive: 'Doc Merritt has cleared a bed for you in the back room. He says it is not personal.',
+    hint: 'Doc Merritt\'s recovery room. Patients only, and you have not been carried in yet.',
+    people: [{ role: 'townsfolk', name: 'A patient', look: 'towns2' }] },
+  wall: { name: 'The Wall', sign: 'THE WALL', opens: { runs: 1 },
+    arrive: 'The engraver has opened the Wall\'s corner. There is a plate for your first trip.',
+    hint: 'The Wall. The engraver opens it once you have a trip to put on it.',
+    people: [{ role: 'undertaker', name: 'The engraver', look: 'undertaker' }] },
+  backroom: { name: 'The back room', sign: 'NETWORK', opens: { section: 'network' }, spots: ['network'],
+    arrive: 'Silas has let you into the customs hall\'s back room. The Network runs from there now.',
+    hint: 'The customs hall\'s back room. Silas opens it when the Network has enough intel from you.',
+    people: [{ role: 'signals', name: 'Ruth Calder', look: 'towns3' }] },
+  gantry: { name: 'The outer gantry', sign: 'GANTRY', opens: { depth: 2 },
+    arrive: 'Amos has unbolted the hatch to the outer gantry. The whole city is out there, still lit.',
+    hint: 'A hatch to the outer gantry. Amos keeps it bolted until the lift goes as deep as Site 9.',
+    people: [{ role: 'townsfolk', name: 'Someone at the rail', look: 'townsman' }, { role: 'lookout', name: 'Nico Brand', look: 'towns2' }] },
+};
+
+/** What the people who live in the new areas say (as TALK: by chapters finished, the last repeats). */
+export const DECK_TALK = {
+  drinker: [
+    'June\'s back bar. Nobody gets in here without a job behind them. Sit down before somebody sees you standing.',
+    'Every booth in here has a story carved under the table. Most of them are lies. The good ones are about the lift.',
+    'The Saints used to drink here before they stopped paying. June still keeps their tab. She says it is evidence.',
+    'You came back up again. Mags is buying. Mags is me.',
+  ],
+  signals: [
+    'Ruth Calder, signals. I listen to WARDEN talk to itself. It is mostly invoices.',
+    'Every scrap you bring up goes through this desk. The machines are worse at keeping secrets than they think.',
+    'The relays you burned are still screaming on the band. It is the nicest thing I have heard in years.',
+    'Something under the foundations is answering WARDEN\'s calls with silence now. I did not know silence could sound smug.',
+  ],
+  lookout: [
+    'Nico. I watch the traffic for Amos. Anything that flies the wrong way, he hears about it first.',
+    'See the dark band down there? Site 9. On no map, and lit all night. You are going there, are you not.',
+    'Meridian cars have stopped coming down below level 40. Either they are scared, or they have stopped caring.',
+  ],
+};
+
+/** Questions that only come up once the deck has grown (`area`: that area is open). Listed after ASK's in the talk panel. */
+export const DECK_ASK = {
+  marshal: [
+    { q: 'Why keep the back room shut so long?', area: 'backroom', a: 'Because a room with a radio in it is a room WARDEN wants. I open doors when they are worth losing.' },
+  ],
+  rider: [
+    { q: 'Seen the gantry?', area: 'gantry', a: 'I go out there when I need to remember the tower has an outside. Then I come back in and remember why we stay.' },
+    { q: 'Why do you drink out front?', area: 'lowtide', a: 'June would let me in the back. I like to be seen out here. Couriers who drink in back rooms stop getting work.' },
+  ],
+  undertaker: [
+    { q: 'Why give the Wall its own corner?', area: 'wall', a: 'People cried in front of the gun counter. Tess said it was bad for sales. She was right, and it was bad for the crying.' },
+  ],
+  townsfolk: [
+    { q: 'Is the deck getting bigger?', area: 'lowtide', a: [
+      'June knocked through into the old cold store. Now there are booths. Next thing you know we will have chairs that match.',
+      'Every time you come back up, somebody opens another door. My aunt says the deck is breathing out.',
+    ] },
+    { q: 'What is out on the gantry?', area: 'gantry', a: 'The rest of the city. Lit up, flying about, pretending we are not here. It is lovely if you do not think about it.' },
+    { q: 'Been in the clinic\'s back room?', area: 'clinic', a: 'Doc stitched me up there after the vents went. He hums while he works. Nobody knows the song.' },
+  ],
+  drinker: [
+    { q: 'What is this room?', a: 'It was the cold store when this was a freight concourse. June knocked the wall through and kept the cold. Good for beer, bad for the knees.' },
+    { q: 'Who is June, really?', a: 'She poured for Meridian\'s executives before the Handover. Then she poured for us. She says the tips are worse and the company is better.' },
+    { q: 'Heard anything about the gantry?', area: 'gantry', a: 'Amos opened it. People go out there to smoke and come back quiet. Something about seeing how far down it all goes.' },
+  ],
+  signals: [
+    { q: 'What do you listen for?', a: 'Patterns. WARDEN repeats itself before it sends a sweep. It also repeats itself when it is bored. I am learning the difference.' },
+    { q: 'Is it safe to have a radio here?', a: 'No. That is why the walls are lined with old freight manifests. Paper is the one thing WARDEN cannot read through.' },
+    { q: 'What does the Network do for me?', a: 'Safehouses on the way down, floor plans, drops at the lift. Bring us more and the list gets longer.' },
+  ],
+  lookout: [
+    { q: 'What can you see from here?', a: 'Four hundred floors of other people\'s windows. Traffic lanes. The upper city, which never looks down. And you, now.' },
+    { q: 'Does Meridian fly past?', a: 'Every hour. They never look in. A deck that is on no floor plan is very hard to notice from a car.' },
+  ],
 };

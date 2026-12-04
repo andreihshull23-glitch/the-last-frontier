@@ -5,6 +5,8 @@
 import { createTitleScroll } from './titlescroll.js';
 import * as R from './rules.js';
 import { PAD_ACTIONS } from './gamepad.js';
+import { SHORTCUTS } from './content.js';
+import { DECK_TALK, DECK_ASK } from './content.js';
 import { GEAR, SUPPLIES, INVESTMENTS, TRAITS, FACTIONS, GUNS, GUN_ORDER, UPGRADES, gunStats, SHOPS, TALK, ASK, CRAWL, LOGS, CHAPTERS, AMMO, PROLOGUE, HERO, WARDEN, ELITES, ROUTE, ATM,
   CONTRABAND, SECTIONS, NETWORK, INVESTIGATIONS, REGISTRY, SYSTEMS, RELICS, RUN_EVENTS, MEMORY } from './content.js';
 
@@ -171,6 +173,7 @@ export function createUI(root, panelEl, api) {
         ${r.f === 0 && r.memory?.length ? `<p class="scout">The stratum remembers: ${esc(r.memory.map((k) => MEMORY.notes[k]).filter(Boolean).join(' '))}</p>` : ''}
         ${r.events?.length ? `<p class="muted">On this trip: ${esc(r.events.map((k) => RUN_EVENTS[k]?.name).filter(Boolean).join(' · '))}.</p>` : ''}
         ${r.f === 0 && (r.assist?.length || r.relics?.length) ? `<p class="muted">The Network: ${esc([...(r.assist || []).filter((k) => k !== 'relic').map((k) => NETWORK[k]?.name), ...(r.relics || []).map((k) => `${RELICS[k]?.name} waiting at the lift`)].filter(Boolean).join(' · '))}.</p>` : ''}
+        ${shortcutNote(c(), r)}
         <div class="doors">${data.options.map((o, i) => `<button class="door door-${o.kind}" data-act="door" data-i="${i}">
           <span class="tag">${esc(o.tag)}</span><strong>${esc(o.title)}</strong><span class="brief">${esc(o.brief)}</span><span class="reward">${esc(o.reward)}</span></button>`).join('')}</div>
         ${data.canGoUp ? '<button class="btn ghost" data-act="goup">Ride back up to Mercy Deck<span class="btn-sub">Keep what you carry; the stratum stays as it was</span></button>' : ''}
@@ -268,7 +271,9 @@ export function createUI(root, panelEl, api) {
 
   const head = (eyebrow, title) => `<div class="bar"><div><p class="eyebrow">${esc(eyebrow)}</p><h2 id="panel-title">${esc(title)}</h2></div><div class="purse num">¢${c()?.cash ?? 0}</div></div>`;
   const foot = (label = 'Step away') => `<div class="row sheet-foot"><button class="btn ghost" data-p="close">${label}</button></div>`;
-  const line = (role) => { const t = TALK[role] || TALK.townsfolk; return t[Math.min(c().chapter, t.length - 1)]; };
+  const line = (role) => { const t = TALK[role] || DECK_TALK[role] || TALK.townsfolk; return t[Math.min(c().chapter, t.length - 1)]; };
+  // the questions a person will take: ASK's, then the ones the deck's growth adds (DECK_ASK)
+  const asksFor = (role) => [...(ASK[role] || (DECK_ASK[role] ? [] : ASK.townsfolk)), ...(DECK_ASK[role] || [])];
 
   function buyRow(title, desc, have, check, label, attrs) {
     return `<div class="item"><div><h3>${esc(title)}</h3><p>${esc(desc)}</p>${have ? `<p class="have">${esc(have)}</p>` : ''}</div>
@@ -471,6 +476,7 @@ export function createUI(root, panelEl, api) {
         <span class="meta">${esc([r.where, label[r.outcome], `${plural(r.cleared, 'floor')} cleared`, r.boss ? 'boss down' : '', r.chapters.length ? `chapter: ${r.chapters.join(', ')}` : '',
           r.systems.length ? `systems: ${r.systems.map((k) => SYSTEMS[k]?.label.toLowerCase()).join(', ')}` : '', r.contraband.length ? `brought home: ${r.contraband.join(', ')}` : '',
           r.events?.length ? `events: ${r.events.map((k) => RUN_EVENTS[k]?.name.toLowerCase()).filter(Boolean).join(', ')}` : '',
+          r.shortcuts?.length ? `opened: ${r.shortcuts.map((k) => SHORTCUTS[k]?.name).filter(Boolean).join(', ')}` : '',
           r.killedBy ? `by ${r.killedBy}` : ''].filter(Boolean).join(' · '))}</span></div>`).join('');
       return `${head('The Wall', 'Run Archive')}
         ${pdata.text ? `<p class="muted">${esc(pdata.text)}</p>` : ''}
@@ -548,10 +554,10 @@ export function createUI(root, panelEl, api) {
       }
       // questions: what this person will talk about at this point in the story
       const done = camp.chapter;
-      const qs = (ASK[role] || ASK.townsfolk).map((t, i) => ({ ...t, i })).filter((t) => done >= (t.from ?? 0) && done <= (t.until ?? 99)
-        && (!t.seen || (camp.found || {})[t.seen] > 0) && (!t.section || R.sectionOpen(camp, t.section)));
+      const qs = asksFor(role).map((t, i) => ({ ...t, i })).filter((t) => done >= (t.from ?? 0) && done <= (t.until ?? 99)
+        && (!t.seen || (camp.found || {})[t.seen] > 0) && (!t.section || R.sectionOpen(camp, t.section)) && (!t.area || R.deckAreaOpen(camp, t.area)));
       if (pdata.ask !== undefined) {
-        const t = (ASK[role] || ASK.townsfolk)[pdata.ask];
+        const t = asksFor(role)[pdata.ask];
         const ans = Array.isArray(t.a) ? t.a[Math.min(Math.max(0, done - (t.from ?? 0)), t.a.length - 1)] : t.a;
         body += `<div class="answer"><p class="muted">You: ${esc(t.q)}</p><p class="lede">“${esc(ans)}”</p></div>`;
       }
@@ -577,7 +583,7 @@ export function createUI(root, panelEl, api) {
         : `<p class="muted">Intake records turn up once a run, on a terminal somewhere on the map. Carry one home and it goes here.</p>`;
       const inv = (camp.investigations || []).filter((k) => INVESTIGATIONS[k]);
       const found = inv.length ? `<h3 class="section">Investigations (${inv.length} of ${Object.keys(INVESTIGATIONS).length})</h3><ol class="journal">${inv.map((k) => `<li><strong>${esc(INVESTIGATIONS[k].title)}.</strong> ${esc(INVESTIGATIONS[k].text)}</li>`).join('')}</ol>` : '';
-      return `<div class="bar"><div><p class="eyebrow">Journal</p><h2 id="panel-title">What is going on</h2></div></div>${next}${wardenFile(camp, false)}${past}${logs}${found}${ahead}${foot('Close')}`;
+      return `<div class="bar"><div><p class="eyebrow">Journal</p><h2 id="panel-title">What is going on</h2></div></div>${next}${wardenFile(camp, false)}${past}${logs}${found}${shortcutJournal(camp)}${ahead}${foot('Close')}`;
     },
     pause() {
       const ride = api.inRide();
@@ -707,4 +713,22 @@ export function createUI(root, panelEl, api) {
     get panel() { return panel; },
     setLoading(progress, error) { if (screen === 'loading') { data = { progress, error }; render(); } },
   };
+}
+
+// ---- shortcuts (SHORTCUTS in content.js; rules.js keeps them)
+
+/** The route screen: the stratum's open shortcuts, and the ones this trip opened or found. */
+function shortcutNote(camp, r) {
+  const open = R.openShortcuts(camp, r.st), out = [];
+  if (open.length) out.push(`Shortcuts open here: ${open.map((k) => k.name).join(' · ')}${r.shortcut ? ` (this trip used ${SHORTCUTS[r.shortcut]?.name})` : ''}.`);
+  const opened = (r.shortcutsOpened || []).filter((k) => SHORTCUTS[k]);
+  if (opened.length) out.push(`Opened on this trip, and staying open: ${opened.map((k) => SHORTCUTS[k].name).join(' · ')}.`);
+  return out.map((t) => `<p class="shortcuts-open">${esc(t)}</p>`).join('');
+}
+/** The journal: every shortcut opened, with the trip it opened on, and the leads still sealed. */
+function shortcutJournal(camp) {
+  const open = R.openShortcuts(camp), leads = (camp.shortcutLeads || []).filter((k) => SHORTCUTS[k]);
+  if (!open.length && !leads.length) return '';
+  const strat = (k) => ROUTE.strata[k.st]?.name || '';
+  return `<h3 class="section">Shortcuts (${open.length} of ${Object.keys(SHORTCUTS).length} open)</h3><ol class="journal">${open.map((k) => `<li><strong>${esc(k.name)}</strong>, ${esc(strat(k))}. Opened on trip ${k.n}. ${esc(k.door.brief)}</li>`).join('')}${leads.map((id) => `<li class="muted"><strong>${esc(SHORTCUTS[id].name)}</strong>, ${esc(strat(SHORTCUTS[id]))}. Found, still sealed. ${esc(SHORTCUTS[id].sealed)}</li>`).join('')}</ol>`;
 }

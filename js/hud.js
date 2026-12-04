@@ -131,6 +131,10 @@ function drawMapMarkers(ctx, sim, x, y, sc, big, ui) {
     } else if (it.kind === 'shop' || it.kind === 'board') {
       ctx.fillStyle = LAMP;
       ctx.fillRect(mx - 2, my - 2, 4, 4);
+    } else if (it.kind === 'shutter') {
+      // a shut part of the deck: a grey bar across its door
+      ctx.fillStyle = '#6c7088'; ctx.fillRect(mx - 3.5, my - 1, 7, 2);
+      if (big) label(ctx, 'SHUT', mx, my - 7, '#6c7088', `700 9px ${FONT_MONO}`);
     } else if (it.kind === 'ride') {
       ctx.strokeStyle = SAGE; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(mx, my, big ? 6 : 3.5, 0, TAU); ctx.stroke();
@@ -777,7 +781,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
         const k = 18, c = ov.ok ? '#3fe0ff' : 'rgba(150,160,190,0.7)';
         ctx.strokeStyle = c; ctx.lineWidth = 2;
         for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.beginPath(); ctx.moveTo(q.x + dx * k, q.y + dy * (k - 7)); ctx.lineTo(q.x + dx * k, q.y + dy * k); ctx.lineTo(q.x + dx * (k - 7), q.y + dy * k); ctx.stroke(); }
-        const what = { turret: 'TAKE TURRET', robot: 'TAKE CONTROL', shield: 'STRIP SHIELD', machine: 'SURGE', terminal: 'JAM REINFORCEMENTS', hatch: 'OPEN HATCH', junction: 'LOCAL BLACKOUT', checkpoint: 'SPOOF CHECKPOINT', beacon: 'KILL BEACON', conduit: 'CUT CONDUIT', node: 'SEVER NODE' }[ov.type];
+        const what = { turret: 'TAKE TURRET', robot: 'TAKE CONTROL', shield: 'STRIP SHIELD', machine: 'SURGE', terminal: 'JAM REINFORCEMENTS', hatch: 'OPEN HATCH', junction: 'LOCAL BLACKOUT', checkpoint: 'SPOOF CHECKPOINT', beacon: 'KILL BEACON', conduit: 'CUT CONDUIT', node: 'SEVER NODE', shortcut: 'OPEN SHORTCUT' }[ov.type];
         label(ctx, `${what} ${ov.cost}`, q.x, q.y + k + 14, c, `700 10px ${FONT_MONO}`);
       }
     }

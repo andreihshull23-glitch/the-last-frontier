@@ -1,0 +1,41 @@
+{
+  "id": "sentry",
+  "kind": "humanoid-robot",
+  "source": "rigged",
+  "mesh": "Tripo rigged FBX tripo_convert_c90c28a4-fc3f-4ea5-8521-8caa6531da96 (Mixamo skeleton, 65 bones) with its .fbm texture folder; kept outside the repo (scratchpad cast/mechaA/x/)",
+  "texture": "<.fbm>/*_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": "plates",
+  "targetHeight": 1.8,
+  "autoLevel": {
+    "median": 0.25,
+    "p90": 0.55,
+    "maxGamma": 1.15
+  },
+  "weld": true,
+  "capHoles": true,
+  "pieces": true,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "clipsFrom": "man",
+  "commands": [
+    "<venv>/bin/python -I tools/rook/from_rig.py <tripo_convert_c90c28a4-fc3f-4ea5-8521-8caa6531da96.fbx> <rig.json> 1.812",
+    "python3 -I tools/rook/build.py <rig.json> - assets/people-sentry.json tools/rook assets/people-man.json 1.8 <basecolor.png> --config tools/rig/models/sentry.json",
+    "<venv>/bin/python -I tools/blender/bake-ao.py assets/people-sentry.json 0.45 16"
+  ],
+  "merge": {
+    "Wrist.R": "LowerArm.R"
+  },
+  "look": {
+    "guard": {
+      "scale": 1.0,
+      "gun": null,
+      "stride": 0.9,
+      "legIK": true,
+      "enemy": "guard"
+    }
+  },
+  "notes": "The sentry unit (guard in ENEMIES). Slim robot with a gun built into its right forearm; Tripo put the right hand bone at the gun mouth, so the rig bends the gun in two at the wrist. merge (build.py) gives Wrist.R weights to LowerArm.R: the forearm gun rides one bone whole, and the Wrist.R bone stays at its mouth, which is where actors.muzzle starts shots for a look without a game gun (gun: null). The aim clip points the forearm straight ahead. stride 0.9 puts the feet on the floor in Walk/Run (raw clips float them ~11 cm); legIK re-bends the knees. The source rig sits ~3 cm off the mesh centre in x (harmless)."
+}

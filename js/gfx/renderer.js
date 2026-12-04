@@ -248,6 +248,20 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
           for (let c = 0; c < n; c++) lanes.push({ alongX, y: y + (rnd() - 0.5) * 1.5, across: across + (rnd() - 0.5) * 2, len, dir, speed, off: rnd() * len, col: dir > 0 ? [1, 0.96, 0.88] : [1, 0.22, 0.3] });
         }
         lanes = lanes.slice(0, CAR_N);
+      } else if (L.outlook?.length) {
+        // Mercy Deck's outer gantry: lanes going past out beyond its rail, some below the deck, some level with it
+        let s = 977;
+        const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+        for (const o of L.outlook) {
+          const alongX = o.dir[0] === 0, D = alongX ? L.w * TS * U : L.h * TS * U;
+          for (let k = 0; k < 6; k++) {
+            const y = -14 + rnd() * 30, off = 14 + k * 12 + rnd() * 8;
+            const across = alongX ? (o.dir[1] < 0 ? o.z0 - off : o.z1 + off) : (o.dir[0] < 0 ? o.x0 - off : o.x1 + off);
+            const len = D + 240, dir = k % 2 ? 1 : -1, speed = 10 + rnd() * 14, n = 4 + Math.floor(rnd() * 4);
+            for (let c = 0; c < n; c++) lanes.push({ alongX, y: y + (rnd() - 0.5) * 1.5, across: across + (rnd() - 0.5) * 2, len, dir, speed, off: rnd() * len, col: dir > 0 ? [1, 0.96, 0.88] : [1, 0.22, 0.3] });
+          }
+        }
+        lanes = lanes.slice(0, CAR_N);
       }
     }
     carMesh.count = lanes.length;
@@ -495,13 +509,25 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         g.add(plate(0, 0), plate(dx, dz));
         const ringB = new THREE.Mesh(G.ring, basic(lampCol, { opacity: 0.6, side: THREE.DoubleSide })); ringB.position.set(dx, 0.05, dz); g.add(ringB); o.ringB = ringB;
         const wire = new THREE.Mesh(G.box, basic(lampCol, { opacity: 0.35 })); wire.scale.set(Math.hypot(dx, dz), 0.02, 0.05); wire.position.set(dx / 2, 0.03, dz / 2); wire.rotation.y = -Math.atan2(dz, dx); g.add(wire); o.wire = wire;
+      } else if (it.sys === 'shortcut') {
+        // a sealed shortcut (SHORTCUTS): a service door frame with a striped shutter that rolls up when it opens,
+        // over a floor hatch; the tower's colours on the lintel lamp say what it takes
+        g.add(procMesh((m) => {
+          m.addBox(0, 0, 0, 1.9, 0.1, 1.5, 0.1, C('#3a3f4a'), C('#22262e'));
+          m.addBox(0, 0.1, 0.1, 1.3, 0.04, 1.0, 0.2, C('#2a2e36'), C('#1a1d24'));
+          for (const x of [-0.85, 0.85]) m.addBox(x, 0, -0.55, 0.2, 2.5, 0.3, 0.1, C('#4a4f5a'), C('#2e323a'));
+          m.addBox(0, 2.5, -0.55, 1.9, 0.3, 0.32, 0.1, C('#4a4f5a'), C('#2e323a'));
+          for (let k = 0; k < 6; k++) m.addBox(-0.6 + k * 0.24, 2.55, -0.38, 0.12, 0.18, 0.02, 0, C(k % 2 ? '#1a1d24' : '#ffb43f'));
+        }));
+        const shutter = procMesh((m) => { for (let k = 0; k < 8; k++) m.addBox(0, k * 0.3, 0, 1.5, 0.28, 0.08, 0, C(k % 2 ? '#5a5f6a' : '#4a4f5a'), C('#2e323a')); m.addBox(0, 1.1, 0.05, 1.5, 0.14, 0.02, 0, C('#ffb43f')); }, { shadow: false });
+        shutter.position.set(0, 0.05, -0.55); g.add(shutter); o.shutter = shutter; o.shutterY = 0;
       } else if (it.sys === 'checkpoint') {
         // a gate terminal and its barrier arm, striped
         add('cyber/computer', 0.8);
         g.add(procMesh((m) => { m.addBox(0.75, 0, 0, 0.22, 1.05, 0.22, 0, C('#3a3f4a')); for (let k = 0; k < 5; k++) m.addBox(1.05 + k * 0.4, 0.95, 0, 0.4, 0.1, 0.1, 0, C(k % 2 ? '#1a1d24' : '#ffb43f')); }));
       }
       const lamp = new THREE.Mesh(G.box, basic(lampCol, { opacity: 0.95 }));
-      lamp.scale.set(0.3, 0.08, 0.3); lamp.position.y = it.sys === 'hatch' || it.sys === 'sync' ? 0.3 : it.sys === 'relay' ? 3.2 : it.sys === 'checkpoint' ? 1.75 : it.sys === 'conduit' ? 2.2 : 2.0; g.add(lamp);
+      lamp.scale.set(0.3, 0.08, 0.3); lamp.position.y = it.sys === 'hatch' || it.sys === 'sync' ? 0.3 : it.sys === 'relay' ? 3.2 : it.sys === 'shortcut' ? 2.85 : it.sys === 'checkpoint' ? 1.75 : it.sys === 'conduit' ? 2.2 : 2.0; g.add(lamp);
       const ring = new THREE.Mesh(G.ring, basic(lampCol, { opacity: 0.6, side: THREE.DoubleSide })); ring.scale.setScalar(1.0); ring.position.y = 0.05; g.add(ring);
       o.lamp = lamp; o.ring = ring;
     } else if (it.kind === 'uplink') {
@@ -1771,6 +1797,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         if (it.done && it.sys === 'beacon' && Math.random() < 0.3) emit(dust, { x: it.x * U, y: 2.4, z: it.y * U, vx: 0.3, vy: 1.4, vz: 0.1, life: 2.4, size: 0.6, grow: 3, a: 0.3, color: '#3a2a2a', drag: 0.2 });
         if (o.ringB) { o.ringB.material.color.copy(o.ring.material.color); o.ringB.material.opacity = o.ring.material.opacity; o.wire.material.opacity = st.id === 'offline' ? 0.08 : 0.25 + (it.syncT > 0 ? 0.5 : 0); }
         if (o.screen) o.screen.material.opacity = it.done ? 0.12 : 0.85 * flick;
+        // a shortcut's shutter rolls up into the lintel once it is open
+        if (o.shutter) { const up = it.done && !it.survey ? 1 : 0; o.shutterY += Math.sign(up - o.shutterY) * Math.min(Math.abs(up - o.shutterY), dt * 0.8); o.shutter.position.y = 0.05 + o.shutterY * 2.3; o.shutter.scale.y = 1 - o.shutterY * 0.85; }
       }
     }
     // pickups
