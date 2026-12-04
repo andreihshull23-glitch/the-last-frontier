@@ -27,14 +27,22 @@ export function createUI(root, panelEl, api) {
   const titleScroll = createTitleScroll();
 
   // ---------------------------------------------------------------- full screens
+  // The interface has three moods (see the design system in index.html): the deck's warm Bebop,
+  // the tower's cold WARDEN glass, and the Registry's grey for a death.
+  const SCREEN_MOOD = { lift: 'tower', route: 'tower', cargo: 'tower', crawl: '' };
+  const screenMood = () => (screen === 'results' ? (data.summary?.outcome === 'died' ? 'reg' : 'deck') : SCREEN_MOOD[screen] ?? 'deck');
+  let freshScreen = false;
+
   function show(name, d = {}) {
     if (name === 'title') titleScroll.start(root); else titleScroll.stop();
     screen = name;
     data = d;
     notice = '';
     confirmNew = false;
+    freshScreen = true;
     root.hidden = false;
-    root.className = name === 'title' || name === 'loading' ? 'over-town' : name === 'crawl' ? 'crawling' : '';
+    const mood = screenMood();
+    root.className = [name === 'title' || name === 'loading' ? 'over-town' : name === 'crawl' ? 'crawling' : '', mood ? `mood-${mood}` : ''].filter(Boolean).join(' ');
     render();
     root.scrollTop = 0;
     // a controller presses whatever has focus: on the crawl that is Skip
@@ -46,7 +54,11 @@ export function createUI(root, panelEl, api) {
   function render() {
     if (!screen) return;
     const fn = SCREENS[screen];
-    root.innerHTML = `<div class="screen ${screen}-screen">${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${fn ? fn() : ''}</div>`;
+    const mood = screenMood();
+    // the entrance animation plays once, when the screen opens, not on every re-render
+    const cls = `screen ${screen}-screen${mood ? ` mood-${mood}` : ''}${freshScreen ? ' is-new' : ''}`;
+    freshScreen = false;
+    root.innerHTML = `<div class="${cls}">${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${fn ? fn() : ''}</div>`;
   }
 
   const saveLine = () => {
@@ -266,7 +278,14 @@ export function createUI(root, panelEl, api) {
     panel = null;
     panelEl.hidden = true;
     panelEl.innerHTML = '';
+    lastPanel = null;
     api.onPanelClose(was);
+  }
+  // the freight lift's stratum board belongs to the tower; pause, settings and keys follow where Rook is
+  function panelMood() {
+    if (panel === 'descent') return 'tower';
+    if (panel === 'pause' || panel === 'settings' || panel === 'keys') return !pdata.fromTitle && api.inRide() ? 'tower' : 'deck';
+    return 'deck';
   }
 
   const head = (eyebrow, title) => `<div class="bar"><div><p class="eyebrow">${esc(eyebrow)}</p><h2 id="panel-title">${esc(title)}</h2></div><div class="purse num">¢${c()?.cash ?? 0}</div></div>`;
@@ -644,11 +663,12 @@ export function createUI(root, panelEl, api) {
   let lastPanel = null;
   function renderPanel() {
     if (!panel) return;
-    const keepScroll = lastPanel === panel ? panelEl.querySelector('.sheet')?.scrollTop ?? 0 : 0;
+    const fresh = lastPanel !== panel;
+    const keepScroll = fresh ? 0 : panelEl.querySelector('.sheet')?.scrollTop ?? 0;
     lastPanel = panel;
     queueMicrotask(() => { const sh = panelEl.querySelector('.sheet'); if (sh && keepScroll) sh.scrollTop = keepScroll; });
     const fn = PANELS[panel];
-    panelEl.innerHTML = `<div class="sheet ${panel}" role="dialog" aria-modal="true" aria-labelledby="panel-title" tabindex="-1">
+    panelEl.innerHTML = `<div class="sheet ${panel} mood-${panelMood()}${fresh ? ' is-new' : ''}" role="dialog" aria-modal="true" aria-labelledby="panel-title" tabindex="-1">
       ${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ''}${fn ? fn() : ''}</div>`;
   }
 

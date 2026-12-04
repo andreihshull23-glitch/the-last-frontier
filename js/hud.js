@@ -5,7 +5,11 @@ import { edgeBlood } from './gfx/gore.js';
 import { LOOKS, lookHeight } from './gfx/actors.js';
 import { PLAYER, CLOCK, clockTime, nightFactor, objectiveList, objectiveDone, unsecuredValue, focusPrompt, bossState, currentGun, angleDiff, overridePreview, cargoCap, cargoLoad, towerState, towerCard, infraStatus, sysDef, secretLocked } from './sim.js';
 
-export const FONT_DISPLAY = '"Jersey 15", "Arial Narrow", "Helvetica Neue", sans-serif';
+// The HUD speaks in the tower's voice (index.html's design system): square clinical type, cyan on dark glass.
+// Only Mercy Deck's own label takes the deck's condensed title-card face, in tungsten.
+export const FONT_DISPLAY = '"Chakra Petch", "Arial Narrow", "Helvetica Neue", sans-serif';
+export const FONT_DECK = '"Big Shoulders Display", "Arial Narrow", Impact, sans-serif';
+const TUNGSTEN = '#ffb562';
 export const FONT_MONO = '"IBM Plex Mono", ui-monospace, Menlo, monospace';
 const U = 1 / PX;
 const TAU = Math.PI * 2;
@@ -21,12 +25,19 @@ export function toast(r, text, tone = 'story', long = false) {
   if (r.toasts.length > 4) r.toasts.shift();
 }
 
-function panel(ctx, x, y, w, h) {
-  ctx.fillStyle = 'rgba(10,9,24,0.72)';
+/** A HUD panel: dark glass, a hairline, and corner brackets (cyan in the tower, tungsten on the deck). */
+function panel(ctx, x, y, w, h, tick = 'rgba(63,224,255,0.6)') {
+  ctx.fillStyle = 'rgba(5,9,16,0.74)';
   ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = 'rgba(232,236,255,0.12)';
+  ctx.strokeStyle = 'rgba(63,224,255,0.13)';
   ctx.lineWidth = 1;
   ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  const k = Math.min(9, w / 4, h / 4);
+  ctx.fillStyle = tick;
+  ctx.fillRect(x, y, k, 2); ctx.fillRect(x, y, 2, k);
+  ctx.fillRect(x + w - k, y, k, 2); ctx.fillRect(x + w - 2, y, 2, k);
+  ctx.fillRect(x, y + h - 2, k, 2); ctx.fillRect(x, y + h - k, 2, k);
+  ctx.fillRect(x + w - k, y + h - 2, k, 2); ctx.fillRect(x + w - 2, y + h - k, 2, k);
 }
 function truncate(ctx, text, maxW) {
   if (ctx.measureText(text).width <= maxW) return text;
@@ -394,7 +405,7 @@ function drawTowerCard(r, ctx, sim, cross, compact) {
   const keys = r.touch ? '' : [C.cost !== null ? `[${key}] override` : '', C.use ? `[${use}] ${C.hold ? 'hold to use' : 'use'}` : ''].filter(Boolean).join('   ');
   const ch = 50 + line.length * 13 + (keys ? 14 : 0);
   const x = Math.min(r.view.w - cw - 10, cross.x + 46), y = cross.y - ch - 18;
-  ctx.fillStyle = 'rgba(10,9,24,0.84)'; ctx.fillRect(x, y, cw, ch);
+  ctx.fillStyle = 'rgba(5,9,16,0.86)'; ctx.fillRect(x, y, cw, ch);
   ctx.fillStyle = C.colour; ctx.fillRect(x, y, 3, ch);
   ctx.textAlign = 'left';
   ctx.fillStyle = C.colour; ctx.font = `700 ${compact ? 11 : 12}px ${FONT_MONO}`;
@@ -440,7 +451,7 @@ function drawWeapons(r, ctx, sim, right, bottom, compact) {
   panel(ctx, x, y, W, H);
   ctx.textAlign = 'left';
   ctx.fillStyle = LAMP;
-  ctx.font = `800 ${compact ? 14 : 16}px ${FONT_DISPLAY}`;
+  ctx.font = `700 ${compact ? 13 : 15}px ${FONT_DISPLAY}`;
   ctx.fillText(g.name.toUpperCase(), x + 10, y + 19);
   // rounds in the gun
   const mag = Math.floor(p.mags[p.gun]);
@@ -572,11 +583,11 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     const t = ui.town || {};
     const hintLines = t.hint ? wrap(ctx, t.hint, panelW - 20).slice(0, 3) : [];
     panelH = 48 + hintLines.length * lineH + 4;
-    panel(ctx, left, top, panelW, panelH);
+    panel(ctx, left, top, panelW, panelH, 'rgba(255,181,98,0.7)');
     ctx.textAlign = 'left';
-    ctx.fillStyle = LAMP; ctx.font = `800 ${compact ? 15 : 17}px ${FONT_DISPLAY}`;
-    ctx.fillText('MERCY DECK', left + 10, top + 20);
-    ctx.textAlign = 'right'; ctx.fillStyle = SAGE; ctx.font = `700 ${compact ? 12 : 14}px ${FONT_MONO}`;
+    ctx.fillStyle = TUNGSTEN; ctx.font = `800 ${compact ? 18 : 21}px ${FONT_DECK}`;
+    ctx.fillText('MERCY DECK', left + 10, top + 21);
+    ctx.textAlign = 'right'; ctx.fillStyle = TUNGSTEN; ctx.font = `700 ${compact ? 12 : 14}px ${FONT_MONO}`;
     ctx.fillText(`¢${t.cash ?? 0}`, left + panelW - 10, top + 20);
     ctx.textAlign = 'left'; ctx.fillStyle = INK; ctx.font = `500 ${compact ? 10.5 : 11.5}px ${FONT_MONO}`;
     ctx.fillText(truncate(ctx, t.who || '', panelW - 20), left + 10, top + 38);
@@ -590,7 +601,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     panelH = 30 + objs.length * lineH + extra * (lineH + 4) + 6;
     panel(ctx, left, top, panelW, panelH);
     ctx.textAlign = 'left';
-    ctx.fillStyle = LAMP; ctx.font = `800 ${compact ? 15 : 17}px ${FONT_DISPLAY}`;
+    ctx.fillStyle = LAMP; ctx.font = `700 ${compact ? 13 : 15}px ${FONT_DISPLAY}`;
     ctx.fillText(truncate(ctx, (s.config.title ?? 'The run').toUpperCase(), panelW - 20), left + 10, top + 20);
     ctx.font = `500 ${compact ? 10.5 : 11.5}px ${FONT_MONO}`;
     objs.forEach((o, i) => {
@@ -665,7 +676,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     panel(ctx, bx, by, bw, 34);
     const xt = towerState(sim).extractTime;
     const left2 = Math.max(0, xt - s.extract.t);
-    label(ctx, `LEAVING · ${left2.toFixed(1)}s · STAY IN THE CIRCLE`, w / 2, by + 15, SAGE, `800 14px ${FONT_DISPLAY}`);
+    label(ctx, `LEAVING · ${left2.toFixed(1)}s · STAY IN THE CIRCLE`, w / 2, by + 15, SAGE, `700 12px ${FONT_DISPLAY}`);
     ctx.fillStyle = 'rgba(169,201,143,0.25)'; ctx.fillRect(bx + 10, by + 22, bw - 20, 5);
     ctx.fillStyle = SAGE; ctx.fillRect(bx + 10, by + 22, (bw - 20) * clamp(s.extract.t / xt, 0, 1), 5);
   }
@@ -684,7 +695,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
       const ch = 30 + lines.length * 16;
       const cx = vitalsX, cy = (r.touch ? h * 0.42 : vitalsY - 46) - ch;
       ctx.globalAlpha = a;
-      ctx.fillStyle = 'rgba(10,9,24,0.86)'; ctx.fillRect(cx, cy, cw, ch);
+      ctx.fillStyle = 'rgba(5,9,16,0.88)'; ctx.fillRect(cx, cy, cw, ch);
       ctx.fillStyle = LAMP; ctx.fillRect(cx, cy, 3, ch);
       ctx.textAlign = 'left';
       ctx.fillStyle = LAMP; ctx.font = `700 ${compact ? 12 : 13}px ${FONT_MONO}`;
@@ -708,7 +719,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     const bh = lines.length * 17 + 10;
     ctx.globalAlpha = a;
     const bw = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 24;
-    ctx.fillStyle = 'rgba(10,9,24,0.82)'; ctx.fillRect(w / 2 - bw / 2, ty, bw, bh);
+    ctx.fillStyle = 'rgba(5,9,16,0.84)'; ctx.fillRect(w / 2 - bw / 2, ty, bw, bh);
     ctx.fillStyle = TONE[t.tone] ?? TONE.story; ctx.fillRect(w / 2 - bw / 2, ty, 3, bh);
     ctx.fillStyle = INK;
     lines.forEach((l, i) => ctx.fillText(l, w / 2, ty + 18 + i * 17));
@@ -722,7 +733,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     if (r.banner.life <= 0) r.banner = null;
     else {
       ctx.globalAlpha = clamp(Math.min((r.banner.max - r.banner.life) * 3, r.banner.life * 2), 0, 1) * 0.92;
-      label(ctx, r.banner.text, w / 2, h * 0.74, INK, `900 ${compact ? 22 : 32}px ${FONT_DISPLAY}`);
+      label(ctx, r.banner.text, w / 2, h * 0.74, INK, `700 ${compact ? 20 : 28}px ${FONT_DISPLAY}`);
       ctx.globalAlpha = 1;
     }
   }
@@ -836,7 +847,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     ctx.font = `600 13px ${FONT_MONO}`;
     const tw = ctx.measureText(text).width + 18;
     const y = h * 0.63;
-    ctx.fillStyle = 'rgba(10,9,24,0.82)'; ctx.fillRect(w / 2 - tw / 2, y - 14, tw, 22);
+    ctx.fillStyle = 'rgba(5,9,16,0.84)'; ctx.fillRect(w / 2 - tw / 2, y - 14, tw, 22);
     ctx.textAlign = 'center'; ctx.fillStyle = INK; ctx.fillText(text, w / 2, y + 1);
     if (fp.progress > 0 && fp.kind !== 'extracting') {
       ctx.strokeStyle = LAMP; ctx.lineWidth = 3;
@@ -863,7 +874,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     const text = 'CLICK TO LOOK AROUND';
     const tw = ctx.measureText(text).width + 30;
     const y = h * 0.82;
-    ctx.fillStyle = 'rgba(10,9,24,0.8)'; ctx.fillRect(w / 2 - tw / 2, y - 23, tw, 34);
+    ctx.fillStyle = 'rgba(5,9,16,0.82)'; ctx.fillRect(w / 2 - tw / 2, y - 23, tw, 34);
     ctx.textAlign = 'center'; ctx.fillStyle = LAMP; ctx.fillText(text, w / 2, y);
   }
   if (r.mapOpen) drawBigMap(r, ctx, sim, ui);
@@ -877,7 +888,12 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     if (s.phase === 'ended') {
       ctx.globalAlpha = clamp(r.deathFade * 1.5, 0, 1);
       const text = out === 'extracted' ? 'EXTRACTED // LIFT TO MERCY DECK' : out === 'fled' ? 'PULLED OUT' : 'FLATLINED';
-      label(ctx, text, w / 2, h / 2, good ? SAGE : BLOOD, `900 ${Math.round(clamp(w * 0.085, 30, 84))}px ${FONT_DISPLAY}`);
+      // a wide face: shrink the line until it fits the screen
+      let size = Math.round(clamp(w * 0.07, 26, 72));
+      ctx.font = `700 ${size}px ${FONT_DISPLAY}`;
+      const tw = ctx.measureText(text).width;
+      if (tw > w * 0.9) size = Math.max(16, Math.floor(size * (w * 0.9) / tw));
+      label(ctx, text, w / 2, h / 2, good ? SAGE : BLOOD, `700 ${size}px ${FONT_DISPLAY}`);
       ctx.globalAlpha = 1;
     }
   }

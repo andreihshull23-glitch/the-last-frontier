@@ -9,15 +9,15 @@ const NEON = { pink: '#ff3fa4', cyan: '#3fe0ff', amber: '#ffb43f', gold: '#ffd23
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 function glowText(c, text, x, y, col, size, align = 'center') {
-  c.font = `700 ${size}px "Jersey 15", "Arial Narrow", Impact, sans-serif`;
+  c.font = `800 ${size}px "Big Shoulders Display", "Arial Narrow", Impact, sans-serif`;
   c.textAlign = align; c.shadowColor = col; c.shadowBlur = size * 0.6; c.fillStyle = col; c.fillText(text, x, y);
   c.shadowBlur = 0;
 }
 function caption(c, title, sub, x) {
   c.textAlign = 'left';
-  c.font = '700 13px ui-monospace, Menlo, Consolas, monospace'; c.fillStyle = 'rgba(232,236,255,.75)';
+  c.font = '700 13px "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace'; c.fillStyle = 'rgba(232,236,255,.75)';
   c.fillText(title, x, H - 92);
-  c.font = '500 11px ui-monospace, Menlo, Consolas, monospace'; c.fillStyle = 'rgba(154,159,202,.7)';
+  c.font = '500 11px "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace'; c.fillStyle = 'rgba(154,159,202,.7)';
   c.fillText(sub, x, H - 74);
   c.fillStyle = 'rgba(255,63,164,.8)'; c.fillRect(x, H - 112, 28, 3);
 }
