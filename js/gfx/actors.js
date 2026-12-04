@@ -54,6 +54,17 @@ const FAMILY = {
   wheavy: HUMAN,
   // a static model cut into parts on its own small rig (tools/rig/turret.py): turned and kicked by turretPose
   turret: { idle: 'Idle', hand: 'Muzzle' },
+  // machines on rigs of their own with no clips at all (tools/rig/creature.py): every move is made by creaturePose.
+  // `creature` names the parts; legs are [id, [home x, z] or null for the rest pose] (UpperLeg/LowerLeg/Foot.<id>)
+  scoutdog: { idle: 'Idle', hand: 'Muzzle', creature: {
+    kind: 'quad', body: 'Chest', neck: 'Neck', head: 'Head', antenna: ['Antenna', 'AntennaTip'], tail: 'Tail', deathDur: 1.6,
+    legs: [['FL', [0.27, 0.36]], ['FR', [-0.27, 0.36]], ['BL', [0.24, -0.47]], ['BR', [-0.24, -0.47]]],
+  } },
+  overseer: { idle: 'Idle', hand: 'Muzzle', creature: {
+    kind: 'tripod', body: 'Pelvis', torso: 'Torso', head: 'Head', deathDur: 2.6, torch: 0xffa040,
+    legs: [['L', null], ['R', null], ['B', null]],
+    arms: ['UL', 'UR', 'LL', 'LR'],   // upper claw (with the spike), upper claw, the torch (it shoots), the blade
+  } },
   woman: HUMAN,
   robot: {
     idle: 'Idle', walk: 'Walk', run: 'Run', aim: ['Shoot', 0.12], shoot: 'Shoot', runAim: 'Run_Holding', death: 'Death', hit: 'HitRecieve_1',
@@ -81,12 +92,14 @@ export const LOOKS = {
   bounty: { fam: 'ganger', model: 'Ganger', gun: 'qg/Revolver_5', stride: 1, scale: 1.06 },
   // Meridian: the machines WARDEN took, and the shells and troopers it still pays
   guard: { fam: 'sentry', model: 'Sentry', gun: null, stride: 0.9, legIK: true },
-  scout: { fam: 'cyber', model: 'Enemy_Flying_Gun', tint: 'meridian', scale: 0.9 },
+  // the scout walker: a four-legged robot dog, back at about 0.7 m, antenna to 1 m (tools/rig/models/scoutdog.json)
+  scout: { fam: 'scoutdog', model: 'Scoutdog', scale: 1.1 },
   enforcer: { fam: 'enforcer', model: 'Enforcer', gun: 'gun/blaster-h', grip: [1.4, 0.12, 0], scale: 1.15, stride: 1, legIK: true, fall: 0.25 },
   crusher: { fam: 'crusher', model: 'Crusher', gun: null, scale: 1.15, stride: 1, legIK: true, fall: 0.3 },
   trooper: { fam: 'wsoldier', model: 'Wsoldier', gun: 'qg/AssaultRifle_1', hold: 'shoulder' },
   heavy: { fam: 'wheavy', model: 'Wheavy', gun: 'qg/AssaultRifle2_2', scale: 1.22, hold: 'hip' },
-  overseer: { fam: 'cyber', model: 'Enemy_Large_Gun', tint: 'overseer', scale: 0.85 },
+  // the Foundry's boss: a three-legged, four-armed foundry machine, 3 m tall (tools/rig/models/overseer.json)
+  overseer: { fam: 'overseer', model: 'Overseer', scale: 1.0 },
   foreman: { fam: 'voss', model: 'Voss', gun: 'qg/Shotgun_4', scale: 1.15, stride: 1, hold: 'hip' },
   warden: { fam: 'wardenboss', model: 'Wardenboss', gun: 'gun/blaster-e', scale: 1.25, stride: 0.9, legIK: true },
   turret: { fam: 'turret', model: 'Turret', scale: 1.1 },
@@ -454,6 +467,9 @@ export function createActors(assets) {
     // a pack cut into turntable parts (tools/rig/turret.py) names its bones; turretPose moves them
     const tj = pk.json.turret;
     if (tj) a.turret = { base: bones[0], turn: boneOf(a, tj.turn), gun: boneOf(a, tj.gun), yaw0: null };
+    // a pack on a rig of its own with no clips (tools/rig/creature.py): creaturePose moves every part
+    const cs = pk.json.creature && FAMILY[look.fam]?.creature;
+    if (cs && !opts.ghost) creatureSetup(a, cs);
     if (look.plugin && !opts.ghost) addPlugin(a, look.plugin);
     if (look.eyes && !opts.ghost) addEyes(a, look.eyes);
     if (look.gun) setGun(a, look.gun);
@@ -823,6 +839,7 @@ export function createActors(assets) {
     }
     if (a.look.fam === 'alien') creature(a, dt);
     if (a.turret) turretPose(a, dt);
+    if (a.cr) creaturePose(a, dt, st);
     if (a.gun && a.gunBase) {
       // recoil: the gun kicks back and up, then settles
       // `kickK` is set per shot: a shotgun or rifle kicks harder than an SMG
@@ -919,6 +936,303 @@ export function createActors(assets) {
     }
   }
 
+  // ---- machines on rigs of their own (tools/rig/creature.py) ------------------------------------------------
+  // The rest pose is translations only, so every bone's frame is the figure's own axes at its pivot (x: its left,
+  // y: up, z: forward) and a part turns by setting its quaternion. Positions here are in the inner group's space:
+  // the pack's metres, before look.scale. Legs are placed by two-bone reach (the same `reach` as legIK) on foot
+  // targets that a gait moves; the feet in stance travel against the figure's measured velocity and turn, so they
+  // stay put on the floor whichever way the machine moves.
+  const smooth01 = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+  const wrapA = (x) => { x %= Math.PI * 2; return x > Math.PI ? x - Math.PI * 2 : x < -Math.PI ? x + Math.PI * 2 : x; };
+  const crQ = new THREE.Quaternion(), crQ2 = new THREE.Quaternion(), crE = new THREE.Euler(), crV = new THREE.Vector3(), crW = new THREE.Vector3(), crP = new THREE.Vector3();
+  /** A bone's pivot in the inner group's space at rest: the sum of the rig's translations down to it. */
+  function restAt(a, bone) {
+    let i = a.bones.indexOf(bone); const p = new THREE.Vector3();
+    while (i >= 0) { p.x += a.rig[i].t[0]; p.y += a.rig[i].t[1]; p.z += a.rig[i].t[2]; i = a.rig[i].parent; }
+    return p;
+  }
+  /** Set a bone's turn (radians about the parent's x, y, z, applied y then x then z) and its offset from rest. */
+  function setBone(b, rx, ry, rz, dx = 0, dy = 0, dz = 0) {
+    if (!b) return;
+    b.quaternion.setFromEuler(crE.set(rx, ry, rz, 'YXZ'));
+    if (dx || dy || dz) b.position.set(b.userData.t0.x + dx, b.userData.t0.y + dy, b.userData.t0.z + dz);
+  }
+  function creatureSetup(a, spec) {
+    const B = (n) => (n ? boneOf(a, n) : null);
+    for (const b of a.bones) b.userData.t0 = b.position.clone();
+    const c = a.cr = {
+      spec, t: Math.random() * 20, ph: Math.random(), f: 1, duty: 0.6, v: new THREE.Vector3(), w: 0, last: null, lastYaw: 0,
+      body: B(spec.body), torso: B(spec.torso), neck: B(spec.neck), head: B(spec.head), tail: B(spec.tail),
+      ant: spec.antenna ? spec.antenna.map(B) : null, antS: { x: 0, z: 0, vx: 0, vz: 0 },
+      yaw: 0, pitch: 0, hit: 0, hitDir: 1, lastFlash: 0, flareT: -1, crouch: 0, spring: 0, stag: 0, parts: null, wind: 0, windKind: null, fight: 0,
+      side: Math.random() < 0.5 ? -1 : 1, legs: [], arms: [],
+    };
+    a.deathDur = spec.deathDur;
+    for (const [id, home] of spec.legs) {
+      const up = B('UpperLeg.' + id), lo = B('LowerLeg.' + id), ft = B('Foot.' + id);
+      if (!up || !lo || !ft) continue;
+      const hip = restAt(a, up), knee = restAt(a, lo), ank = restAt(a, ft);
+      const pole = knee.clone().sub(hip.clone().add(ank).multiplyScalar(0.5)).normalize();
+      const h = home ? new THREE.Vector3(home[0], ank.y, home[1]) : ank.clone();
+      c.legs.push({ id, up, lo, ft, home: h, pole, off: 0, len: hip.distanceTo(knee) + knee.distanceTo(ank), u: 0, front: h.z > 0 });
+    }
+    for (const id of spec.arms || []) {
+      const up = B('UpperArm.' + id), lo = B('ForeArm.' + id), hand = B('Hand.' + id);
+      if (up && lo && hand) c.arms.push({ id, up, lo, hand, sh: restAt(a, up), el: restAt(a, lo), wr: restAt(a, hand), ph: Math.random() * 9, tgt: restAt(a, hand) });
+    }
+    if (spec.torch && a.hand) {
+      // the torch's flame: a small hot bead at the muzzle that flickers while it works and goes out when it dies
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(spec.torch).convertSRGBToLinear(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      a.hand.add(m); c.flame = m; (a.parts = a.parts || []).push(m);
+    }
+  }
+  /** Inner-space point -> world, for reach(). */
+  const toWorld = (a, p, out) => a.inner.localToWorld(out.copy(p));
+  function legIK(a, c, l, target) {
+    a.inner.getWorldQuaternion(crQ);
+    const T = toWorld(a, target, crW), pole = crP.copy(l.pole).applyQuaternion(crQ);
+    reach(l.up, l.lo, l.ft, T, pole);
+    // the foot stays level with the floor (the figure's own frame), tipped a little by `l.tip`
+    l.lo.getWorldQuaternion(crQ2);
+    l.ft.quaternion.copy(crQ2.invert().multiply(crQ)).multiply(crQ2.setFromAxisAngle(RIGHTX, l.tip || 0));
+  }
+  function armIK(a, arm, target, poleDir) {
+    a.inner.getWorldQuaternion(crQ);
+    reach(arm.up, arm.lo, arm.hand, toWorld(a, target, crW), crP.copy(poleDir).applyQuaternion(crQ));
+  }
+  /** Both kinds: work out the motion the sim gave the figure this frame (world velocity and turn rate, inner units). */
+  function creatureMotion(a, c, dt) {
+    const r = a.root, s = a.inner.scale.x || 1;
+    let vx = 0, vz = 0, w = 0;
+    if (c.last && dt > 0) {
+      vx = (r.position.x - c.last.x) / dt; vz = (r.position.z - c.last.z) / dt;
+      w = wrapA(r.rotation.y - c.lastYaw) / dt;
+      if (Math.hypot(vx, vz) > 25) { vx = vz = 0; }          // a teleport, not a step
+      if (Math.abs(w) > 20) w = 0;
+    }
+    c.last = c.last || new THREE.Vector3(); c.last.copy(r.position); c.lastYaw = r.rotation.y;
+    // into the figure's frame; a figure that is told it moves but stays put (the viewer, a far one) walks forward
+    const cy = Math.cos(-r.rotation.y), sy = Math.sin(-r.rotation.y);
+    let lx = vx * cy + vz * sy, lz = -vx * sy + vz * cy;
+    if (Math.hypot(lx, lz) < a.speed * 0.3) { lx = 0; lz = a.speed; }
+    if (a.dead) { lx = lz = 0; w = 0; }
+    const k = Math.min(1, dt * 8);
+    c.v.x += (lx / s - c.v.x) * k; c.v.z += (lz / s - c.v.z) * k; c.v.y = 0;
+    c.w += (w - c.w) * k;
+    // hits (the renderer sets flash to 1 on each), a flare, a windup, boss parts down
+    if (a.flash > c.lastFlash + 0.3 && !a.dead) { c.hit = 1; c.hitDir = Math.random() < 0.5 ? -1 : 1; }
+    c.lastFlash = a.flash;
+    c.hit = Math.max(0, c.hit - dt / 0.45);
+  }
+  /** Leg phases: each leg's place in the cycle, moved toward the gait's offsets the short way round. */
+  function stepLegs(c, dt, offs, duty, f) {
+    c.f += (f - c.f) * Math.min(1, dt * 3); c.duty += (duty - c.duty) * Math.min(1, dt * 3);
+    c.ph = (c.ph + c.f * dt) % 1;
+    c.legs.forEach((l, i) => { l.off += wrapA((offs[i] - l.off) * Math.PI * 2) / (Math.PI * 2) * Math.min(1, dt * 2.5); l.u = (c.ph + l.off + 1) % 1; });
+  }
+  /** Where a leg's foot goes this frame (inner space): stance slides it back against the motion, swing lifts it over. */
+  function footAt(c, l, lift, travelMax, out) {
+    const rx = l.home.x, rz = l.home.z;
+    // the foot's own velocity in the figure's frame: the body's, plus the turn's sweep at this foot
+    const fx = c.v.x + c.w * rz, fz = c.v.z - c.w * rx;
+    let tx = fx / c.f * c.duty, tz = fz / c.f * c.duty;
+    const tl = Math.hypot(tx, tz); if (tl > travelMax) { tx *= travelMax / tl; tz *= travelMax / tl; }
+    let along, up = 0;
+    if (l.u < c.duty) { along = 0.5 - l.u / c.duty; l.tip = 0; }
+    else { const s = (l.u - c.duty) / (1 - c.duty); along = -0.5 + smooth01(s); up = lift * Math.sin(Math.PI * s); l.tip = -0.35 * Math.sin(Math.PI * s); }
+    return out.set(rx + tx * along, l.home.y + up, rz + tz * along);
+  }
+  /** Where the head looks: yaw and pitch (radians, in the body's frame) toward the aim point, eased. */
+  function trackAim(a, c, st, dt, head, maxYaw, maxPitch, idleLook) {
+    let yaw = 0, pitch = 0;
+    if (Number.isFinite(st.aimX) && (st.armed || st.windup) && !a.dead) {
+      crV.set(st.aimX, 1.0, st.aimZ); a.inner.worldToLocal(crV);
+      const h = restAt(a, head);
+      yaw = Math.atan2(crV.x - h.x, crV.z - h.z); pitch = -Math.atan2(crV.y - h.y, Math.hypot(crV.x - h.x, crV.z - h.z));
+    } else if (!a.dead) { yaw = Math.sin(c.t * 0.37) * idleLook + Math.sin(c.t * 0.91 + 2) * idleLook * 0.4; pitch = Math.sin(c.t * 0.53) * 0.08; }
+    yaw = Math.max(-maxYaw, Math.min(maxYaw, yaw)); pitch = Math.max(-maxPitch, Math.min(maxPitch, pitch));
+    const k = Math.min(1, dt * 7); c.yaw += (yaw - c.yaw) * k; c.pitch += (pitch - c.pitch) * k;
+  }
+  function creaturePose(a, dt, st) {
+    const c = a.cr;
+    c.t += dt;
+    creatureMotion(a, c, dt);
+    if (c.spec.kind === 'quad') quadPose(a, c, dt, st); else tripodPose(a, c, dt, st);
+  }
+
+  /**
+   * The scout dog: a walk (one leg at a time) when slow, a trot (diagonal pairs) at a jog, a rotary gallop (front pair,
+   * then back pair, the body pitching) at a run. The head follows its target, the antenna whips on a spring. It
+   * crouches while it readies its flare and springs up as it fires; a shot snaps the head back, a hit makes it flinch,
+   * and dead it folds down onto its belly, legs splayed, head on the floor, with a last kick.
+   */
+  const QUAD_GAITS = {   // leg order: FL, FR, BL, BR
+    walk: { offs: [0.25, 0.75, 0, 0.5], duty: 0.68 }, trot: { offs: [0, 0.5, 0.5, 0], duty: 0.5 }, gallop: { offs: [0, 0.12, 0.52, 0.64], duty: 0.34 },
+  };
+  function quadPose(a, c, dt, st) {
+    const sp = Math.hypot(c.v.x, c.v.z), moving = smooth01((sp - 0.05) / 0.35);
+    const g = sp < 0.9 ? QUAD_GAITS.walk : sp < 2.6 ? QUAD_GAITS.trot : QUAD_GAITS.gallop, gal = smooth01((sp - 2.4) / 0.8);
+    const f = sp < 0.9 ? 1.3 + sp * 0.9 : sp < 2.6 ? 1.7 + sp * 0.45 : Math.min(3.4, 2.5 + sp * 0.2);
+    stepLegs(c, dt, g.offs, g.duty, moving > 0.01 ? f : 1.2);
+    // the flare: a crouch while it readies (1.3 s in the sim), then a spring up as it goes
+    if (st.state === 'flare' && !a.dead) {
+      c.flareT = c.flareT < 0 ? 0 : c.flareT + dt;
+      if (c.flareT < 1.05) c.crouch += (1 - c.crouch) * Math.min(1, dt * 4);
+      else { if (c.crouch > 0.5) c.spring = 1; c.crouch += (0 - c.crouch) * Math.min(1, dt * 14); }
+    } else { c.flareT = -1; c.crouch += (0 - c.crouch) * Math.min(1, dt * 6); }
+    c.spring = Math.max(0, c.spring - dt / 0.55);
+    const sprK = Math.sin(Math.min(1, (1 - c.spring) * 2.2) * Math.PI) * (c.spring > 0 ? 1 : 0);
+    const shot = a.shootT < 0.22 ? Math.sin((a.shootT / 0.22) * Math.PI) : 0;
+    const P2 = Math.PI * 2;
+    // the body
+    let y = -0.03 * Math.min(1, sp / 4) * moving, pitch = 0, roll = 0, z = 0;
+    y += -0.012 * Math.abs(Math.sin(c.ph * P2 * 2)) * moving * (1 - gal);              // the trot's double dip
+    y += 0.03 * Math.sin(c.ph * P2 - 0.6) * gal; pitch += 0.11 * Math.sin(c.ph * P2) * gal; // the gallop's rock
+    pitch += 0.05 * Math.min(1, sp / 4);                                                // leaning into the run
+    roll += Math.max(-0.16, Math.min(0.16, -c.w * 0.05)) + 0.025 * Math.sin(c.ph * P2) * moving * (1 - gal);
+    y += Math.sin(c.t * 1.9) * 0.004;                                                    // a servo hum at rest
+    y -= 0.1 * c.crouch; pitch -= 0.2 * c.crouch; z -= 0.03 * c.crouch;                 // haunches down, nose up
+    y += 0.05 * sprK; pitch -= 0.18 * sprK;
+    z -= 0.035 * shot; pitch -= 0.06 * shot;
+    roll += c.hitDir * 0.16 * c.hit * Math.sin(c.hit * 9); y -= 0.03 * c.hit; z -= 0.03 * c.hit;
+    // dead: down onto its belly, a slight roll, then a twitch
+    let dk = 0, kick = 0;
+    if (a.dead) {
+      const d = a.deadT;
+      dk = smooth01((d - 0.1) / 0.55);
+      const jolt = d < 0.14 ? Math.sin((d / 0.14) * Math.PI) : 0;
+      y += 0.03 * jolt - 0.3 * dk; pitch += 0.08 * dk - 0.1 * jolt; roll = c.side * 0.2 * dk;
+      kick = d > 0.95 && d < 1.35 ? Math.sin(((d - 0.95) / 0.4) * Math.PI) : 0;
+    }
+    setBone(c.body, pitch, 0, roll, 0, y, z);
+    // the head: toward the target, held steady against the body's rock; dead, it drops to the floor
+    trackAim(a, c, st, dt, c.head, 1.0, 0.5, 0.45);
+    const hp = c.pitch - pitch * 0.7 - 0.6 * c.crouch - 0.4 * sprK + 0.35 * shot + 0.25 * c.hit * Math.sin(c.hit * 12);
+    if (a.dead) {
+      const twitch = a.deadT > 1.1 && a.deadT < 1.3 ? Math.sin(((a.deadT - 1.1) / 0.2) * Math.PI * 3) * 0.12 : 0;
+      setBone(c.neck, 0.55 * dk, c.yaw * (1 - dk), 0.2 * c.side * dk + twitch);
+      setBone(c.head, 0.35 * dk + 0.12 * (a.deadT < 0.14 ? -1 : 0), 0, 0);
+    } else {
+      setBone(c.neck, hp * 0.45, c.yaw * 0.4, -roll * 0.5);
+      setBone(c.head, hp * 0.55, c.yaw * 0.6, 0);
+    }
+    // the antenna: a spring pushed by the body's lurches; stiff and up while it readies the flare
+    if (c.ant) {
+      const S = c.antS, ax = -pitch * 0.8 - c.v.z * 0.02 + (a.dead ? 0.6 : 0), az = c.w * 0.03 + roll * 0.6;
+      S.vx += ((ax - S.x) * 90 - S.vx * 7) * dt; S.vz += ((az - S.z) * 90 - S.vz * 7) * dt;
+      S.vx += (Math.random() - 0.5) * sp * 4 * dt * moving;   // the gait shakes it
+      S.x += S.vx * dt; S.z += S.vz * dt;
+      const stiff = 1 - c.crouch * 0.8;
+      setBone(c.ant[0], S.x * 0.5 * stiff + Math.sin(c.t * 1.3) * 0.02, 0, S.z * 0.5 * stiff);
+      setBone(c.ant[1], S.x * 0.8 * stiff, 0, S.z * 0.8 * stiff);
+    }
+    if (c.tail) setBone(c.tail, 0.1 * Math.sin(c.t * 3) * (1 - dk), 0.15 * Math.sin(c.ph * P2) * moving, 0);
+    // the legs
+    a.root.updateMatrixWorld(true);
+    const lift = 0.055 + 0.018 * Math.min(4, sp);
+    for (const l of c.legs) {
+      const T = footAt(c, l, lift, 0.48, crV);
+      // settle to the home stance when it stops (the stance offsets shrink with the motion)
+      T.x = l.home.x + (T.x - l.home.x) * moving; T.z = l.home.z + (T.z - l.home.z) * moving; T.y = l.home.y + (T.y - l.home.y) * moving;
+      if (l.front) T.y += 0.09 * sprK;                                                   // the spring lifts the front paws
+      if (a.dead) {
+        const out = 1 + 0.45 * dk;
+        T.x = l.home.x * out; T.z = l.home.z * (1 + 0.12 * dk); T.y = l.home.y;
+        if (l.id === (c.side > 0 ? 'BR' : 'BL')) { T.z -= 0.1 * kick; T.y += 0.05 * kick; }
+      }
+      legIK(a, c, l, T);
+    }
+  }
+
+  /**
+   * The Overseer: a three-legged shuffle, one leg at a time with two always down, the body dipping as each foot lands
+   * and swaying onto the planted pair. Four arms: idle, the claws flex and the torch works (its flame flickers); in a
+   * fight the arms come forward, the torch arm (it shoots) levels at the target, a windup raises a claw high (a charge
+   * pulls every arm back and drops the body), a shot thrusts the claws and kicks the torch back. Each boss part that
+   * falls staggers it; dead, it reels back, then falls forward onto its knees and arms, and the flame goes out.
+   */
+  function tripodPose(a, c, dt, st) {
+    const sp = Math.hypot(c.v.x, c.v.z), moving = smooth01((sp - 0.05) / 0.4), P2 = Math.PI * 2;
+    stepLegs(c, dt, [0, 1 / 3, 2 / 3], 0.68, moving > 0.01 ? Math.min(1.5, 0.55 + sp * 0.32) : 0.6);
+    if (c.parts === null) c.parts = st.parts || 0;   // a fight that starts with a part already down does not stagger
+    if ((st.parts || 0) > c.parts) { c.stag = 1; c.parts = st.parts; }
+    c.stag = Math.max(0, c.stag - dt / 1.4);
+    const stg = c.stag > 0 ? Math.sin((1 - c.stag) * Math.PI) * c.stag ** 0.3 : 0;
+    if (st.windup && !a.dead) { c.windKind = st.windup; c.wind = Math.min(1, c.wind + dt / 0.35); } else c.wind = Math.max(0, c.wind - dt / 0.25);
+    const charge = c.windKind === 'charge' ? c.wind : 0, raise = c.windKind === 'charge' ? 0 : c.wind;
+    const fight = smooth01(c.fight = Math.max(0, Math.min(1, (c.fight || 0) + ((st.armed || st.windup) && !a.dead ? dt / 0.6 : -dt / 1.2))));
+    const shot = a.shootT < 0.35 ? Math.sin((a.shootT / 0.35) * Math.PI) * (1 - a.shootT / 0.35) : 0;
+    // the body: a dip as each foot lands, weight onto the planted legs
+    let y = 0, sx = 0, pitch = 0.04 * fight, roll = 0, yaw = 0;
+    for (const l of c.legs) {
+      if (l.u < 0.16) y -= 0.07 * Math.sin((l.u / 0.16) * Math.PI) * moving;
+      if (l.u >= c.duty) { sx -= l.home.x * 0.07 * moving; roll += Math.sign(l.home.x) * 0.035 * moving; }
+    }
+    y += Math.sin(c.t * 0.9) * 0.012 - 0.12 * charge;
+    pitch += 0.1 * charge + 0.05 * Math.min(1, sp / 2);
+    pitch -= 0.1 * stg; roll += c.side * 0.12 * stg * Math.sin(c.t * 9); y -= 0.12 * stg;
+    pitch -= 0.05 * shot; roll += 0.05 * c.hitDir * c.hit;
+    let dk = 0, back = 0;
+    if (a.dead) {
+      const d = a.deadT;
+      back = d < 0.55 ? Math.sin((d / 0.55) * Math.PI) : 0;          // it reels
+      dk = smooth01((d - 0.4) / 1.1);                                   // then goes down, forward
+      const bounce = d > 1.5 && d < 2.1 ? Math.sin(((d - 1.5) / 0.6) * Math.PI) * 0.06 * (1 - (d - 1.5) / 0.6) : 0;
+      y += -0.62 * dk + bounce; pitch = -0.18 * back + 0.38 * dk; roll = c.side * 0.08 * dk;
+    }
+    setBone(c.body, pitch, 0, roll, sx, y, 0);
+    // the torso turns toward its target and leans forward to fall
+    trackAim(a, c, st, dt, c.head, 0.9, 0.35, 0.5);
+    const tYaw = c.yaw * 0.45 * (1 - dk);
+    setBone(c.torso, (a.dead ? 0.55 * dk - 0.12 * back : 0.03 * Math.sin(c.t * 0.7) + 0.06 * charge), tYaw, (a.dead ? 0 : -roll * 0.4) + 0.05 * Math.sin(c.t * 0.45));
+    setBone(c.head, a.dead ? 0.5 * dk : c.pitch * 0.8, a.dead ? 0.3 * c.side * dk : c.yaw * 0.55, 0);
+    a.root.updateMatrixWorld(true);
+    // the legs
+    for (const l of c.legs) {
+      const T = footAt(c, l, 0.2, 0.9, crV);
+      T.x = l.home.x + (T.x - l.home.x) * moving; T.z = l.home.z + (T.z - l.home.z) * moving; T.y = l.home.y + (T.y - l.home.y) * moving;
+      if (a.dead) T.copy(l.home);
+      legIK(a, c, l, T);
+    }
+    // the arms: idle work, a guard, the shot, a raised claw, a charge, a stagger, the fall
+    const fwd = new THREE.Vector3();
+    for (const arm of c.arms) {
+      arm.ph += dt;
+      const w = arm.wr, T = arm.tgt.copy(w), side = Math.sign(w.x) || 1, upper = arm.id[0] === 'U', torch = arm.id === 'LL', blade = arm.id === 'LR';
+      // idle: each arm on its own slow loop; the torch arm works close in, jittering as it welds
+      T.x += Math.sin(arm.ph * 0.6) * 0.08 * side; T.y += Math.sin(arm.ph * 0.8 + 1) * 0.1; T.z += Math.sin(arm.ph * 0.5 + 2) * 0.12;
+      if (torch) { T.x += 0.25; T.z += 0.25; T.y += 0.2; T.x += (Math.random() - 0.5) * 0.02 * (1 - fight); }
+      // the fight: claws up and forward to grab, blade and torch levelled at the target
+      fwd.set(upper ? w.x * 0.75 : w.x * 0.7, upper ? 2.45 : torch ? 1.85 : 1.55, upper ? 1.15 : torch ? 1.3 : 1.05);
+      if (torch) fwd.x = -0.75;
+      if (blade) fwd.set(w.x * 0.95, 1.65, 0.85);
+      T.lerp(fwd, fight * 0.85);
+      // a windup raises one claw high over the head (the right one), a charge pulls all of them back
+      if (arm.id === 'UR') T.lerp(crW.set(w.x * 0.65, 3.25, 0.45), raise);
+      if (torch) T.z -= 0.25 * raise;
+      T.lerp(crW.set(w.x * 1.05, w.y + (upper ? 0.25 : 0.1), w.z - 0.55), charge);
+      // the shot: claws thrust, the torch kicks back
+      if (torch) { T.z -= 0.35 * shot; T.y += 0.12 * shot; } else T.z += 0.4 * shot;
+      // staggered: thrown out and up
+      T.x += side * 0.35 * stg; T.y += (upper ? 0.35 : 0.2) * stg * (0.6 + 0.4 * Math.sin(arm.ph * 13));
+      // dead: flung up as it reels, then dropped to the floor out in front and to the sides
+      if (a.dead) {
+        T.y += 0.4 * back * (upper ? 1 : 0.5); T.x += side * 0.2 * back;
+        T.lerp(crW.set(w.x * (upper ? 0.85 : 1.05), 0.12 + (upper ? 0.05 : 0), (upper ? 1.35 : 0.95) + (blade ? 0.1 : 0)), dk);
+      }
+      armIK(a, arm, T, crP.set(side, upper ? 1.2 : -0.2, -0.6).normalize().clone());
+      // the hand: pointed toward the target as the arm comes forward, the claws working
+      // set in the body's frame, not the forearm's (reach leaves the forearm's twist to chance)
+      const hx = -0.45 * fight * (upper ? 1 : 0.6) + 0.15 * Math.sin(arm.ph * 1.7) * (1 - fight) - (torch ? 0.75 * fight + 0.3 * raise : blade ? 0.45 * fight : 0) + (a.dead ? 0.5 * dk : 0) - 0.3 * shot * (torch ? -1 : 1);
+      a.inner.getWorldQuaternion(crQ); arm.lo.getWorldQuaternion(crQ2);
+      arm.hand.quaternion.copy(crQ2.invert().multiply(crQ)).multiply(crQ2.setFromEuler(crE.set(hx, -0.15 * side * fight, 0.12 * Math.sin(arm.ph * 1.1) * side + 0.3 * side * stg, 'YXZ')));
+    }
+    if (c.flame) {
+      const on = !a.dead || a.deadT < 1.2 && Math.random() < 0.5;
+      c.flame.visible = on;
+      c.flame.scale.setScalar((0.7 + Math.random() * 0.6) * (1 + shot * 2.5 + raise * 0.8));
+    }
+  }
   /** Bend each knee so the shin ends on its foot (look.legIK), the knee pointing the way the figure faces. */
   const legT = new THREE.Vector3(), legPole = new THREE.Vector3();
   function plantLegs(a) {
