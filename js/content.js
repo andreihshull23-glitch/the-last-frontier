@@ -930,6 +930,8 @@ export const ASK = {
     { q: 'How did you end up Unlisted?', a: 'I asked a Meridian auditor why my mother\'s pension went to a shell account. The registry deleted me before lunch. Efficient people.' },
     { q: 'What do you actually do?', a: 'I move things from where they are not wanted to where they are paid for. Sometimes that thing is a person. Usually it is you.' },
     { q: 'Who buys what I bring up?', section: 'trade', a: 'Hattie fences it and Silas pretends not to know. Give the good pieces to us instead. We read them. We do not sell them.' },
+    // shortcuts (SHORTCUTS)
+    { q: 'Is there a quicker way down?', from: 1, a: 'Every stratum has a way down nobody put on the plans: shafts, bypasses, service lifts. Meridian welds them shut. Open one and it stays open. Welders do not go down there any more.' },
     { q: 'What is this thing from the Hollow?', seen: 'artifact', a: 'Do not put it near the bar. June says the bottles hum back. Whatever it is, it was never made, and it is not finished growing.' },
     { q: 'The courier who died?', from: 1, a: [
       'Teo. Nineteen. Ran faster than anyone I had. The machines were faster.',
@@ -1080,6 +1082,11 @@ export const COMMS = {
   descent: {
     start: ['Nell', 'The freight shaft. Every floor is worse than the last, and every floor pays. Do not get greedy.'],
     wave: ['Nell', 'They seal the rooms behind you. So kill everything. Simple.'],
+  },
+  // a sealed shortcut on the floor (SHORTCUTS): `found` when Rook first sees it; each shortcut has its own `open` line
+  shortcut: {
+    found: ['Tess', 'That sealed door is on no floor plan I have. Open it and it stays open. For every trip after this one.'],
+    lead: ['Tess', 'The one you found last time is on this floor too. Same seal. You know what it takes.'],
   },
 };
 
@@ -1378,4 +1385,81 @@ export const MEMORY = {
     route_used: 'Last time you climbed out by a maintenance shaft.',
     echo_synced: 'Your echo closed a circuit here once. The plates remember.',
   },
+};
+
+// ---- shortcuts: ways through the Spire that stay open between trips ------------------------------------
+// (sim.js: the section "shortcuts"; rules.js: the section "shortcuts"; main.js: pickDoor; ui.js: the route screen)
+
+/**
+ * Shortcuts: sealed ways through a stratum (a maintenance shaft, a freight bypass, a service lift). Rarely, a
+ * route floor that is not the boss's has one, sealed (`SHORTCUT_RULES.chance`; a lead makes it likelier). How it
+ * opens (`lock`):
+ *   override: Override it (T) for `SHORTCUT_RULES.override` charge.
+ *   lockdown: worked by hand, only while the floor is locked down (or the alert is HIGH or worse).
+ *   power: worked by hand, only with its power cut (a full blackout, or a partial one over it). The floor gets a
+ *     junction if it has nothing that can cut the power.
+ * `survey`: the first time, it can only be surveyed; it opens on a later trip. A shortcut found and not opened is
+ * a lead (`c.shortcutLeads`), and turns up more often. Opening one counts whatever becomes of Rook after.
+ * Once open (`c.shortcuts`), every later trip down its stratum offers it at a lift stop (`gives`):
+ *   skip: at the first stop, go straight to the second floor (the first floor's pay, finds and chances are given up);
+ *   cache: a stop with no fight, after the first: a supply crate and one find (that still has to be carried up);
+ *   rest: a second safehouse door after the first stop, even with the trip's safehouse used;
+ *   boss: the boss floor by the service lift: one part of the boss's system is already down, but the alert
+ *     starts at `SHORTCUT_RULES.boss.alert` and the way in is loud.
+ * One shortcut a trip (`route.shortcut`). `door` is the door's text, `open` what Rook hears when it opens.
+ */
+export const SHORTCUTS = {
+  stacks_shaft: { st: 0, name: 'The Stacks maintenance shaft', lock: 'override', gives: 'skip',
+    sealed: 'A maintenance shaft, welded shut by a Meridian work order. The weld is networked.',
+    door: { title: 'Down the maintenance shaft', brief: 'Climb past the first floor. Nothing on it is yours: no pay, no finds.' },
+    open: ['Tess', 'That shaft runs the height of the Stacks. Next trip, you can drop straight past the first floor.'] },
+  stacks_bypass: { st: 0, name: 'The Saints\' freight bypass', lock: 'power', gives: 'cache',
+    sealed: 'A freight bypass the Saints mag-locked. The lock is on the floor\'s power: kill the lights and it lets go.',
+    door: { title: 'The freight bypass', brief: 'The Saints\' own back way, and their stash on it. No fight. Once a trip.' },
+    open: ['Nell', 'The Saints use that bypass to move stock. Now so do we. There will be something on it every trip.'] },
+  stacks_lift: { st: 0, name: 'The Stacks service lift', lock: 'lockdown', gives: 'boss', survey: true,
+    sealed: 'A service lift into the boss floor\'s back rooms. Its doors only cycle when the tower locks down.',
+    door: { title: 'The service lift', brief: 'Come up behind the Saint. His beacon is already smashed, so he starts in a frenzy, and everyone heard the lift.' },
+    open: ['Quill', 'The service lift comes out behind the Saint\'s barricade. He will not have a beacon to light. He will be angry about it.'] },
+  site9_shaft: { st: 1, name: 'Site 9 cable shaft', lock: 'lockdown', gives: 'skip',
+    sealed: 'A cable shaft behind a containment door. It only opens during a lockdown, to let the crews out.',
+    door: { title: 'Down the cable shaft', brief: 'Drop past the first floor of the Works. No pay, no finds, nobody shooting.' },
+    open: ['Eli', 'The cable shaft logs you as a maintenance crew now. WARDEN thinks you are very hard-working.'] },
+  site9_safehouse: { st: 1, name: 'The sealed staff lift', lock: 'override', gives: 'rest',
+    sealed: 'A staff lift sealed off the network. Override it and it is ours.',
+    door: { title: 'The staff lift', brief: 'The Network turned the staff lift into a safehouse. Patch up, restock. Even if you used the other one.' },
+    open: ['Quill', 'The staff lift is ours. I will put a cot and a med kit in it. Do not expect a pillow.'] },
+  site9_lift: { st: 1, name: 'The Overseer\'s service lift', lock: 'power', gives: 'boss', survey: true,
+    sealed: 'The Overseer\'s own service lift. Its doors are held by the floor\'s power.',
+    door: { title: 'The Overseer\'s service lift', brief: 'One conduit is cut before you arrive. The Overseer is still shielded, and the alert is already up.' },
+    open: ['Tess', 'I cut one of the Overseer\'s conduits from the lift shaft. It will be waiting for you with half a shield.'] },
+  hollow_shaft: { st: 2, name: 'The Calloway bore', lock: 'power', gives: 'skip',
+    sealed: 'An old bore shaft, mag-sealed by Meridian when the shift went quiet. The seal is on the power.',
+    door: { title: 'Down the Calloway bore', brief: 'The shift\'s own way down. Past the first floor, into the dark. No pay, no finds.' },
+    open: ['Quill', 'The Calloway shift dug that bore to get home faster. Use it. They would have wanted someone to.'] },
+  hollow_cache: { st: 2, name: 'The shift\'s cache', lock: 'lockdown', gives: 'cache',
+    sealed: 'A cache room the shift sealed. The Hollow\'s doors only open when the tower panics.',
+    door: { title: 'The shift\'s cache', brief: 'Forty people\'s stores, still sealed. No fight. Once a trip.' },
+    open: ['Nell', 'The shift kept stores down there for whoever came. You came. There will be something every trip.'] },
+  hollow_lift: { st: 2, name: 'The Warden\'s service lift', lock: 'override', gives: 'boss', survey: true,
+    sealed: 'A service lift into the Warden\'s chamber, grown over with the Hollow. Override would cut it loose.',
+    door: { title: 'The Warden\'s service lift', brief: 'One node is dead before you arrive. The Warden is still tethered, and the alert is already up.' },
+    open: ['Eli', 'That lift goes straight into the Warden\'s chamber. Your echo tells me one of the nodes will not be there.'] },
+};
+/** The numbers. `find` is what a cache stop's find is worth, by stratum. */
+export const SHORTCUT_RULES = {
+  chance: 0.14, lead: 0.7, override: 60, alert: 12, hold: 2.5, lockdownStage: 2,
+  // the sealed door as a tower object (`sysDef('shortcut')`); the tower card names the shortcut itself
+  sys: { label: 'Sealed shortcut', verb: 'Work the seal', duration: 2.5, desc: 'A way through the stratum that is on no plan. Open it and it stays open for every trip after.' },
+  boss: { alert: 40 },
+  cache: { find: [40, 65, 95], bulk: 2, cartridges: 24, shells: 6, bandages: 1 },
+  // what a shortcut's sealed door says to Rook, by lock
+  locked: {
+    override: 'Sealed on the network. Override it (T).',
+    lockdown: 'The seals only cycle when the tower locks down (or the alert is HIGH).',
+    power: 'Mag-sealed on the floor\'s power. Cut the power to it first.',
+  },
+  survey: 'You map its wiring and its seals. Next time down this stratum, you can open it.',
+  // the Run Archive's and the journal's line
+  opened: (name) => `Opened ${name}. It stays open.`,
 };

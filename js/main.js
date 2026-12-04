@@ -283,6 +283,15 @@ function pickDoor(i) {
     ui.show('route', { route: r.route, options: app.routeOptions, canGoUp: true });
     return;
   }
+  // a shortcut that is a stop of its own (a shaft past a floor, a cache, a safehouse); a boss shortcut is a floor
+  if (opt.kind === 'shortcut' && opt.gives !== 'boss') {
+    const r = R.takeShortcut(c, app.route, app.routeCarry, opt, R.maxHp(c.character));
+    if (!r.ok) { toast(renderer, r.reason, 'bad'); return; }
+    app.route = r.route; app.routeCarry = r.carry; app.routeOptions = r.options;
+    audio.play(opt.gives === 'skip' ? 'door' : 'heal');
+    ui.show('route', { route: r.route, options: app.routeOptions, canGoUp: Boolean(r.carry) });
+    return;
+  }
   const config = R.routeFloor(c, app.route, opt, app.routeCarry);
   app.routeOptions = null;
   ui.hide();
