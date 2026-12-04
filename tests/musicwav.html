@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><body><script type="module">
+// Renders one piece to 16-bit PCM for tests/musicwav.mjs: ?piece=deck&level=0&secs=40
+import { createMusic } from '../js/music.js';
+const q = new URLSearchParams(location.search);
+try {
+  const sr = 32000, secs = +(q.get('secs') || 40);
+  const ctx = new OfflineAudioContext(1, sr * secs, sr);
+  const noise = ctx.createBuffer(1, sr * 1.5, sr); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const m = createMusic(ctx, ctx.destination, noise);
+  m.prerender(q.get('piece') || 'deck', +(q.get('level') || 0), secs - 2);
+  const x = (await ctx.startRendering()).getChannelData(0);
+  let peak = 0, sum = 0; for (const v of x) { peak = Math.max(peak, Math.abs(v)); sum += v * v; }
+  const pcm = new Int16Array(x.length); for (let i = 0; i < x.length; i++) pcm[i] = Math.max(-1, Math.min(1, x[i])) * 32767;
+  let bin = ''; const b = new Uint8Array(pcm.buffer); for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  window.OUT = { sr, b64: btoa(bin), peak, rms: Math.sqrt(sum / x.length) };
+} catch (e) { window.OUT = { error: String(e.stack || e) }; }
+window.READY = true;
+</script>
