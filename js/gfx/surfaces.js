@@ -175,9 +175,13 @@ export const SURF_ALBEDO = `
   float sLf = float( sL );
   vec3 sP = vWPos / surfScale[ sL ];
   // sampled unconditionally: texture fetches in divergent branches lose their mip derivatives
-  vec3 sAx = texture( surfA, vec3( sP.zy, sLf ) ).rgb, sNx = texture( surfN, vec3( sP.zy, sLf ) ).rgb;
-  vec3 sAy = texture( surfA, vec3( sP.xz, sLf ) ).rgb, sNy = texture( surfN, vec3( sP.xz, sLf ) ).rgb;
-  vec3 sAz = texture( surfA, vec3( sP.xy, sLf ) ).rgb, sNz = texture( surfN, vec3( sP.xy, sLf ) ).rgb;
+  vec3 sAx = texture( surfA, vec3( sP.zy, sLf ) ).rgb, sAy = texture( surfA, vec3( sP.xz, sLf ) ).rgb, sAz = texture( surfA, vec3( sP.xy, sLf ) ).rgb;
+  // the medium tier (SURF_LITE) skips the normal and roughness layers: half the fetches, flat but grained
+  #ifdef SURF_LITE
+  vec3 sNx = vec3( 0.5, 0.5, 0.7 ), sNy = sNx, sNz = sNx;
+  #else
+  vec3 sNx = texture( surfN, vec3( sP.zy, sLf ) ).rgb, sNy = texture( surfN, vec3( sP.xz, sLf ) ).rgb, sNz = texture( surfN, vec3( sP.xy, sLf ) ).rgb;
+  #endif
   vec3 sAlb = sAx * sW.x + sAy * sW.y + sAz * sW.z;
   float sRough = sNx.b * sW.x + sNy.b * sW.y + sNz.b * sW.z;
   // fade the detail out with distance, where it would only shimmer

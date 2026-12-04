@@ -228,7 +228,7 @@ export function createAssets() {
   // library (surfaces.js). On the lowest tier (phones, SwiftShader): MeshLambertMaterial, lit per vertex,
   // with the old one-texture detail. Both read the level's light grid per pixel. Every material made here
   // exists in both forms; swapMaterials() moves a scene between them when the tier changes.
-  let pbr = true, webgl2 = true;
+  let pbr = true, webgl2 = true, tierNow = 0;
   const twins = new Map();            // material -> { lo, hi }
   // a rim of light round characters, so they read against dark streets; one colour for the whole scene
   const rim = { color: { value: null }, power: { value: 2.6 } };
@@ -299,7 +299,7 @@ export function createAssets() {
     const standard = !!mat.isMeshStandardMaterial;
     mat.userData.surf = world && standard;
     // three.js caches programs by the onBeforeCompile source: each variant must say what it is
-    mat.customProgramCacheKey = () => [standard ? 'std' : 'lam', withRim ? 'rim' : '', world ? 'world' : '', lit ? 'lit' : '', world && standard && surfState === 'ready' ? 'surf' : ''].join('|');
+    mat.customProgramCacheKey = () => [standard ? 'std' : 'lam', withRim ? 'rim' : '', world ? 'world' : '', lit ? 'lit' : '', world && standard && surfState === 'ready' ? (tierNow === 1 ? 'surf-lite' : 'surf') : ''].join('|');
     mat.onBeforeCompile = (shader) => {
       const useSurf = world && standard && surfState === 'ready';
       const useDetail = world && !useSurf;
@@ -316,7 +316,7 @@ export function createAssets() {
         Object.assign(shader.uniforms, surf);
       }
       if (lit) { Object.assign(shader.uniforms, grid); fDecl.push(GRID_PARS); }
-      if (useSurf) fDecl.push(SURF_PARS);
+      if (useSurf) fDecl.push((tierNow === 1 ? '#define SURF_LITE\n' : '') + SURF_PARS);
       shader.vertexShader = vDecl.join('\n') + '\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n' + vBody.join('\n'));
       let fs = shader.fragmentShader;
       if (useDetail) {
@@ -438,6 +438,7 @@ export function createAssets() {
   }
   /** Choose the material family for a quality tier (0 best .. 2 lowest); move everything under `root` onto it. */
   function setTier(tier, root = null) {
+    tierNow = tier;
     const want = tier < 2;
     if (want && !surfLoad) loadSurfaces();
     if (want === pbr) return false;
