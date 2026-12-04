@@ -837,7 +837,7 @@ export function createActors(assets) {
       a.flash = Math.max(0, a.flash - dt * 8);
       // a white-hot flash that cools through orange
       const f = a.flash, f2 = f * f;
-      a.material.emissive.setRGB(1.1 * f, 0.55 * f + 0.45 * f2, 0.25 * f + 0.6 * f2);
+      a.mesh.material.emissive.setRGB(1.1 * f, 0.55 * f + 0.45 * f2, 0.25 * f + 0.6 * f2);   // mesh.material: the tier may have swapped it
     }
   }
 
@@ -971,7 +971,7 @@ export function createActors(assets) {
     a.root.rotation.y = Math.PI / 2 - facing;
   }
   function dispose(a) {
-    a.material.dispose();
+    assets.disposeMaterial(a.material);
     if (a.root.parent) a.root.parent.remove(a.root);
   }
   return { make, update, place, setGun, dispose, muzzle };

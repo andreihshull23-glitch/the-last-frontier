@@ -3,6 +3,8 @@
 import { buildCanopy } from './canopy.js';
 import { TILE, PX, MACRO, SOLID, ROCK, WATER, GROUND } from '../content.js';
 import { Merger } from './assets.js';
+import { SURF, GROUND_SURF, buildLightGrid } from './surfaces.js';
+import { drawSwap, placeClutter } from './props.js';
 
 const TM = TILE / PX;
 const SECTOR = 32; // tiles (16 m)
@@ -26,11 +28,13 @@ export const THEMES = {
     ground: { ...BASE_GROUND, [G.sand]: [118, 98, 84], [G.trail]: [128, 108, 90], [G.rockfloor]: [104, 86, 76], [G.mine]: [112, 94, 80], [G.camp]: [96, 78, 66] },
     cap: [34, 28, 28], rockTint: 'mine', dark: true,
   },
-  works: { ground: { ...CITY_GROUND, [G.deck]: [72, 60, 62], [G.grate]: [44, 36, 40], [G.plank]: [92, 80, 84] }, cap: [20, 14, 16], rockTint: 'mine' },
+  // the Works: cold corporate-industrial, steel and poured stone
+  works: { ground: { ...CITY_GROUND, [G.deck]: [64, 68, 74], [G.grate]: [38, 42, 48], [G.plank]: [80, 86, 94] }, cap: [14, 16, 20], rockTint: 'mine' },
   foundry: { ground: { ...CITY_GROUND, [G.deck]: [62, 70, 92], [G.grate]: [38, 42, 58] }, cap: [14, 16, 24], rockTint: null },
   ship: { ground: { ...CITY_GROUND, [G.hull]: [52, 44, 72], [G.glow]: [150, 110, 255] }, cap: [16, 12, 24], rockTint: null },
   deck: {
-    ground: CITY_GROUND,
+    // worn, warm and lived-in: faded paving, brown-grey plate, the floor strips amber rather than cyan
+    ground: { ...CITY_GROUND, [G.paving]: [104, 92, 86], [G.deck]: [84, 74, 70], [G.grate]: [52, 46, 44], [G.plank]: [92, 78, 70], [G.glow]: [206, 148, 80] },
     cap: [15, 16, 25], rockTint: null,
   },
   hollow: {
@@ -39,6 +43,8 @@ export const THEMES = {
   },
 };
 const HARD = new Set([G.wood, G.plank, G.paving, G.field]);
+// ground type id -> surface code (surfaces.js GROUND_SURF)
+const GROUND_CODE = Object.fromEntries(Object.entries(G).map(([name, id]) => [id, SURF[GROUND_SURF[name]] || SURF.auto]));
 
 function hash2(x, y, seed = 0) {
   let h = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
@@ -54,47 +60,6 @@ function valueNoise(x, y, seed) {
 // wood and stone from the older kits are painted as dark plate wherever nothing says otherwise
 const OLD_KIT = /^(nat|west|forest|arena)\/(?!rock_|stone_|rocks)/;
 const hexRgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
-
-// Baked light: every lamp, sign and window in the level tints the surfaces around it, once, when the
-// level is built. Colour spills onto floors and walls without paying for real lights every frame.
-const SPILL = { neon: 1.0, lantern: 0.5, window: 0.4, glow: 0.7, fire: 0.8, shaft: 1.0 };
-function bakeLight(m, lights) {
-  if (!lights.length || m.empty) return;
-  const CELL = 8, grid = new Map();
-  for (const l of lights) {
-    const k = SPILL[l.kind] ?? 0.6;
-    const R = Math.min(14, (l.r || 8) * 1.1);
-    const e = { x: l.x, y: l.y ?? 2, z: l.z, R, c: l.c, k };
-    const x0 = Math.floor((l.x - R) / CELL), x1 = Math.floor((l.x + R) / CELL), z0 = Math.floor((l.z - R) / CELL), z1 = Math.floor((l.z + R) / CELL);
-    for (let gz = z0; gz <= z1; gz++) for (let gx = x0; gx <= x1; gx++) {
-      const key = gx * 73856093 ^ gz * 19349663;
-      if (!grid.has(key)) grid.set(key, []);
-      grid.get(key).push(e);
-    }
-  }
-  const P = m.pos, N = m.nrm, C = m.col;
-  for (let i = 0; i < m.n; i++) {
-    const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
-    const list = grid.get(Math.floor(x / CELL) * 73856093 ^ Math.floor(z / CELL) * 19349663);
-    if (!list) continue;
-    const nx = N[i * 3] / 127, ny = N[i * 3 + 1] / 127, nz = N[i * 3 + 2] / 127;
-    let r = 0, g = 0, b = 0;
-    for (const l of list) {
-      const dx = l.x - x, dy = l.y - y, dz = l.z - z;
-      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (d >= l.R) continue;
-      const f = (1 - d / l.R) ** 2 * l.k;
-      const ndl = d > 0.01 ? Math.max(0.2, (dx * nx + dy * ny + dz * nz) / d) : 1;
-      r += l.c[0] * f * ndl; g += l.c[1] * f * ndl; b += l.c[2] * f * ndl;
-    }
-    if (r + g + b < 0.003) continue;
-    const o = i * 4;
-    const k = Math.min(1, 0.9 / Math.max(0.9, r, g, b));   // never more than about doubling a surface
-    C[o] = Math.min(255, C[o] * (1 + 0.9 * r * k) + 255 * 0.06 * r * k);
-    C[o + 1] = Math.min(255, C[o + 1] * (1 + 0.9 * g * k) + 255 * 0.06 * g * k);
-    C[o + 2] = Math.min(255, C[o + 2] * (1 + 0.9 * b * k) + 255 * 0.06 * b * k);
-  }
-}
 
 export function buildWorld(assets, L, opts = {}) {
   const THREE = window.THREE;
@@ -158,6 +123,7 @@ export function buildWorld(assets, L, opts = {}) {
       else if (water) cols.push(vcol[o] * 0.5 * sh2, vcol[o + 1] * 0.55 * sh2, vcol[o + 2] * 0.6 * sh2);
       else cols.push(Math.min(255, vcol[o] * sh2), Math.min(255, vcol[o + 1] * sh2), Math.min(255, vcol[o + 2] * sh2));
     }
+    m.surface = GROUND_CODE[gt] ?? SURF.auto;
     m.addQuad([x0, y, z1, x1, y, z1, x1, y, z0, x0, y, z0], UP, cols);
     if (!water) {
       // banks down to neighbouring water
@@ -176,7 +142,9 @@ export function buildWorld(assets, L, opts = {}) {
     const k = capShade(xm / 4, zm / 4) * (y > 5 ? 1.06 : 1);
     return [Math.min(255, theme.cap[0] * k), Math.min(255, theme.cap[1] * k), Math.min(255, theme.cap[2] * k)];
   };
+  const capSurf = theme.rockTint === 'hollow' || L.theme === 'mine' ? SURF.rock : SURF.concrete;
   const capQuad = (m, x0, z0, x1, z1, y) => {
+    m.surface = capSurf;
     m.addQuad([x0, y, z1, x1, y, z1, x1, y, z0, x0, y, z0], UP, [...capCol(x0, z1, y), ...capCol(x1, z1, y), ...capCol(x1, z0, y), ...capCol(x0, z0, y)]);
   };
   for (let my = 0; my < L.mh; my++) for (let mx = 0; mx < L.mw; mx++) {
@@ -200,7 +168,9 @@ export function buildWorld(assets, L, opts = {}) {
   if (opts.skirt !== false) {
     const far = 60, W = w * TM, H = h * TM, y = 3.97;
     const sk = new Merger(assets);
-    for (const [x0, z0, x1, z1] of [[-far, -far, W + far, 0], [-far, H, W + far, H + far], [-far, 0, 0, H], [W, 0, W + far, H]]) capQuad(sk, x0, z0, x1, z1, y);
+    // no skirt where the deck looks out on the city (L.outlook): there the drop has no floor
+    const open = (dx, dz) => (L.outlook || []).some((o) => o.dir[0] === dx && o.dir[1] === dz);
+    for (const [x0, z0, x1, z1, dx, dz] of [[-far, -far, W + far, 0, 0, -1], [-far, H, W + far, H + far, 0, 1], [-far, 0, 0, H, -1, 0], [W, 0, W + far, H, 1, 0]]) if (!open(dx, dz)) capQuad(sk, x0, z0, x1, z1, y);
     const mesh = new THREE.Mesh(sk.build(), mat);
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -209,13 +179,17 @@ export function buildWorld(assets, L, opts = {}) {
   // ---- props ---------------------------------------------------------------
   const rockTinted = (m) => theme.rockTint && (m.startsWith('cave/') || m.startsWith('nat/rock_') || m.startsWith('nat/stone_') || m.startsWith('forest/rocks'));
   const addPiece = (m, p) => {
+    m.surface = p.surf ? SURF[p.surf] ?? SURF.auto : SURF.auto;   // a box or cylinder may name its surface
     if (p.m === '@box') m.addBox(p.x, p.y, p.z, p.sx, p.sy, p.sz, p.r, hexRgb(p.c), p.c2 ? hexRgb(p.c2) : null);
     else if (p.m === '@cyl') m.addCyl(p.x, p.y, p.z, p.sx, p.sy, p.sz, hexRgb(p.c), p.c2 ? hexRgb(p.c2) : null, p.seg, p.axis || 'y', p.r || 0);
+    else if (!p.glow && opts.swaps !== false && drawSwap(assets, m, p, L.theme === 'hollow' ? 'hollow' : null)) { /* a scanned prop in its place (props.js) */ }
     else m.add(p.m, p.x, p.y, p.z, p.r, p.s, p.t || (rockTinted(p.m) ? theme.rockTint : OLD_KIT.test(p.m) ? 'timber' : null), p.shade || 1);
   };
   // lit things (neon, screens) are drawn unshaded, in a mesh of their own
   const glowM = new Merger(assets);
   for (const p of L.pieces) addPiece(p.glow ? glowM : sectorAt(p.x, p.z), p);
+  // scanned clutter along the walls (props.js CLUTTER), drawn only
+  if (opts.place && opts.clutter !== false) placeClutter(assets, L, opts.place, seed, sectorAt, TM);
   if (!glowM.empty) {
     const mesh = new THREE.Mesh(glowM.build(), assets.glowMaterial());
     group.add(mesh);
@@ -224,7 +198,6 @@ export function buildWorld(assets, L, opts = {}) {
   const sectorMeshes = [];
   for (const m of sectors) {
     if (m.empty) continue;
-    if (opts.bakeLight !== false) bakeLight(m, L.lights);
     const mesh = new THREE.Mesh(m.build(), mat);
     mesh.castShadow = true; mesh.receiveShadow = true;
     group.add(mesh);
@@ -243,7 +216,7 @@ export function buildWorld(assets, L, opts = {}) {
       wm.addQuad([tx * TM, -0.16, (ty + 1) * TM, (tx + 1) * TM, -0.16, (ty + 1) * TM, (tx + 1) * TM, -0.16, ty * TM, tx * TM, -0.16, ty * TM], UP, [...col, ...col, ...col, ...col]);
     }
     if (!wm.empty) {
-      water = new THREE.Mesh(wm.build(), assets.makeMaterial({ transparent: true, opacity: 0.78 }));
+      water = new THREE.Mesh(wm.build(), assets.makeMaterial({ transparent: true, opacity: 0.78, roughness: 0.08, metalness: 0.1 }));
       water.receiveShadow = true;
       group.add(water);
     }
@@ -268,7 +241,7 @@ export function buildWorld(assets, L, opts = {}) {
     const rm = new Merger(assets);
     for (const p of r.pieces) addPiece(rm, p);
     for (const p of r.porch || []) addPiece(rm, p);
-    const material = assets.makeMaterial({ transparent: false });
+    const material = assets.makeMaterial({ transparent: false, world: true });
     const mesh = new THREE.Mesh(rm.build(), material);
     mesh.castShadow = true; mesh.receiveShadow = true;
     group.add(mesh);
@@ -286,6 +259,7 @@ export function buildWorld(assets, L, opts = {}) {
   });
 
   // ---- signs ---------------------------------------------------------------
+  const flickers = [];
   const signs = L.signs.map((s) => {
     const cv = document.createElement('canvas');
     cv.width = 512; cv.height = Math.max(64, Math.round(512 * s.h / s.w));
@@ -307,6 +281,11 @@ export function buildWorld(assets, L, opts = {}) {
     tex.encoding = THREE.sRGBEncoding;
     tex.anisotropy = 4;
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(s.w, s.h), new (s.glow ? THREE.MeshBasicMaterial : THREE.MeshLambertMaterial)({ map: tex, transparent: false }));
+    // s.img: a poster, screen or hand-painted board from an image file (relative to the page); the painted
+    // text shows until it loads, and stays if it never does
+    if (s.img) new THREE.TextureLoader().load(s.img, (t) => { t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; mesh.material.map = t; mesh.material.needsUpdate = true; tex.dispose(); }, undefined, () => {});
+    // s.flicker (0..1): an ad screen that stutters
+    if (s.flicker) flickers.push({ mesh, k: s.flicker, ph: (s.x * 7.3 + s.z * 3.1) % 6.28 });
     mesh.position.set(s.x, s.y, s.z);
     mesh.rotation.y = Math.atan2(s.nx, s.nz);
     group.add(mesh);
@@ -320,19 +299,26 @@ export function buildWorld(assets, L, opts = {}) {
       if (o.geometry && !o.userData.shared) o.geometry.dispose();
       if (o.material && o.material.map) o.material.map.dispose();
     });
-    for (const r of roofs) r.material.dispose();
+    for (const r of roofs) assets.disposeMaterial(r.material);
   }
 
   /** Hide the roof over the given position (metres); swing doors near any of `actors` ([{x, z}]). */
+  let clock = 0;
   function update(dt, px, pz, actors = []) {
+    clock += dt;
+    for (const f of flickers) {
+      const t = clock * 9 + f.ph, glitch = Math.sin(t * 3.7) * Math.sin(t * 0.61) > 0.86 ? 0.25 : 1;
+      f.mesh.material.color.setScalar(glitch < 1 ? 1 - f.k * 0.7 : 1 - f.k * 0.2 * (0.5 + 0.5 * Math.sin(t * 13)));
+    }
     for (const r of roofs) {
       const inside = px > r.x0 - 0.2 && px < r.x1 + 0.2 && pz > r.z0 - 0.2 && pz < r.z1 + 0.2;
       const target = inside ? 0 : 1;
       if (r.alpha !== target) {
         r.alpha += Math.sign(target - r.alpha) * Math.min(Math.abs(target - r.alpha), dt * 5);
-        r.material.transparent = r.alpha < 1;
-        r.material.opacity = r.alpha;
-        r.material.needsUpdate = true;
+        const rm = r.mesh.material;   // the quality tier may have swapped it (assets.swapMaterials)
+        if (rm.transparent !== r.alpha < 1) rm.needsUpdate = true;
+        rm.transparent = r.alpha < 1;
+        rm.opacity = r.alpha;
         r.mesh.visible = r.alpha > 0.02;
         r.mesh.castShadow = r.alpha > 0.5;
         for (const s of r.signs) s.visible = r.alpha > 0.5;
@@ -385,5 +371,9 @@ export function buildWorld(assets, L, opts = {}) {
     }
   }
 
-  return { group, roofs, doors, signs, water, sectorMeshes, update, dispose, theme };
+  // ---- the light grid: every level light summed per tile, read per pixel by world and figures
+  const grid = opts.grid === false ? null : buildLightGrid(THREE, L, opts.light);
+  const insideRoof = (px, pz) => roofs.find((r) => px > r.x0 && px < r.x1 && pz > r.z0 && pz < r.z1) || null;
+
+  return { group, roofs, doors, signs, water, sectorMeshes, update, dispose, theme, grid, insideRoof };
 }
