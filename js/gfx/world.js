@@ -188,8 +188,8 @@ export function buildWorld(assets, L, opts = {}) {
   // lit things (neon, screens) are drawn unshaded, in a mesh of their own
   const glowM = new Merger(assets);
   for (const p of L.pieces) addPiece(p.glow ? glowM : sectorAt(p.x, p.z), p);
-  // scanned clutter along the walls (props.js CLUTTER), drawn only
-  if (opts.place && opts.clutter !== false) placeClutter(assets, L, opts.place, seed, sectorAt, TM);
+  // scanned clutter along the walls: what the level lists (gen/dress.js chose it and made it solid)
+  if (opts.clutter !== false) placeClutter(assets, L, sectorAt);
   if (!glowM.empty) {
     const mesh = new THREE.Mesh(glowM.build(), assets.glowMaterial());
     group.add(mesh);

@@ -107,14 +107,8 @@ export const PLACES = {
   },
 };
 
-/** Which entry of PLACES a level wears. */
-export function placeOf(L) {
-  if (L.theme === 'deck') return 'deck';
-  if (L.theme === 'hollow') return 'hollow';
-  if (L.theme === 'mine') return 'mine';
-  if (L.theme === 'works' || L.theme === 'foundry' || L.theme === 'ship') return L.theme;
-  return 'stacks';
-}
+/** Which entry of PLACES a level wears (in gen/dress.js, since the generators dress a level by it too). */
+export { placeOf } from '../gen/dress.js';
 
 /** The environment map's picture (an equirectangular canvas) for a place. */
 export function paintEnvironment(env, w = 256, h = 128) {

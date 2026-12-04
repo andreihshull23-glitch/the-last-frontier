@@ -3,8 +3,9 @@ import { generateTown } from './town.js';
 import { generateCanyon } from './canyon.js';
 import { generateMine } from './mine.js';
 import { generateDescent } from './descent.js';
+import { dressLevel } from './dress.js';
 
-export function generateLevel(spec) {
+function build(spec) {
   switch (spec.gen) {
     case 'town': return generateTown(spec);
     case 'canyon': return generateCanyon(spec);
@@ -12,4 +13,11 @@ export function generateLevel(spec) {
     case 'descent': return generateDescent(spec);
     default: throw new Error('Unknown level generator: ' + spec.gen);
   }
+}
+
+export function generateLevel(spec) {
+  const L = build(spec);
+  if (L.seed == null) L.seed = (spec.seed ?? 20251) | 0;
+  // solid set dressing along the walls: scanned clutter and wrecks (dress.js), chosen from the seed
+  return dressLevel(L, L.seed);
 }

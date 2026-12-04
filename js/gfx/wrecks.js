@@ -1,24 +1,15 @@
 // Set dressing from the realistic cast: a few wrecked machines and fallen bodies per level, posed once
 // from a figure's own clips and baked into a static mesh (so they cost one draw call and no skinning).
-// Presentation only, deterministic from the level's seed. Any figure in LOOKS (actors.js) and any pose:
+// Which and where is chosen at level build (gen/dress.js WRECKS, listed in L.wrecks, their tiles stamped
+// solid); this only draws them. Any figure in LOOKS (actors.js) and any pose:
 //   pose 'dead'  : the end of its death clip (lying where it fell)
 //   pose 'slump' : a machine knocked offline (look.slump: TIN's sag), sitting against the wall
 //   pose 'idle'  : standing, switched off (a sentry left at its post)
-// WRECKS: per place, how many and which; `tint` washes them (dust, soot) so they read as old.
+// `wash` greys them (dust, soot) so they read as old.
 import { SURF, refineSurface } from './surfaces.js';
 import { colorAttribute, surfAttribute } from './assets.js';
-import { wallSpots } from './props.js';
 import { LOOKS } from './actors.js';
-
-export const WRECKS = {
-  deck: { count: 1, list: [{ look: 'deputy', pose: 'slump', wash: 0.75 }] },
-  stacks: { count: 3, list: [{ look: 'guard', pose: 'dead' }, { look: 'deputy', pose: 'slump' }, { look: 'enforcer', pose: 'dead' }, { look: 'bandit', pose: 'dead' }] },
-  works: { count: 3, list: [{ look: 'crusher', pose: 'dead' }, { look: 'grunt', pose: 'slump' }, { look: 'guard', pose: 'dead' }] },
-  foundry: { count: 3, list: [{ look: 'enforcer', pose: 'dead' }, { look: 'deputy', pose: 'slump' }, { look: 'guard', pose: 'dead' }] },
-  ship: { count: 2, list: [{ look: 'grunt', pose: 'slump' }, { look: 'crusher', pose: 'dead' }] },
-  mine: { count: 2, list: [{ look: 'grunt', pose: 'dead' }, { look: 'deputy', pose: 'slump' }] },
-  hollow: { count: 2, list: [{ look: 'trooper', pose: 'dead', wash: 0.5 }, { look: 'grunt', pose: 'slump', wash: 0.5 }] },
-};
+export { WRECKS } from '../gen/dress.js';
 
 /** Pose a figure and bake it, in world space, into plain arrays. */
 function bakeFigure(THREE, actors, look, pose, x, z, facing) {
@@ -49,23 +40,20 @@ function bakeFigure(THREE, actors, look, pose, x, z, facing) {
   return { pos, col, idx, n };
 }
 
-/** The wrecks for a level: a Group (one merged mesh), or null. */
-export function buildWrecks(THREE, assets, actors, L, place, seed, TM) {
-  const W = WRECKS[place];
-  if (!W) return null;
-  const spots = wallSpots(L, TM, seed + 911, { every: 40, width: 1.0, depth: 1.4, minStart: 10 });
+/** The wrecks the level lists (L.wrecks): a Group (one merged mesh), or null. */
+export function buildWrecks(THREE, assets, actors, L) {
   const parts = [];
-  for (let k = 0; k < Math.min(W.count, spots.length); k++) {
-    const s = spots[Math.floor((k / W.count) * spots.length)];
-    const def = W.list[(seed + k) % W.list.length];
-    const look = LOOKS[def.look];
+  for (const w of L.wrecks || []) {
+    const look = LOOKS[w.look];
     if (!look || !assets.people.get(look.fam)) continue;
-    // sit with the back to the wall; a body lies along it
-    const facing = Math.PI / 2 - s.out + (def.pose === 'dead' ? Math.PI / 2 : 0);
-    const off = def.pose === 'dead' ? 0.55 : 0.32;
-    const px = s.x + Math.cos(s.out) * off, pz = s.z + Math.sin(s.out) * off;
-    try { parts.push({ ...bakeFigure(THREE, actors, look, def.pose, px, pz, facing), wash: def.wash ?? 0.62, at: { x: px, z: pz, out: s.out, look: def.look } }); }
-    catch (err) { console.warn('wreck', def.look, err); }
+    try {
+      const b = bakeFigure(THREE, actors, look, w.pose, w.x, w.z, w.facing);
+      // what it really covers (x0, z0, x1, z1, top), to check against the footprint gen/dress.js stamped
+      const bb = [Infinity, Infinity, -Infinity, -Infinity, 0];
+      for (let i = 0; i < b.n; i++) { const x = b.pos[i * 3], y = b.pos[i * 3 + 1], z = b.pos[i * 3 + 2]; bb[0] = Math.min(bb[0], x); bb[1] = Math.min(bb[1], z); bb[2] = Math.max(bb[2], x); bb[3] = Math.max(bb[3], z); bb[4] = Math.max(bb[4], y); }
+      parts.push({ ...b, wash: w.wash ?? 0.62, at: { x: w.x, z: w.z, out: w.out, look: w.look, pose: w.pose, bb } });
+    }
+    catch (err) { console.warn('wreck', w.look, err); }
   }
   if (!parts.length) return null;
   let N = 0, I = 0;

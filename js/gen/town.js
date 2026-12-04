@@ -3,7 +3,7 @@
 // names on the Wall, how well the deck is doing).
 import { PX, MACRO, ROCK, GROUND, SHOPS, DECK_AREAS } from '../content.js';
 import { makeRng } from '../rng.js';
-import { createLevel, place, box, cyl, paint, setTile, WALL } from '../level.js';
+import { createLevel, place, box, cyl, paint, setTile, reserve, WALL } from '../level.js';
 
 const P = (m) => m * PX;
 const M = 4;                    // metres per macro cell
@@ -607,6 +607,9 @@ function buildRooms(L, areas, h) {
     const nx = edge.axis === 'x' ? 0 : edge.out, nz = edge.axis === 'x' ? edge.out : 0;
     const g0 = R.door - R.dw / 2, g1 = R.door + R.dw / 2;
     const lightOpts = { area: id };
+    // keep the way through clear of clutter and wrecks (gen/dress.js), on both sides of the doorway
+    { const [ax, az] = at(g0 - 1.2, -2.4), [bx, bz] = at(g1 + 1.2, 2.4);
+      reserve(L, Math.floor(Math.min(ax, bx) / TM), Math.floor(Math.min(az, bz) / TM), Math.floor(Math.max(ax, bx) / TM), Math.floor(Math.max(az, bz) / TM)); }
     if (!open) {
       // ---- shut: a roll-down shutter in the deck's wall, a dead sign, a red lamp, the hint ----
       const w = R.dw + 0.5;

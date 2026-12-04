@@ -2040,3 +2040,54 @@ test('a reload keeps the deck as it was grown, and a shutter says what opens it'
   run(sim, 0.2);
   assert.match(focusPrompt(sim).label, /^Shut\./);
 });
+
+test('clutter and wrecks are chosen at level build: deterministic, solid, and they cut nothing off', async () => {
+  const { PH_BOX } = await import('../js/data/ph.js');
+  const { footTiles, WRECK_POSE, SHOT_H } = await import('../js/gen/dress.js');
+  const specs = [{ gen: 'town', seed: 20251 }, ...Object.values(CHAPTERS).map((d) => d.level).filter(Boolean).slice(0, 7).map((l) => ({ ...l, seed: 3 })),
+    ...[1, 2, 3].map((floor) => ({ gen: 'descent', floor, seed: 9 }))];
+  let clutter = 0, wrecks = 0;
+  for (const spec of specs) {
+    const L = generateLevel(spec), L2 = generateLevel(spec);
+    assert.deepEqual(L.clutter, L2.clutter, `${spec.gen}: same clutter for the same seed`);
+    assert.deepEqual(L.wrecks, L2.wrecks, `${spec.gen}: same wrecks for the same seed`);
+    assert.deepEqual([...L.flags], [...L2.flags]);
+    assert.deepEqual(validateLevel(L), [], `${spec.gen} ${spec.floor ?? ''} still validates`);
+    clutter += L.clutter.length; wrecks += L.wrecks.length;
+    for (const c of L.clutter) {
+      const b = PH_BOX[c.m.slice(3)];
+      assert.ok(b, c.m + ' has a box');
+      const tiles = footTiles(L, c.x, c.z, c.r, b[0], b[3], b[2], b[5]);
+      assert.ok(tiles.length > 0);
+      for (const i of tiles) {
+        assert.ok(L.flags[i] & CONTENT.SOLID, `${c.m} at ${c.x},${c.z} blocks`);
+        if (b[4] >= SHOT_H) assert.ok(L.flags[i] & CONTENT.BLOCKS_SHOT, `${c.m} is tall enough to stop shots`);
+      }
+    }
+    for (const w of L.wrecks) {
+      const P = WRECK_POSE[w.pose];
+      const tiles = footTiles(L, w.x - Math.cos(w.out) * P.off, w.z - Math.sin(w.out) * P.off, Math.atan2(Math.cos(w.out), Math.sin(w.out)), P.foot[0], P.foot[1], P.foot[2], P.foot[3]);
+      assert.ok(tiles.length > 0);
+      for (const i of tiles) assert.ok(L.flags[i] & CONTENT.SOLID, `${w.look} wreck blocks`);
+    }
+    // nothing sits on an item, a person or the start
+    for (const o of [...L.items, ...L.npcs, L.start]) {
+      const near = L.clutter.some((c) => Math.hypot(c.x - o.x / CONTENT.PX, c.z - o.y / CONTENT.PX) < 1.0);
+      assert.ok(!near, `${spec.gen}: clutter clear of ${o.kind || o.role || 'the start'}`);
+    }
+  }
+  assert.ok(clutter > 100 && wrecks > 4, `levels are dressed (${clutter} clutter, ${wrecks} wrecks)`);
+});
+
+test('the sim sees clutter as solid, and a tall prop stops shots', () => {
+  const c = campaign();
+  const b = R.beginExpedition(c, R.availableMissions(c)[0].id, 11);
+  assert.ok(b.ok, b.reason);
+  const L = generateLevel(b.config.level);
+  assert.ok(L.clutter.length, 'the level has clutter');
+  const sim = createSim(b.config, L);
+  const flags = sim.cache.flags;
+  const ti = (x, z) => Math.floor(z * CONTENT.PX / CONTENT.TILE) * L.w + Math.floor(x * CONTENT.PX / CONTENT.TILE);
+  for (const k of L.clutter) assert.ok(flags[ti(k.x, k.z)] & CONTENT.SOLID, `${k.m} is solid in the sim`);
+  for (const k of L.clutter.filter((q) => /utility-box|barrier/.test(q.m))) assert.ok(flags[ti(k.x, k.z)] & CONTENT.BLOCKS_SHOT, `${k.m} stops shots`);
+});
