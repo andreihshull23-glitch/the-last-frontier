@@ -52,6 +52,8 @@ export const PLACES = {
     haze: { color: '#8ab8c8', density: 0.3, fog: 1.0 },
     look: { surface: 0.95, bump: 1.1, wet: 0.15, wetGain: 1.4, grime: 0.45, grid: 1.1, env: 0.6, fill: 0.14, rim: [0.5, 0.3, 0.36] },
     env: { sky: '#1a2228', floor: '#0a0d10', bands: [['#dff4ff', 0.6, 0.02], ['#dff4ff', 0.66, 0.02], ['#ff6a3a', 0.54, 0.006]] },
+    // strip light, cold and even; the level's warm lamps cooled toward it
+    light: { sky: '#7a8898', ground: '#1e242a', hemi: 0.6, sun: '#dfeeff', sunI: 0.3, fog: '#0b0f14', tint: [0.86, 0.96, 1.1], kinds: { lantern: '#e4f2ff' } },
   },
   foundry: {
     grade: { shadows: '#14202c', mids: '#86929e', highs: '#ffe2c0', strength: 0.28, sat: 0.86, contrast: 1.1, lift: [0.004, 0.007, 0.012], exposure: 1.02 },

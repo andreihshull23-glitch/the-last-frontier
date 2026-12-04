@@ -4,6 +4,7 @@ import { buildCanopy } from './canopy.js';
 import { TILE, PX, MACRO, SOLID, ROCK, WATER, GROUND } from '../content.js';
 import { Merger } from './assets.js';
 import { SURF, GROUND_SURF, buildLightGrid } from './surfaces.js';
+import { drawSwap, placeClutter } from './props.js';
 
 const TM = TILE / PX;
 const SECTOR = 32; // tiles (16 m)
@@ -27,7 +28,8 @@ export const THEMES = {
     ground: { ...BASE_GROUND, [G.sand]: [118, 98, 84], [G.trail]: [128, 108, 90], [G.rockfloor]: [104, 86, 76], [G.mine]: [112, 94, 80], [G.camp]: [96, 78, 66] },
     cap: [34, 28, 28], rockTint: 'mine', dark: true,
   },
-  works: { ground: { ...CITY_GROUND, [G.deck]: [72, 60, 62], [G.grate]: [44, 36, 40], [G.plank]: [92, 80, 84] }, cap: [20, 14, 16], rockTint: 'mine' },
+  // the Works: cold corporate-industrial, steel and poured stone
+  works: { ground: { ...CITY_GROUND, [G.deck]: [64, 68, 74], [G.grate]: [38, 42, 48], [G.plank]: [80, 86, 94] }, cap: [14, 16, 20], rockTint: 'mine' },
   foundry: { ground: { ...CITY_GROUND, [G.deck]: [62, 70, 92], [G.grate]: [38, 42, 58] }, cap: [14, 16, 24], rockTint: null },
   ship: { ground: { ...CITY_GROUND, [G.hull]: [52, 44, 72], [G.glow]: [150, 110, 255] }, cap: [16, 12, 24], rockTint: null },
   deck: {
@@ -178,11 +180,14 @@ export function buildWorld(assets, L, opts = {}) {
     m.surface = p.surf ? SURF[p.surf] ?? SURF.auto : SURF.auto;   // a box or cylinder may name its surface
     if (p.m === '@box') m.addBox(p.x, p.y, p.z, p.sx, p.sy, p.sz, p.r, hexRgb(p.c), p.c2 ? hexRgb(p.c2) : null);
     else if (p.m === '@cyl') m.addCyl(p.x, p.y, p.z, p.sx, p.sy, p.sz, hexRgb(p.c), p.c2 ? hexRgb(p.c2) : null, p.seg, p.axis || 'y', p.r || 0);
+    else if (!p.glow && opts.swaps !== false && drawSwap(assets, m, p, L.theme === 'hollow' ? 'hollow' : null)) { /* a scanned prop in its place (props.js) */ }
     else m.add(p.m, p.x, p.y, p.z, p.r, p.s, p.t || (rockTinted(p.m) ? theme.rockTint : OLD_KIT.test(p.m) ? 'timber' : null), p.shade || 1);
   };
   // lit things (neon, screens) are drawn unshaded, in a mesh of their own
   const glowM = new Merger(assets);
   for (const p of L.pieces) addPiece(p.glow ? glowM : sectorAt(p.x, p.z), p);
+  // scanned clutter along the walls (props.js CLUTTER), drawn only
+  if (opts.place && opts.clutter !== false) placeClutter(assets, L, opts.place, seed, sectorAt, TM);
   if (!glowM.empty) {
     const mesh = new THREE.Mesh(glowM.build(), assets.glowMaterial());
     group.add(mesh);

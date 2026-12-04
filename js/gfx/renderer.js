@@ -550,7 +550,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
   function buildLevel(sim) {
     disposeWorld();
     const L = sim.level;
-    const built = buildWorld(assets, L, { seed: (L.seed || 1) & 0xffff, light: PLACES[placeOf(L)].light });
+    const built = buildWorld(assets, L, { seed: (L.seed || 1) & 0xffff, light: PLACES[placeOf(L)].light, place: placeOf(L) });
     // the place's look (places.js): grade, haze, surfaces, light; the level's light grid
     r.place = placeOf(L); r.placeNow = null; r.placeMix = 0;
     applyPlace(PLACES[r.place], PLACES[r.place], 0);

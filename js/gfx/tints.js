@@ -40,12 +40,13 @@ export function registerTints(assets) {
   ]));
   // loot crates by tier
   T('crate', remap([{ sat: [0.3, 1], h: 0.07, s: 0.45, lMul: 0.8 }, { sat: [0, 0.3], h: 0.09, s: 0.25, lMul: 0.8 }]));
-  T('crate_gold', remap([{ sat: [0.3, 1], h: 0.11, s: 0.75, lMul: 1.0 }, { sat: [0, 0.3], h: 0.07, s: 0.4, lMul: 0.62 }]));
+  T('crate_gold', remap([{ sat: [0.3, 1], h: 0.11, s: 0.5, lMul: 0.72 }, { sat: [0, 0.3], h: 0.07, s: 0.25, lMul: 0.5 }]));   // worn hazard paint, not toy yellow
   T('crate_meridian', remap([{ sat: [0.3, 1], h: 0.6, s: 0.3, lMul: 0.7 }, { sat: [0, 0.3], lMul: 0.75 }]));
   // rock and theme washes
   T('canyon', remap([{ hue: SLATE, h: 0.045, s: 0.42, lMul: 1.05 }]));
   // sci-fi kit walls: rusted company iron on the Foundry, the ship's own dark plate on the Hull
-  T('workswall', chain(remap([{ sat: [0, 0.35], h: 0.97, s: 0.12, lMul: 0.55 }, { sat: [0.35, 1], h: 0.92, s: 0.6, lMul: 0.9 }]), multiply(0.92, 0.84, 0.9)));
+  // the Works (art direction: cold corporate-industrial): blue-grey steel, its trim a hazard red
+  T('workswall', chain(remap([{ sat: [0, 0.35], h: 0.58, s: 0.1, lMul: 0.6 }, { sat: [0.35, 1], h: 0.99, s: 0.7, lMul: 0.85 }]), multiply(0.9, 0.95, 1.0)));
   T('rustwall', chain(remap([{ sat: [0, 1], h: 0.06, s: 0.2, lMul: 0.72 }]), multiply(0.8, 0.74, 0.7)));
   T('hullwall', chain(remap([{ sat: [0, 0.35], h: 0.63, s: 0.16, lMul: 0.62 }, { sat: [0.35, 1], h: 0.5, s: 0.5, lMul: 0.9 }]), multiply(0.8, 0.86, 1.0)));
   // Mercy Deck: dark blue plate, gunmetal street furniture, signs that keep their colour
