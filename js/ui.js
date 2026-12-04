@@ -6,6 +6,7 @@ import { createTitleScroll } from './titlescroll.js';
 import * as R from './rules.js';
 import { PAD_ACTIONS } from './gamepad.js';
 import { SHORTCUTS } from './content.js';
+import { DECK_TALK, DECK_ASK } from './content.js';
 import { GEAR, SUPPLIES, INVESTMENTS, TRAITS, FACTIONS, GUNS, GUN_ORDER, UPGRADES, gunStats, SHOPS, TALK, ASK, CRAWL, LOGS, CHAPTERS, AMMO, PROLOGUE, HERO, WARDEN, ELITES, ROUTE, ATM,
   CONTRABAND, SECTIONS, NETWORK, INVESTIGATIONS, REGISTRY, SYSTEMS, RELICS, RUN_EVENTS, MEMORY } from './content.js';
 
@@ -270,7 +271,9 @@ export function createUI(root, panelEl, api) {
 
   const head = (eyebrow, title) => `<div class="bar"><div><p class="eyebrow">${esc(eyebrow)}</p><h2 id="panel-title">${esc(title)}</h2></div><div class="purse num">¢${c()?.cash ?? 0}</div></div>`;
   const foot = (label = 'Step away') => `<div class="row sheet-foot"><button class="btn ghost" data-p="close">${label}</button></div>`;
-  const line = (role) => { const t = TALK[role] || TALK.townsfolk; return t[Math.min(c().chapter, t.length - 1)]; };
+  const line = (role) => { const t = TALK[role] || DECK_TALK[role] || TALK.townsfolk; return t[Math.min(c().chapter, t.length - 1)]; };
+  // the questions a person will take: ASK's, then the ones the deck's growth adds (DECK_ASK)
+  const asksFor = (role) => [...(ASK[role] || (DECK_ASK[role] ? [] : ASK.townsfolk)), ...(DECK_ASK[role] || [])];
 
   function buyRow(title, desc, have, check, label, attrs) {
     return `<div class="item"><div><h3>${esc(title)}</h3><p>${esc(desc)}</p>${have ? `<p class="have">${esc(have)}</p>` : ''}</div>
@@ -551,10 +554,10 @@ export function createUI(root, panelEl, api) {
       }
       // questions: what this person will talk about at this point in the story
       const done = camp.chapter;
-      const qs = (ASK[role] || ASK.townsfolk).map((t, i) => ({ ...t, i })).filter((t) => done >= (t.from ?? 0) && done <= (t.until ?? 99)
-        && (!t.seen || (camp.found || {})[t.seen] > 0) && (!t.section || R.sectionOpen(camp, t.section)));
+      const qs = asksFor(role).map((t, i) => ({ ...t, i })).filter((t) => done >= (t.from ?? 0) && done <= (t.until ?? 99)
+        && (!t.seen || (camp.found || {})[t.seen] > 0) && (!t.section || R.sectionOpen(camp, t.section)) && (!t.area || R.deckAreaOpen(camp, t.area)));
       if (pdata.ask !== undefined) {
-        const t = (ASK[role] || ASK.townsfolk)[pdata.ask];
+        const t = asksFor(role)[pdata.ask];
         const ans = Array.isArray(t.a) ? t.a[Math.min(Math.max(0, done - (t.from ?? 0)), t.a.length - 1)] : t.a;
         body += `<div class="answer"><p class="muted">You: ${esc(t.q)}</p><p class="lede">“${esc(ans)}”</p></div>`;
       }

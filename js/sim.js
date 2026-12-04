@@ -3132,12 +3132,13 @@ export function focusPrompt(sim) {
   else if (it.kind === 'board') label = 'Read the job board';
   else if (it.kind === 'ride') label = 'Take the lift out';
   else if (it.kind === 'grave') label = 'Read the Wall: the Run Archive';
+  else if (it.kind === 'shutter') label = `Shut. ${it.text}`;
   else if (it.kind === 'uplink') label = `Black-market uplink. Hold to take ${DEALS[it.deal]?.offer}; it costs ${DEALS[it.deal]?.cost}`;
   else if (it.kind === 'log') label = 'Download the intake record';
   else if (it.kind === 'infra') label = sysDef(it.sys)?.verb ?? 'Use';   // the tower card says the rest
-  if (it.kind === 'infra' && it.sys === 'shortcut') label = it.survey ? `Survey ${SHORTCUTS[it.short]?.name.replace(/^The /, 'the ')}` : shortcutLocked(s, it) ? `SEALED: ${SHORTCUTS[it.short]?.name}` : `Open ${SHORTCUTS[it.short]?.name.replace(/^The /, 'the ')}`;
   else if (it.kind === 'contact') label = `Talk to ${it.name}`;
   else label = 'Use';
+  if (it.kind === 'infra' && it.sys === 'shortcut') label = it.survey ? `Survey ${SHORTCUTS[it.short]?.name.replace(/^The /, 'the ')}` : shortcutLocked(s, it) ? `SEALED: ${SHORTCUTS[it.short]?.name}` : `Open ${SHORTCUTS[it.short]?.name.replace(/^The /, 'the ')}`;
   if (it.kind === 'exit' && it.sealT > 0) label = `Sealed by containment (${Math.ceil(it.sealT)}s)`;
   if (powerLocked(s, it)) label = `LOCKED, no power: ${label}`;
   if (secretLocked(s, it)) label = `LOCKED: ${SECRETS[it.secret].label}`;

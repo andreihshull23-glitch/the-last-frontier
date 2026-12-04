@@ -617,8 +617,8 @@ function buildRooms(L, areas, h) {
       const [rx, rz] = at(g1 + 0.3, 0.4);
       const red = cyl(L, rx, 2.4, rz, 0.07, 0.1, '#ff3a3a', { seg: 8 }); red.glow = true;
       h.light(rx, 2.4, rz, '#ff3a3a', 3, 'neon', lightOpts);
-      const [ix, iz] = at(R.door, 1.0);
-      L.items.push({ kind: 'shutter', area: id, x: P(ix), y: P(iz), r: 56, text: `${A.name}: ${A.hint}` });
+      const [ix, iz] = at(R.door, 1.8);   // the kit wall's footing takes the first metre or so
+      L.items.push({ kind: 'shutter', area: id, x: P(ix), y: P(iz), r: 64, text: `${A.name}: ${A.hint}` });
       continue;
     }
     // ---- open: a partition with a doorway, a frame in the area's colour, its name over the door ----

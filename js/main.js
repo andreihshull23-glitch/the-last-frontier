@@ -3,7 +3,7 @@
 // Mercy and the rides are the same sim and the same third-person renderer.
 
 import * as R from './rules.js';
-import { CHAPTERS, PX } from './content.js';
+import { CHAPTERS, PX, DECK_AREAS } from './content.js';
 import { generateLevel } from './gen/index.js';
 import { createSim, update, snapshot, restoreSim, nightFactor, haunted, focusPrompt, objectiveList, abandon } from './sim.js';
 import { createAssets } from './gfx/assets.js';
@@ -175,7 +175,7 @@ function leaveStage() {
 }
 
 /** What the town depends on. When it changes, the town is rebuilt (a watchtower goes up, a grave is dug). */
-const townKeyOf = (c) => `${c.investments.join(',')}|${c.prosperity}|${c.fallen.length}|${(c.sections || []).join(',')}`;
+const townKeyOf = (c) => `${c.investments.join(',')}|${c.prosperity}|${c.fallen.length}|${(c.sections || []).join(',')}|${R.deckAreas(c).join(',')}`;
 
 function townUI() {
   const c = app.campaign;
@@ -191,6 +191,17 @@ function townUI() {
     giver = ch.giver;
   } else hint = 'The story is finished. There is always work on the board.';
   return { cash: c.cash, who, hint, giver, flag, canRide: R.availableMissions(c).length > 0 };
+}
+
+/**
+ * Mercy Deck grows: the first time Rook walks the deck with an area newly open, its arrival line plays.
+ * The first deck of a session only remembers what is open (a reload is not news).
+ */
+function greetAreas(c) {
+  const now = R.deckAreas(c);
+  const fresh = app.deckAreas ? now.filter((id) => !app.deckAreas.includes(id) && DECK_AREAS[id]?.arrive) : [];
+  app.deckAreas = now;
+  fresh.forEach((id, k) => setTimeout(() => toast(renderer, DECK_AREAS[id].arrive, 'story', true), 600 + k * 4200));
 }
 
 function enterTown(arrive = 'trail', keep = null) {
@@ -210,6 +221,7 @@ function enterTown(arrive = 'trail', keep = null) {
   app.dirty = false;
   beginStage(sim, 'town');
   if (keep) { renderer.yaw = keep.yaw; renderer.pitch = keep.pitch; }
+  greetAreas(c);
   if (arrive === 'clinic') {
     renderer.blood = 1;
     toast(renderer, 'Doc Merritt: "Recovery crew found you three floors down and carried you up. You came in with nothing on you. Funny how that works."', 'story', true);
@@ -515,6 +527,7 @@ function townInteract(e) {
   else if (e.kind === 'board' || e.kind === 'ride') openPanel('descent');
   else if (e.kind === 'talk') openPanel('talk', { role: e.role, name: e.name });
   else if (e.kind === 'grave') openPanel('runs', { text: e.text });
+  else if (e.kind === 'shutter') toast(renderer, e.text, 'story');
 }
 
 const SHOT_SOUND = { revolver: 'precise', fan: 'fan', rifle: 'rifleShot', shotgun: 'shotgunShot', smg: 'smgShot', longrifle: 'longShot', pulse: 'pulseShot', arc: 'arcShot', overcharge: 'overcharge' };
