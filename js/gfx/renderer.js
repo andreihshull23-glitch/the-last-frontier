@@ -10,6 +10,7 @@ import { Merger } from './assets.js';
 import { registerTints } from './tints.js';
 import { createPost } from './post.js';
 import { PLACES, placeOf, paintEnvironment } from './places.js';
+import { buildWrecks } from './wrecks.js';
 import { createGore } from './gore.js';
 import { drawHUD, toast } from '../hud.js';
 
@@ -557,6 +558,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     assets.setGrid(built.grid);
     const group = new THREE.Group();
     group.add(built.group);
+    // wrecked machines and the fallen, posed from the cast and baked static (wrecks.js)
+    try { const wr = buildWrecks(THREE, assets, actors, L, r.place, (L.seed || 1) & 0xffff, TM); if (wr) { group.add(wr); r.wreckSpots = wr.userData.spots; } else r.wreckSpots = []; } catch (err) { console.warn('No wrecks', err); }
     scene.add(group);
     const W = {
       built, group, level: L, actors: new Map(), npcs: new Map(), corpses: [], props: new Map(), pickups: new Map(), bombs: new Map(),
