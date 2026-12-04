@@ -1,0 +1,21 @@
+{
+  "id": "turret",
+  "kind": "static-turret",
+  "source": "static",
+  "mesh": "Tripo FBX tripo_convert_851ba8df (sci-fi turret, no rig, 9109 verts) with its .fbm texture folder; kept outside the repo (scratchpad cast/turret/x/)",
+  "texture": "<.fbm>/*_basecolor.png",
+  "height": 1.0,
+  "turn": 0.37,
+  "gun": 0.55,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "commands": [
+    "<venv>/bin/python -I tools/rig/static_dump.py <turret.fbx> <mesh.json> 1.0",
+    "python3 -I tools/rig/turret.py <mesh.json> <basecolor.png> assets/people-turret.json 0.37 0.55",
+    "<venv>/bin/python -I tools/blender/bake-ao.py assets/people-turret.json 0.45 16"
+  ],
+  "look": {
+    "turret": { "fam": "turret", "model": "Turret", "scale": 1.1 }
+  },
+  "notes": "No rig: turret.py cuts the mesh by triangle height into three rigid parts on its own four-bone rig (Root: the base; Turn: above 0.37 m, a crease where few triangles cross, so the turntable seam stays clean; Gun: above 0.55 m; Muzzle: no vertices, the barrel's mouth). The pack has a one-frame Idle clip and a `turret` block naming the bones. actors.js (FAMILY.turret, turretPose): the base keeps the facing it was placed with, the upper part turns with the figure's facing, a shot slides the gun back 9 cm (model units) and returns, and dead the gun droops 0.38 rad. Shots start at the Muzzle bone (the family's hand) since the look has no gun. The feed hoses from base to head turn with the head, so at large turns they hang off the base. 1.0 m tall in the pack; scale 1.1 is about 1.1 m tall and 1.1 m across."
+}

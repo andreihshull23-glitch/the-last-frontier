@@ -1,0 +1,50 @@
+{
+  "id": "eli",
+  "kind": "humanoid-robot",
+  "source": "rigged",
+  "mesh": "Tripo rigged FBX tripo_convert_1e5a0e57-aa90-4ad2-989a-2c13279d69e1 (Mixamo skeleton, 65 bones) with its .fbm texture folder; kept outside the repo (scratchpad cast/eli/x/)",
+  "texture": "<.fbm>/*_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": "plates",
+  "targetHeight": 1.8,
+  "autoLevel": {
+    "median": 0.25,
+    "p90": 0.55,
+    "maxGamma": 1.15
+  },
+  "weld": true,
+  "capHoles": true,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "clipsFrom": "man",
+  "commands": [
+    "<venv>/bin/python -I tools/rook/from_rig.py <tripo_convert_1e5a0e57-aa90-4ad2-989a-2c13279d69e1.fbx> <rig.json> 1.812",
+    "python3 -I tools/rook/build.py <rig.json> - assets/people-eli.json tools/rook assets/people-man.json 1.8 <basecolor.png> --config tools/rig/models/eli.json",
+    "<venv>/bin/python -I tools/blender/bake-ao.py assets/people-eli.json 0.45 16"
+  ],
+  "assign": [
+    {
+      "bone": "LowerArm.R",
+      "min": [
+        -2,
+        0.9,
+        -1
+      ],
+      "max": [
+        -0.3,
+        1.12,
+        1
+      ]
+    }
+  ],
+  "look": {
+    "keeper_telegraph": {
+      "scale": 1.0,
+      "stride": 0.9,
+      "legIK": true
+    }
+  },
+  "notes": "Unit E-7, Eli, the feed terminal clerk. The terminal strapped to the right forearm came loose as a piece (pieces gave it to the hips); assign keeps it on LowerArm.R. stride 0.9: the raw clips float the feet ~5 cm."
+}
