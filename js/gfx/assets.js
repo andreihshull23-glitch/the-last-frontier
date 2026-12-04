@@ -104,7 +104,7 @@ export function createAssets() {
   async function load(base = 'assets/', onProgress = () => {}) {
     texBase = base;
     let done = 0;
-    const families = ['man', 'woman', 'robot', 'cyber', 'alien', 'rook', 'tin', 'wsoldier', 'wheavy', 'amos', 'quill', 'nell', 'june', 'tess', 'doc', 'hattie', 'opal', 'ashby', 'engraver', 'winslow', 'ganger', 'gunhand', 'breacher', 'saint', 'walker', 'husk', 'voss', 'sentry', 'enforcer', 'crusher', 'wardenboss', 'eli', 'turret'];
+    const families = ['man', 'woman', 'robot', 'cyber', 'alien', 'rook', 'tin', 'wsoldier', 'wheavy', 'amos', 'quill', 'nell', 'june', 'tess', 'doc', 'hattie', 'opal', 'ashby', 'engraver', 'winslow', 'ganger', 'gunhand', 'breacher', 'saint', 'walker', 'husk', 'voss', 'sentry', 'enforcer', 'crusher', 'wardenboss', 'eli', 'turret', 'scoutdog', 'overseer'];
     // Packs that are baked but that no level uses yet are not downloaded.
     const NOT_YET = ['chr', 'spacemod'];
     // 'ph': photo-scanned props drawn in place of kit pieces and as clutter (tools/bake-props.py, js/gfx/props.js)

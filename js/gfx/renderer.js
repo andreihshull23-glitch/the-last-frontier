@@ -1463,6 +1463,9 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         actors.update(a, far ? dt * 4 : dt, {
           speed: Math.hypot(e.vx, e.vy) * U, armed: hot || e.atk.phase === 'windup',
           reach: def.ai === 'swarm' || def.ai === 'charger', sit: e.state === 'dormant',
+          // for the hand-animated machines (actors.js creaturePose): what it is doing, what it is looking at, boss parts down
+          state: e.state, windup: e.atk.phase === 'windup' ? e.atk.w || 'shot' : null, aimX: p.x * U, aimZ: p.y * U,
+          parts: s.bossSys && s.bossSys.id === e.id ? s.bossSys.down || 0 : 0,
         });
       }
     }
@@ -1471,7 +1474,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     // the fallen lie where they fell for a while, then sink away
     W.corpses = W.corpses.filter((c) => {
       c.t += dt;
-      if (c.t < 1.2) actors.update(c.a, dt, {});
+      if (c.t < (c.a.deathDur || 1.2)) actors.update(c.a, dt, {});   // a machine's fall can run longer (deathDur)
       // a dead machine keeps shorting out for a few seconds
       if (c.a.sparkT > 0 && c.t < c.a.sparkT && Math.random() < dt * 6) { const p = c.a.root.position; machineSparks(p.x + (Math.random() - 0.5) * 0.6, 0.3 + Math.random() * 0.6, p.z + (Math.random() - 0.5) * 0.6, Math.random() * TAU, 5); }
       if (c.t > 11) c.a.root.position.y -= dt * 0.35;

@@ -58,6 +58,15 @@
   else if (which === 'tinposes') { const lk = LOOKS[q.get('look') || 'deputy']; list = ['idle', 'aim', 'walk', 'run', 'shoot', 'melee', 'hit', 'dead'].map((pose) => [pose, lk, { pose }]); }
   // set=turret: the turret's base stays as placed while its upper part turns (o.yaw: radians after placing), then shot and dead
   else if (which === 'turret') list = [0, 0.8, 1.6, -0.8, -1.6, 3.1].map((yaw) => ['yaw ' + yaw, LOOKS.turret, { pose: 'aim', yaw }]).concat([['shoot', LOOKS.turret, { pose: 'shoot' }], ['dead', LOOKS.turret, { pose: 'dead' }]]);
+  // set=creature&look=scout|overseer: a machine on its own rig moved by hand (creaturePose), each pose at a few times
+  // (o.t: seconds run before the shot); `rook=1` adds Rook for scale
+  else if (which === 'creature') {
+    const lk = LOOKS[q.get('look') || 'scout'];
+    const P = (q.get('poses') || 'idle,walk,walk,run,run,run,aim,shoot,hit,flare,flare,windup,charge,stagger,dead,dead,dead').split(',');
+    const T = { hit: [0.12], walk: [0.25, 0.55], run: [0.2, 0.33, 0.47], flare: [0.6, 1.2], dead: [0.35, 0.9, 2.6] }, seen = {};
+    list = P.map((pose, n) => { const i = seen[pose] = (seen[pose] ?? -1) + 1; const ts = q.get('ts') ? q.get('ts').split(',').map(Number) : null; const t = ts ? ts[n % ts.length] : T[pose]?.[i] ?? 0.4; return [pose + ' ' + t, lk, { pose, t }]; });
+    if (q.get('rook')) list.unshift(['Rook', drifterLook(0, []), { player: true, gun: 'qg/Revolver_1', pose: 'idle' }]);
+  }
   else if (which === 'robots') list = ['guard','scout','foreman'].map((k) => [k, { ...LOOKS[k], gun: null, scale: 1 }, {}]);
   else if (which === 'hollow') list = ['walker', 'husk', 'mite', 'seer', 'gazer'].map((k) => [k, LOOKS[k], {}]);
   else if (which === 'enemies') list = ['bandit', 'gunman', 'dynamiter', 'brute', 'bounty', 'walker', 'husk', 'trooper', 'guard', 'scout', 'enforcer', 'crusher', 'overseer', 'turret', 'foreman', 'warden', 'deputy'].map((k) => [k, LOOKS[k], {}]);
@@ -77,9 +86,16 @@
     if (mode === 'dead') a.dead = true;
     if (mode === 'melee') a.meleeT = 0.2;
     if (mode === 'shoot') a.shootT = 0;
-    if (mode === 'hit') a.oneShot = 'hit';
+    if (mode === 'hit') { a.oneShot = 'hit'; a.flash = 1; }
     if (q.get('unarmed') && a.gun) a.gun.visible = false;
-    for (let k = 0; k < 30; k++) actors.update(a, t / 30, { speed: mode === 'walk' ? 3 : mode === 'run' ? 6.5 : 0, armed: mode !== 'idle' && mode !== 'walk' && mode !== 'run', sit: mode === 'sit' });
+    const tt = o.t ?? t, sp = +(q.get('speed') || 0);
+    const st = { speed: mode === 'walk' ? (sp || 1.6) : mode === 'run' ? (sp || 5) : 0, armed: mode !== 'idle' && mode !== 'walk' && mode !== 'run' && mode !== 'dead', sit: mode === 'sit',
+      state: mode === 'flare' ? 'flare' : 'engage', windup: mode === 'windup' ? 'shot' : mode === 'charge' ? 'charge' : null, aimX: x, aimZ: z + 5, parts: 0 };
+    for (let k = 0; k < 30; k++) {
+      if (mode === 'stagger' && k === 3) st.parts = 1;
+      if (mode === 'shoot' && k === 30 - Math.round(30 * Math.min(1, 0.08 / tt))) a.shootT = 0;
+      actors.update(a, tt / 30, st);
+    }
     (window.DBG = window.DBG || []).push([name, a.twoHands, a.ikDebug]);
     tags.push({ name, x, z });
   });
