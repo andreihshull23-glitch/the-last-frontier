@@ -800,13 +800,13 @@ export const SHOPS = {
   outfitter: { name: 'Rig Shop', keeper: 'Opal Lark', verb: 'Plug-ins and kit', sign: 'RIGS' },
   clinic: { name: 'Clinic', keeper: 'Doc Merritt', verb: 'See the doctor', sign: 'CLINIC' },
   telegraph: { name: 'Feed Terminal', keeper: 'Unit E-7, "Eli"', verb: 'Read the feed', sign: 'FEED' },
-  hall: { name: 'Customs Hall', keeper: 'Marshal Ada Quill', verb: 'Talk to the marshal', sign: 'UNLISTED' },
+  hall: { name: 'Customs Hall', keeper: 'Marshal Silas Quill', verb: 'Talk to the marshal', sign: 'UNLISTED' },
   stable: { name: 'Freight Lift', keeper: 'Amos Keel', verb: 'Take the lift', sign: 'LIFT' },
   // the deck's sections that open later (SECTIONS): spots inside the stalls above, no keeper of their own
   trade: { name: 'Trading Post', keeper: 'Hattie Pruitt', verb: 'Trade contraband', sign: 'TRADING POST' },
   workshop: { name: 'Workshop', keeper: 'Tess Shaw', verb: 'Use the workshop', sign: 'WORKSHOP' },
   archive: { name: 'Archive', keeper: 'Unit E-7, "Eli"', verb: 'Open the archive', sign: 'ARCHIVE' },
-  network: { name: 'Resistance Network', keeper: 'Marshal Ada Quill', verb: 'Check the Network', sign: 'NETWORK' },
+  network: { name: 'Resistance Network', keeper: 'Marshal Silas Quill', verb: 'Check the Network', sign: 'NETWORK' },
 };
 
 /** What people on the deck say. Keyed by role, then by how many chapters are done (last entry repeats). */
@@ -823,7 +823,7 @@ export const TALK = {
     'You did what compliance never could. The deck will remember it, for about a week. There is always more work on the board.',
   ],
   rider: [
-    'Meridian pays in scrip that only its own machines accept. Remember that when you carry their case. Talk to the marshal, she is the one hiring.',
+    'Meridian pays in scrip that only its own machines accept. Remember that when you carry their case. Talk to the marshal, he is the one hiring.',
     'One of ours carried a floor plan out of the lab levels and never arrived. Dry Fork maglev stop. Bring back his satchel, and mind the machines.',
     'The plan is good. Two districts over, behind a fence that is not on any map. Go in, find their ledger, and let us see what they are hiding.',
     'So now you know what is under us. The marshal has an idea about those relay masts. It is a good one, which worries me.',
@@ -845,7 +845,7 @@ export const TALK = {
     'Head office has written off the sublevels. I have not had a reply in three days. Is the bar still open?',
   ],
   barkeep: [
-    'First one is free for anybody the marshal hires. She is outside the customs hall. Jobs are on the board by the door. The Descent is on there too, for people who are tired of living.',
+    'First one is free for anybody the marshal hires. He is outside the customs hall. Jobs are on the board by the door. The Descent is on there too, for people who are tired of living.',
     'People are talking about you. Mostly good. Nell in the corner has been asking after you, which is either work or trouble.',
     'Heard the Unlisted have their eye on something a couple of districts over.',
     'Something under the tower. I have poured drinks for thirty years and that is the first thing that made me want one.',
@@ -929,7 +929,7 @@ export const ASK = {
   rider: [
     { q: 'How did you end up Unlisted?', a: 'I asked a Meridian auditor why my mother\'s pension went to a shell account. The registry deleted me before lunch. Efficient people.' },
     { q: 'What do you actually do?', a: 'I move things from where they are not wanted to where they are paid for. Sometimes that thing is a person. Usually it is you.' },
-    { q: 'Who buys what I bring up?', section: 'trade', a: 'Hattie fences it and Ada pretends not to know. Give the good pieces to us instead. We read them. We do not sell them.' },
+    { q: 'Who buys what I bring up?', section: 'trade', a: 'Hattie fences it and Silas pretends not to know. Give the good pieces to us instead. We read them. We do not sell them.' },
     { q: 'What is this thing from the Hollow?', seen: 'artifact', a: 'Do not put it near the bar. June says the bottles hum back. Whatever it is, it was never made, and it is not finished growing.' },
     { q: 'The courier who died?', from: 1, a: [
       'Teo. Nineteen. Ran faster than anyone I had. The machines were faster.',
@@ -1016,7 +1016,7 @@ export const LOGS = [
   { title: 'Unlisted broadcast, unaired', text: 'If you are hearing this, the relays are down and the machines cannot hear you either. Talk to each other. Write down your names. Somebody has to remember them.' },
   { title: 'Husk interview, partial', text: 'Q: What is your name? A: Shift begins at six. Q: Do you remember the deck? A: Shift begins at six. Q: Do you know where you are? A: Below. It is warm below. Shift begins.' },
   { title: 'WARDEN, quarterly summary', text: 'Output: 104% of target. Headcount: 61% of target, trending down. Customer satisfaction: no customers responded. Recommendation: continue.' },
-  { title: 'Unsigned note, Mercy Deck', text: 'Rook came back again. Third time this month. The clinic says the plug-ins are holding. I say nobody comes back that often for the money. Ask what she is looking for. (Unsent.)' },
+  { title: 'Unsigned note, Mercy Deck', text: 'Rook came back again. Third time this month. The clinic says the plug-ins are holding. I say nobody comes back that often for the money. Ask what he is looking for. (Unsent.)' },
 ];
 
 /**
@@ -1156,7 +1156,7 @@ export const INVESTIGATIONS = {
   hum: { needs: 'artifact', title: 'What the Hollow hums', payoff: { relic: 'core_shard' }, reward: 'A core shard relic on your next trip down.',
     text: 'Played back slowly, the hum is a pattern: the same one the cores use to talk to the machines. Tess has tuned a sliver of the artifact to it. Machines will feel it on your next trip down.' },
   names: { needs: 'manifest', title: 'Names on the manifest', payoff: { log: true, intel: 1 }, reward: 'An intake record, and intel for the Unlisted.',
-    text: 'Three hundred and twelve names, sorted by headcount saving. Ada read every one out loud in the customs hall. It took most of the night. Nobody left.' },
+    text: 'Three hundred and twelve names, sorted by headcount saving. Silas read every one out loud in the customs hall. It took most of the night. Nobody left.' },
   black_ledger: { needs: 'ledger_chip', title: 'Where the money went', payoff: { cash: 150 }, reward: '¢150, once.',
     text: 'A division head upstairs was skimming the intake budget into a dormant account. The account is not dormant any more. Eli calls it a refund.' },
   prototype: { needs: 'cell', title: 'The unfinished cell', payoff: { mod: 'arc_rattler' }, reward: 'Workshop mod: arc coil for the Rattler.',

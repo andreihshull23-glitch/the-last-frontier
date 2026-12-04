@@ -213,7 +213,7 @@ export function generateTown(spec = {}) {
     prop('station/computer-system', ...F.T(1.0, 3.2), { s: 0.6, r: F.r + Math.PI / 2 });
     table(...F.T(F.W / 2 + 1.0, 2.4), NEON.cyan);
     const [mx2, mz2] = F.T(2.2, -1.4);
-    L.npcs.push({ role: 'marshal', name: 'Marshal Ada Quill', x: P(mx2), y: P(mz2), a: F.face, look: 'marshal', fixed: true });
+    L.npcs.push({ role: 'marshal', name: 'Marshal Silas Quill', x: P(mx2), y: P(mz2), a: F.face, look: 'marshal', fixed: true });
   }
   // The gun counter
   {

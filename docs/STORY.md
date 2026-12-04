@@ -34,8 +34,8 @@ A sealed tower feeds its own people to something under the foundations. One frei
 
 ## People on Mercy Deck
 
-- **Marshal Ada Quill** runs the Unlisted cell out of the old customs hall. Former Meridian compliance officer. Gives most story jobs.
-- **Nell Dunmore**, courier and fixer, drinks at the Low Tide. Gives the jobs Ada would rather not know about.
+- **Marshal Silas Quill** runs the Unlisted cell out of the old customs hall. Former Meridian compliance officer. Gives most story jobs.
+- **Nell Dunmore**, courier and fixer, drinks at the Low Tide. Gives the jobs Silas would rather not know about.
 - **June Rourke** owns the Low Tide bar and the job board beside its door.
 - **Tess Shaw**, gun dealer. Builds anything she has seen once.
 - **Doc Merritt**, clinic. Offers loyalty points and means it.
@@ -48,7 +48,7 @@ A sealed tower feeds its own people to something under the foundations. One frei
 
 ## The plot, in eight chapters
 
-1. **The Missing Shipment.** The Rust Saints hijacked a Meridian freight crate. Ada wants it back before the machines come looking. Inside is not cargo: a warm, ticking **core**, tagged for somewhere called Site 9.
+1. **The Missing Shipment.** The Rust Saints hijacked a Meridian freight crate. Silas wants it back before the machines come looking. Inside is not cargo: a warm, ticking **core**, tagged for somewhere called Site 9.
 2. **The Courier's Road.** An Unlisted courier carrying a floor plan of Site 9 was cut down at the old maglev stop. Recover the satchel. First contact with the machines.
 3. **Fences in the Dark.** Site 9 is a lab level on no floor plan. Steal its ledger. It says what the cores are: pieces of the Hollow, installed in machines to make them obey. You choose who reads it: the Unlisted, or Meridian's liaison, who pays.
 4. **Cut the Strings.** The machines take orders through signal relays. Overload three and a whole district goes deaf. The gun dealer strips the wreckage and can now build energy weapons.

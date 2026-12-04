@@ -562,7 +562,7 @@ export function createUI(root, panelEl, api) {
       const camp = c();
       const done = CHAPTERS.slice(0, camp.chapter);
       const now = R.currentChapter(camp);
-      const who = (g) => (g === 'rider' ? 'Nell Dunmore, the courier outside the Low Tide' : 'Marshal Ada Quill, outside the customs hall');
+      const who = (g) => (g === 'rider' ? 'Nell Dunmore, the courier outside the Low Tide' : 'Marshal Silas Quill, outside the customs hall');
       const next = camp.pendingChoice
         ? '<div class="decision"><h3>Now: decide who reads the ledger</h3><p>Talk to the marshal outside the customs hall.</p></div>'
         : now
