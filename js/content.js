@@ -1463,3 +1463,97 @@ export const SHORTCUT_RULES = {
   // the Run Archive's and the journal's line
   opened: (name) => `Opened ${name}. It stays open.`,
 };
+
+// ---- Mercy Deck grows (deck areas) ------------------------------------------------------------
+/**
+ * The deck's areas. The market and the lift hall are there from the start; the rest open as the story
+ * moves, worked out from fields the campaign already has (`deckAreas` in rules.js), so a save needs
+ * nothing new. `opens`: every key must hold; `any` is a list of such conditions, one of which must hold.
+ * Keys: chapter (chapters finished), depth (strata opened, `c.depth`), section (an open SECTIONS id),
+ * intel, runs (trips in the Run Archive), deaths, invest (an investment made).
+ * `arrive`: the line shown the first time Rook walks the deck with it open. `hint`: what the shutter
+ * says while it is shut. `people`: who lives there (where they stand is `town.js`'s ROOMS).
+ * `spots`: shop spots that move into it once it is open.
+ */
+export const DECK_AREAS = {
+  market: { name: 'The market', opens: null, arrive: '',
+    holds: 'The stalls: supply, guns, the rig shop, the feed, the customs hall, the Low Tide\'s front bar.' },
+  lift: { name: 'The lift hall', opens: null, arrive: '', holds: 'Amos Keel, the freight lift, the QuikCred kiosk.' },
+  lowtide: { name: 'The Low Tide', sign: 'BACK BAR', opens: { chapter: 1 },
+    arrive: 'June has opened the Low Tide\'s back bar to you. Regulars only, which apparently now means you.',
+    hint: 'The Low Tide\'s back bar. June keeps it for regulars: finish a chapter.',
+    people: [{ role: 'townsfolk', name: 'A regular', look: 'towns6' }, { role: 'townsfolk', name: 'A regular', look: 'towns7' }, { role: 'drinker', name: 'Mags Holloway', look: 'towns5' }] },
+  clinic: { name: 'Doc Merritt\'s back room', sign: 'RECOVERY', opens: { any: [{ deaths: 1 }, { invest: 'clinic' }] },
+    arrive: 'Doc Merritt has cleared a bed for you in the back room. She says it is not personal.',
+    hint: 'Doc Merritt\'s recovery room. Patients only, and you have not been carried in yet.',
+    people: [{ role: 'townsfolk', name: 'A patient', look: 'towns2' }] },
+  wall: { name: 'The Wall', sign: 'THE WALL', opens: { runs: 1 },
+    arrive: 'The engraver has opened the Wall\'s corner. There is a plate for your first trip.',
+    hint: 'The Wall. The engraver opens it once you have a trip to put on it.',
+    people: [{ role: 'undertaker', name: 'The engraver', look: 'undertaker' }] },
+  backroom: { name: 'The back room', sign: 'NETWORK', opens: { section: 'network' }, spots: ['network'],
+    arrive: 'Silas has let you into the customs hall\'s back room. The Network runs from there now.',
+    hint: 'The customs hall\'s back room. Silas opens it when the Network has enough intel from you.',
+    people: [{ role: 'signals', name: 'Ruth Calder', look: 'towns3' }] },
+  gantry: { name: 'The outer gantry', sign: 'GANTRY', opens: { depth: 2 },
+    arrive: 'Amos has unbolted the hatch to the outer gantry. The whole city is out there, still lit.',
+    hint: 'A hatch to the outer gantry. Amos keeps it bolted until the lift goes as deep as Site 9.',
+    people: [{ role: 'townsfolk', name: 'Someone at the rail', look: 'townsman' }, { role: 'lookout', name: 'Nico Brand', look: 'towns2' }] },
+};
+
+/** What the people who live in the new areas say (as TALK: by chapters finished, the last repeats). */
+export const DECK_TALK = {
+  drinker: [
+    'June\'s back bar. Nobody gets in here without a job behind them. Sit down before somebody sees you standing.',
+    'Every booth in here has a story carved under the table. Most of them are lies. The good ones are about the lift.',
+    'The Saints used to drink here before they stopped paying. June still keeps their tab. She says it is evidence.',
+    'You came back up again. Mags is buying. Mags is me.',
+  ],
+  signals: [
+    'Ruth Calder, signals. I listen to WARDEN talk to itself. It is mostly invoices.',
+    'Every scrap you bring up goes through this desk. The machines are worse at keeping secrets than they think.',
+    'The relays you burned are still screaming on the band. It is the nicest thing I have heard in years.',
+    'Something under the foundations is answering WARDEN\'s calls with silence now. I did not know silence could sound smug.',
+  ],
+  lookout: [
+    'Nico. I watch the traffic for Amos. Anything that flies the wrong way, he hears about it first.',
+    'See the dark band down there? Site 9. On no map, and lit all night. You are going there, are you not.',
+    'Meridian cars have stopped coming down below level 40. Either they are scared, or they have stopped caring.',
+  ],
+};
+
+/** Questions that only come up once the deck has grown (`area`: that area is open). Listed after ASK's in the talk panel. */
+export const DECK_ASK = {
+  marshal: [
+    { q: 'Why keep the back room shut so long?', area: 'backroom', a: 'Because a room with a radio in it is a room WARDEN wants. I open doors when they are worth losing.' },
+  ],
+  rider: [
+    { q: 'Seen the gantry?', area: 'gantry', a: 'I go out there when I need to remember the tower has an outside. Then I come back in and remember why we stay.' },
+    { q: 'Why do you drink out front?', area: 'lowtide', a: 'June would let me in the back. I like to be seen out here. Couriers who drink in back rooms stop getting work.' },
+  ],
+  undertaker: [
+    { q: 'Why give the Wall its own corner?', area: 'wall', a: 'People cried in front of the gun counter. Tess said it was bad for sales. She was right, and it was bad for the crying.' },
+  ],
+  townsfolk: [
+    { q: 'Is the deck getting bigger?', area: 'lowtide', a: [
+      'June knocked through into the old cold store. Now there are booths. Next thing you know we will have chairs that match.',
+      'Every time you come back up, somebody opens another door. My aunt says the deck is breathing out.',
+    ] },
+    { q: 'What is out on the gantry?', area: 'gantry', a: 'The rest of the city. Lit up, flying about, pretending we are not here. It is lovely if you do not think about it.' },
+    { q: 'Been in the clinic\'s back room?', area: 'clinic', a: 'Doc stitched me up there after the vents went. She hums while she works. Nobody knows the song.' },
+  ],
+  drinker: [
+    { q: 'What is this room?', a: 'It was the cold store when this was a freight concourse. June knocked the wall through and kept the cold. Good for beer, bad for the knees.' },
+    { q: 'Who is June, really?', a: 'She poured for Meridian\'s executives before the Handover. Then she poured for us. She says the tips are worse and the company is better.' },
+    { q: 'Heard anything about the gantry?', area: 'gantry', a: 'Amos opened it. People go out there to smoke and come back quiet. Something about seeing how far down it all goes.' },
+  ],
+  signals: [
+    { q: 'What do you listen for?', a: 'Patterns. WARDEN repeats itself before it sends a sweep. It also repeats itself when it is bored. I am learning the difference.' },
+    { q: 'Is it safe to have a radio here?', a: 'No. That is why the walls are lined with old freight manifests. Paper is the one thing WARDEN cannot read through.' },
+    { q: 'What does the Network do for me?', a: 'Safehouses on the way down, floor plans, drops at the lift. Bring us more and the list gets longer.' },
+  ],
+  lookout: [
+    { q: 'What can you see from here?', a: 'Four hundred floors of other people\'s windows. Traffic lanes. The upper city, which never looks down. And you, now.' },
+    { q: 'Does Meridian fly past?', a: 'Every hour. They never look in. A deck that is on no floor plan is very hard to notice from a car.' },
+  ],
+};

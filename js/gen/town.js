@@ -1,7 +1,7 @@
 // Mercy Deck: the walkable hub between runs. Level 12 of the Spire, a sealed concourse of open-fronted
 // stalls under neon. The layout is fixed; what stands in it depends on the campaign (investments,
 // names on the Wall, how well the deck is doing).
-import { PX, MACRO, ROCK, GROUND, SHOPS } from '../content.js';
+import { PX, MACRO, ROCK, GROUND, SHOPS, DECK_AREAS } from '../content.js';
 import { makeRng } from '../rng.js';
 import { createLevel, place, box, cyl, paint, setTile, WALL } from '../level.js';
 
@@ -30,11 +30,100 @@ const ROW_N = 6, ROW_S = 7;     // the concourse is macro rows 6 and 7
 const EAST = 17;                // the range (north) and the Wall (south) are macro columns 17 to 19
 const BAY_D = 2;                // a stall is two cells deep
 
+// ---- the deck's areas (DECK_AREAS in content.js says when each opens; `spec.areas` lists the open ones) ----
+// A room is a rectangle of macro cells off the market: `cells` [x0, y0, x1, y1]. `side` is the edge it shares
+// with the deck ('s': the room is north of the deck, 'n': south, 'e': west), `door` the doorway's middle
+// along that edge (metres) and `dw` its width; `span` limits the partition to the part of the edge that is
+// open on the deck side. `seats` are where DECK_AREAS' people stand ([dx, dz, facing], from the room's
+// north-west corner), `spot` where a moved shop spot goes, `start` where Rook wakes up (the clinic), and
+// `dress` the furniture: entries read by `furnish`, so the props can be swapped by data.
+const C = { pink: '#ff3fa4', cyan: '#3fe0ff', amber: '#ffb43f', green: '#5dff9a', violet: '#a070ff', white: '#dfe8ff', warm: '#ffd8a8' };
+export const ROOMS = {
+  lowtide: {
+    cells: [3, 2, 6, 3], side: 's', door: 17.1, dw: 1.8, col: C.pink, roof: true,
+    seats: [[3.6, 3.1, -Math.PI / 2], [5.6, 5.9, Math.PI], [9.4, 5.6, 0]],
+    dress: [
+      ['booth', 3.0, 0, C.pink], ['booth', 7.5, 0, C.amber], ['booth', 12.0, 0, C.pink],
+      ['box', 11.5, 5.6, 2.6, 0.8, 1.4, '#1d4a36', { c2: '#14151f', solid: true }],          // the pool table
+      ['neon', 11.5, 0.8, 5.6, 2.7, 0.04, 1.5, C.cyan],
+      ['lamp', 11.5, 5.6, C.warm, 2.6], ['lamp', 3.0, 1.25, C.amber, 2.7], ['lamp', 7.5, 1.25, C.amber, 2.7], ['lamp', 12.0, 1.25, C.amber, 2.7],
+      ['box', 0.45, 5.2, 0.7, 1.6, 0.9, '#2a1d30', { c2: '#14151f', solid: true }],          // the jukebox
+      ['neon', 0.82, 0.7, 5.2, 0.04, 0.8, 0.7, C.violet], ['neon', 0.82, 1.45, 5.2, 0.04, 0.06, 0.8, C.amber],
+      ['light', 1.4, 1.2, 5.2, C.violet, 5, 'neon'],
+      ['stool', 4.6, 5.6, C.pink],
+      ['prop', 'scifi/prop-barrel-large', 15.2, 7.2, {}], ['prop', 'scifi/prop-crate3', 15.1, 6.0, { y: 0.5, r: 0.3 }],
+      ['sign', 'LOW TIDE', 15.94, 2.7, 3.2, 3.0, 0.7, -1, 0, C.pink], ['neon', 15.9, 2.25, 3.2, 0.05, 0.05, 3.2, C.pink],
+      ['sign', 'NO TABS FOR THE DEAD', 0.06, 2.6, 2.4, 2.6, 0.42, 1, 0, C.amber],
+      ['haze', 8, 3, 9, 0.5], ['haze', 11.5, 5.6, 3, 0.4],
+    ],
+  },
+  clinic: {
+    cells: [10, 10, 11, 11], side: 'n', door: 44.4, dw: 1.8, col: C.green, roof: true,
+    seats: [[1.6, 3.4, Math.PI / 2]], start: [4.0, 3.4, -Math.PI / 2],
+    dress: [
+      ['prop', 'station/bed-single', 1.4, 6.0, { s: 0.64, r: Math.PI, t: 'clinic' }], ['prop', 'station/bed-single', 4.0, 6.0, { s: 0.64, r: Math.PI, t: 'clinic' }],
+      ['prop', 'station/bed-single', 6.6, 6.0, { s: 0.64, r: Math.PI, t: 'clinic' }],
+      ['box', 2.7, 6.2, 0.04, 1.9, 2.4, '#cfd8d0', { y: 0.35 }], ['box', 5.3, 6.2, 0.04, 1.9, 2.4, '#cfd8d0', { y: 0.35 }],     // curtains
+      ['box', 4.0, 5.0, 7.8, 0.04, 0.04, '#8a90a8', { y: 2.3 }],
+      ['drip', 2.4, 4.6], ['drip', 5.6, 4.6],
+      ['rack', 7.6, 2.4, 3.0, ['#e8e6de', '#b5483a', '#e8e6de', '#3f7f9a'], false],
+      ['box', 0.5, 1.2, 0.7, 0.9, 1.0, '#c8cede', { c2: '#8a90a8', solid: true }],            // the sink
+      ['neon', 4.0, 2.6, 7.88, 1.0, 0.3, 0.05, C.green], ['neon', 4.0, 2.25, 7.88, 0.3, 1.0, 0.05, C.green],
+      ['panel', 4.0, 3.0, '#e8fff0'], ['light', 4.0, 2.4, 7.0, C.green, 5, 'neon'],
+      ['haze', 4, 4, 5, 0.25],
+    ],
+  },
+  wall: {
+    cells: [17, 8, 19, 10], side: 'n', door: 74, dw: 3.0, col: C.white, roof: false,
+    seats: [[9.4, 2.0, Math.PI / 2]],
+    dress: [
+      ['box', 6.0, 6.5, 2.4, 0.42, 0.6, '#2a2d40', { c2: '#1a1c2a', solid: true }],
+      ['neon', 6.0, 0.05, 6.5, 2.5, 0.04, 0.7, C.violet],
+      ['flowers', 6.0, 11.1, 9.6],
+      ['haze', 6, 8, 7, 0.35],
+    ],
+  },
+  backroom: {
+    cells: [11, 2, 13, 3], side: 's', door: 49.6, dw: 1.8, col: C.green, roof: true,
+    seats: [[2.2, 2.4, -Math.PI / 2]], spot: [6.0, 5.6],
+    dress: [
+      ['box', 6.0, 3.4, 4.2, 0.8, 1.6, '#2a2d40', { c2: '#1a1c2a', solid: true }],            // the planning table
+      ['neon', 6.0, 0.81, 3.4, 3.6, 0.02, 1.2, C.green], ['light', 6.0, 1.6, 3.4, C.green, 6, 'neon'],
+      ['prop', 'station/chair', 4.4, 2.0, { s: 0.6 }], ['prop', 'station/chair', 7.6, 2.0, { s: 0.6 }],
+      ['prop', 'cyber/computer-large', 1.1, 0.8, { s: 0.7 }], ['prop', 'station/computer-system', 3.2, 0.7, { s: 0.6 }],
+      ['prop', 'cyber/antenna-1', 1.1, 0.6, { y: 2.2, solid: false }],
+      ['prop', 'station/bed-single', 10.6, 2.0, { s: 0.6 }], ['prop', 'scifi/prop-crate3', 11.0, 6.6, { y: 0.5, r: 0.4 }],
+      ['prop', 'scifi/prop-crate4', 10.6, 5.4, { y: 0.6 }],
+      ['pinboard', 0.06, 4.4],
+      ['sign', 'NOBODY IS LISTED HERE EITHER', 6.0, 2.9, 0.06, 4.4, 0.5, 0, 1, C.green],
+      ['lamp', 6.0, 3.4, C.warm, 2.6], ['lamp', 2.2, 1.5, C.warm, 2.8],
+      ['haze', 6, 4, 6, 0.4],
+    ],
+  },
+  gantry: {
+    cells: [0, 4, 0, 9], side: 'e', door: 34.3, dw: 1.8, span: [20, 36], col: C.cyan, roof: false, outlook: true,
+    seats: [[1.0, 9.0, Math.PI], [1.0, 15.0, Math.PI]],
+    dress: [
+      ['rail'],
+      ['box', 3.45, 6.0, 0.6, 0.42, 2.2, '#2a2d40', { c2: '#1a1c2a', solid: true }], ['neon', 3.45, 0.05, 6.0, 0.7, 0.04, 2.3, C.cyan],
+      ['box', 3.4, 1.0, 0.8, 2.0, 0.9, '#2c2440', { c2: '#14151f', solid: true }],             // a vending machine
+      ['neon', 2.98, 1.2, 1.0, 0.04, 1.2, 0.7, C.pink], ['light', 2.6, 1.4, 1.0, C.pink, 4, 'neon'],
+      ['prop', 'cyber/ac', 3.7, 12.0, { y: 2.6, r: -Math.PI / 2, solid: false }], ['prop', 'cyber/ac-stacked', 3.7, 20.5, { r: -Math.PI / 2 }],
+      ['prop', 'scifi/prop-crate4', 3.2, 22.8, { y: 0.6 }],
+      ['streetlamp', 3.7, 3.0], ['streetlamp', 3.7, 11.0], ['streetlamp', 3.7, 19.5],
+      ['sign', 'OUTER GANTRY // HOLD THE RAIL', 3.6, 2.9, 9.0, 3.6, 0.5, -1, 0, C.cyan],
+      ['haze', 2, 12, 12, 0.3],
+    ],
+  },
+};
+
 export function generateTown(spec = {}) {
   const rng = makeRng((spec.seed ?? 20251) | 0);
   const invest = spec.investments || [];
   const prosperity = spec.prosperity ?? 0;
-  const L = createLevel('town', 'deck', EAST + 4, 12);
+  const L = createLevel('town', 'deck', EAST + 4, 13);
+  const areas = new Set(spec.areas || ['market', 'lift']);
+  const has = (id) => areas.has(id);
   L.name = 'Mercy Deck';
   L.neon = true;
   L.ambient = { sky: '#7078c0', ground: '#3c2c50', hemi: 0.66, sun: '#8fa0ff', sunI: 0.2, fog: '#0b0a16', near: 24, far: 96 };
@@ -47,7 +136,7 @@ export function generateTown(spec = {}) {
   open(1, ROW_N - 1, 2, ROW_S + 1);                            // the lift lobby at its west end
   for (const b of BAYS) b.side === 'n' ? open(b.x0, ROW_N - BAY_D, b.x0 + b.w - 1, ROW_N - 1) : open(b.x0, ROW_S + 1, b.x0 + b.w - 1, ROW_S + BAY_D);
   open(EAST, 1, EAST + 2, ROW_N - 1);                          // the range
-  open(EAST, ROW_S + 1, EAST + 2, ROW_S + 3);                  // the Wall
+  for (const [id, R] of Object.entries(ROOMS)) if (has(id)) open(...R.cells);   // the areas that are open
 
   // ---- walls: kit panels on a dark plate, a line of light along the top -----------
   for (let my = 0; my < mh; my++) for (let mx = 0; mx < mw; mx++) {
@@ -90,7 +179,7 @@ export function generateTown(spec = {}) {
   }
   paint(L, 8, ROW_N * MACRO + 4, 19, (ROW_S + 1) * MACRO - 5, GROUND.field);
 
-  const light = (x, y, z, col, r = 9, kind = 'neon') => L.lights.push({ x, y, z, c: rgb(col), r, kind });
+  const light = (x, y, z, col, r = 9, kind = 'neon', extra) => L.lights.push({ x, y, z, c: rgb(col), r, kind, ...extra });
   const glow = (x, y, z, sx, sy, sz, col, o = {}) => { const p = box(L, x, y, z, sx, sy, sz, col, o); p.glow = true; return p; };
   const sign = (text, x, y, z, w, h, nx, nz, col) => L.signs.push({ text, x, y, z, w, h, nx, nz, bg: '#0a0b14', fg: col, glow: true });
   const prop = (m, x, z, o = {}) => place(L, m, x, z, { t: m.startsWith('cyber/') ? 'street' : m.startsWith('station/') || m.startsWith('scifi/') ? 'deckprop' : undefined, ...o });
@@ -175,7 +264,7 @@ export function generateTown(spec = {}) {
     const [bx, bz] = F.T(F.W / 2 + 2.2, F.D - 0.5);
     box(L, bx, 0, bz, 8.0, 2.4, 0.4, STEEL2, { solid: 'wall' });
     for (let k = 0; k < 18; k++) glow(bx - 3.6 + k * 0.42, 1.25 + (k % 3) * 0.36, bz + F.out * 0.24, 0.12, 0.3, 0.06, [NEON.pink, NEON.amber, NEON.cyan, NEON.green, NEON.violet][k % 5]);
-    table(...F.T(2.4, 2.4), NEON.pink); table(...F.T(3.0, 5.6), NEON.cyan); table(...F.T(6.0, 2.2), NEON.pink);
+    table(...F.T(2.4, 2.4), NEON.pink); table(...F.T(2.2, 5.6), NEON.cyan); table(...F.T(7.6, 2.2), NEON.pink);
     const [jx, jz] = F.T(-1.4, -0.75);
     prop('cyber/computer-large', jx, jz, { r: F.r, s: 0.62 });
     sign('JOBS', jx, 3.05, jz + F.out * 0.42, 1.5, 0.42, 0, F.out, NEON.amber);
@@ -211,7 +300,7 @@ export function generateTown(spec = {}) {
     box(L, ...((p) => [p[0], 0, p[1]])(F.T(F.W - 0.7, F.D - 1.5)), 0.8, 0.45, 1.9, STEEL, { c2: STEEL2 });
     prop('station/computer-screen', ...F.T(1.3, F.D - 0.9), { s: 0.62, r: F.r });
     prop('station/computer-system', ...F.T(1.0, 3.2), { s: 0.6, r: F.r + Math.PI / 2 });
-    table(...F.T(F.W / 2 + 1.0, 2.4), NEON.cyan);
+    table(...F.T(2.6, 2.4), NEON.cyan);
     const [mx2, mz2] = F.T(2.2, -1.4);
     L.npcs.push({ role: 'marshal', name: 'Marshal Silas Quill', x: P(mx2), y: P(mz2), a: F.face, look: 'marshal', fixed: true });
   }
@@ -256,10 +345,12 @@ export function generateTown(spec = {}) {
   {
     const F = frames.clinic;
     stand('clinic', F.W / 2 + 2.0, 4.8, 3.2, 'keeper_clinic');
-    prop('station/bed-single', ...F.T(1.4, F.D - 2.0), { s: 0.64, r: F.r, t: 'clinic' });
-    prop('station/bed-single', ...F.T(3.6, F.D - 2.0), { s: 0.64, r: F.r, t: 'clinic' });
+    if (!has('clinic')) {     // once the back room is open the beds are in there, and this is the way through
+      prop('station/bed-single', ...F.T(1.4, F.D - 2.0), { s: 0.64, r: F.r, t: 'clinic' });
+      prop('station/bed-single', ...F.T(3.6, F.D - 2.0), { s: 0.64, r: F.r, t: 'clinic' });
+    } else box(L, ...((p) => [p[0], 0, p[1]])(F.T(1.0, 2.6)), 0.6, 0.42, 2.2, STEEL, { c2: STEEL2, solid: true });   // a waiting bench
     rack(...F.T(F.W - 2.6, F.D - 0.4), 3.6, ['#e8e6de', '#b5483a', '#e8e6de', '#3f7f9a']);
-    const [gx, gz] = F.T(2.5, F.D - 0.14);
+    const [gx, gz] = F.T(1.4, F.D - 0.14);
     glow(gx, 2.4, gz, 1.0, 0.3, 0.05, NEON.green); glow(gx, 2.05, gz, 0.3, 1.0, 0.05, NEON.green);
     lit('cyber/pickup-health', ...F.T(F.W / 2 + 3.2, 4.8), { y: 1.36, s: 0.7 });
   }
@@ -286,6 +377,7 @@ export function generateTown(spec = {}) {
     ];
     for (const [id, bay, u, v, su, col] of SPOTS) {
       if (!open.includes(id)) continue;
+      if (Object.entries(DECK_AREAS).some(([a, A]) => has(a) && ROOMS[a]?.spot && (A.spots || []).includes(id))) continue;   // it has moved into its room
       const F = frames[bay];
       const [sx, sz] = F.T(su, 0.62);
       box(L, sx, 2.2, sz - F.out * 0.04, 2.5, 0.62, 0.08, DARK, { c2: DARK2 });
@@ -309,7 +401,7 @@ export function generateTown(spec = {}) {
   // ---- customers: people standing at the bar, browsing, waiting -------------------------------
   const looksFor = ['townsman', 'townswoman', 'towns2', 'towns3', 'towns5', 'towns6', 'towns7'];
   const patrons = [
-    ['saloon', F0 => F0.W / 2 - 0.9, 3.85, 0], ['saloon', F0 => F0.W / 2 + 4.9, 3.85, 0], ['saloon', () => 2.4, 3.5, 0],
+    ['saloon', F0 => F0.W / 2 - 0.9, 3.85, 0], ['saloon', F0 => F0.W / 2 + 4.9, 3.85, 0], ['saloon', () => 4.0, 0.6, 0],
     ['store', F0 => F0.W / 2 + 1.0, F0 => F0.D - 1.25, Math.PI], ['gunsmith', () => 4.9, F0 => F0.D - 1.3, Math.PI],
     ['clinic', () => 2.5, F0 => F0.D - 3.7, Math.PI], ['outfitter', F0 => F0.W - 1.6, 4.3, Math.PI],
   ];
@@ -350,7 +442,7 @@ export function generateTown(spec = {}) {
     sign('QUIKCRED', 7.2, 2.5, lz - 6.6, 1.8, 0.45, 0, 1, NEON.green);
     light(7.2, 2.2, lz - 6.2, NEON.green, 6);
     shopSpot('atm', 7.2, lz - 5.9, 50);
-    prop('station/container-flat', 5.4, lz + 6.8, { s: 0.8, r: Math.PI / 2 });
+    if (!has('gantry')) prop('station/container-flat', 5.4, lz + 6.8, { s: 0.8, r: Math.PI / 2 });   // where the gantry hatch is
     if (invest.includes('watchtower')) {
       for (const dz of [-4.2, 4.2]) {
         box(L, 10.6, 0, lz + dz, 0.5, 2.2, 0.5, STEEL, { c2: STEEL2, solid: true });
@@ -425,8 +517,8 @@ export function generateTown(spec = {}) {
     L.zones.push({ name: 'The range', x0: P(x0), y0: P(4), x1: P(x1), y1: P(zN) });
   }
 
-  // ---- the Wall: names of the flatlined ---------------------------------------------------------------
-  {
+  // ---- the Wall: names of the flatlined (its own corner, once there is a trip to put on it) ------------------
+  if (has('wall')) {
     const x0 = EAST * M, x1 = (EAST + 3) * M, zb = (ROW_S + 4) * M;
     box(L, (x0 + x1) / 2, 0, zb - 0.3, 11.2, 3.6, 0.4, '#101119', { solid: 'wall' });
     sign('THE WALL', (x0 + x1) / 2, 3.1, zb - 0.52, 4.0, 0.6, 0, -1, NEON.white);
@@ -441,9 +533,7 @@ export function generateTown(spec = {}) {
     }
     light((x0 + x1) / 2, 2.4, zb - 1.6, '#9ab8ff', 10);
     for (const x of [x0 + 0.6, x1 - 0.6]) { cyl(L, x, 0, zb - 1.0, 0.16, 0.5, STEEL2, { solid: true }); const f = cyl(L, x, 0.5, zb - 1.0, 0.1, 0.14, NEON.amber); f.glow = true; light(x, 0.8, zb - 1.0, NEON.amber, 5); }
-    L.npcs.push({ role: 'undertaker', name: 'The engraver', x: P((x0 + x1) / 2 + 3.4), y: P(zS + 2.0), a: Math.PI / 2, look: 'undertaker', fixed: true });
     paint(L, x0 / TM, zS / TM, x1 / TM - 1, zb / TM - 1, GROUND.hull);
-    L.zones.push({ name: 'The Wall', x0: P(x0), y0: P(zS), x1: P(x1), y1: P(zb) });
   }
 
   // ---- people who walk the deck -----------------------------------------------------------------------
@@ -451,18 +541,203 @@ export function generateTown(spec = {}) {
     { look: 'townsman', route: [[14, 26], [40, 25.5], [66, 26.5], [50, 30]] },
     { look: 'townswoman', route: [[62, 30.5], [36, 30], [16, 29], [44, 26]] },
     { look: 'towns2', route: [[74, 18], [74, 28], [54, 30.5], [30, 25.5]] },
-    { look: 'towns3', route: [[74, 38], [70, 30], [26, 26], [58, 26]] },
+    { look: 'towns3', route: [[74, 30.5], [70, 30], [26, 26], [58, 26]] },
   ];
   walkers.slice(0, 2 + Math.min(2, Math.floor(prosperity / 2))).forEach((wk, k) => {
     L.npcs.push({ role: 'townsfolk', name: 'Someone on the deck', x: P(wk.route[0][0]), y: P(wk.route[0][1]), a: 0, look: wk.look, route: wk.route.map(([x, y]) => [P(x), P(y)]), idx: k });
   });
 
-  L.zones.push({ name: 'The concourse', x0: P(10), y0: P(zN), x1: P(EAST * M), y1: P(zS) });
-  L.zones.push({ name: 'The freight lift', x0: P(4), y0: P(zN - M), x1: P(9), y1: P(zS + M), exit: true });
+  L.zones.push({ name: DECK_AREAS.market.name, x0: P(10), y0: P(zN), x1: P(EAST * M), y1: P(zS) });
+  L.zones.push({ name: DECK_AREAS.lift.name, x0: P(4), y0: P(zN - M), x1: P(9), y1: P(zS + M), exit: true });
+
+  buildRooms(L, areas, { light, glow, sign, prop, lit, rack, shopSpot });
+
   const home = frames.saloon.T(frames.saloon.W / 2, -3);
   const clinicDoor = frames.clinic.T(frames.clinic.W / 2, -1.6);
+  const ward = has('clinic') && roomPoint(ROOMS.clinic, ROOMS.clinic.start);
   L.start = spec.arrive === 'saloon' ? { x: P(home[0]), y: P(home[1]), a: 0 }
+    : spec.arrive === 'clinic' && ward ? { x: P(ward[0]), y: P(ward[1]), a: ROOMS.clinic.start[2] }   // dragged back up, into a bed in the back room
     : spec.arrive === 'clinic' ? { x: P(clinicDoor[0]), y: P(clinicDoor[1]), a: -Math.PI / 2 }   // dragged back up, out of the clinic's bay
     : { x: P(12.5), y: P(zc), a: 0 };
   return L;
+}
+
+// ---- the deck's areas: rooms off the market, open or shuttered ------------------------------------------
+/** A room's rectangle in metres, and the edge it shares with the deck. */
+function roomRect(R) {
+  const [cx0, cy0, cx1, cy1] = R.cells;
+  const x0 = cx0 * M, z0 = cy0 * M, x1 = (cx1 + 1) * M, z1 = (cy1 + 1) * M;
+  // the shared edge: a line along x (at z = c) or along z (at x = c); `out` points from the room to the deck
+  const edge = R.side === 's' ? { axis: 'x', c: z1, out: 1, a: x0, b: x1 } : R.side === 'n' ? { axis: 'x', c: z0, out: -1, a: x0, b: x1 }
+    : R.side === 'e' ? { axis: 'z', c: x1, out: 1, a: z0, b: z1 } : { axis: 'z', c: x0, out: -1, a: z0, b: z1 };
+  if (R.span) { edge.a = R.span[0]; edge.b = R.span[1]; }
+  return { x0, z0, x1, z1, edge };
+}
+/** A point in a room, from its north-west corner (metres). */
+export function roomPoint(R, [dx, dz]) {
+  const { x0, z0 } = roomRect(R);
+  return [x0 + dx, z0 + dz];
+}
+
+/**
+ * Build the areas: an open room gets a partition with a doorway, its furniture, its people, its zone, a
+ * low ceiling (hidden while Rook is inside) and its light and haze spots; a shut one gets a shutter on
+ * the deck side with the hint from DECK_AREAS. `L.areas` lists every room with its state, so a lighting
+ * pass or the map can find them; `L.haze` holds haze spots and `L.outlook` the edges that look out on the city.
+ */
+function buildRooms(L, areas, h) {
+  L.areas = L.areas || [];
+  L.haze = L.haze || [];
+  L.outlook = L.outlook || [];
+  for (const [id, R] of Object.entries(ROOMS)) {
+    const A = DECK_AREAS[id];
+    if (!A) continue;
+    const open = areas.has(id);
+    const { x0, z0, x1, z1, edge } = roomRect(R);
+    L.areas.push({ id, name: A.name, open, x0: P(x0), y0: P(z0), x1: P(x1), y1: P(z1) });
+    // a box laid along the shared edge: t along it, o out towards the deck, w along, d across
+    const at = (t, o) => (edge.axis === 'x' ? [t, edge.c + o * edge.out] : [edge.c + o * edge.out, t]);
+    const edgeBox = (t, o, w, y, hh, d, col, opts = {}) => {
+      const [x, z] = at(t, o);
+      return edge.axis === 'x' ? box(L, x, y, z, w, hh, d, col, opts) : box(L, x, y, z, d, hh, w, col, opts);
+    };
+    const nx = edge.axis === 'x' ? 0 : edge.out, nz = edge.axis === 'x' ? edge.out : 0;
+    const g0 = R.door - R.dw / 2, g1 = R.door + R.dw / 2;
+    const lightOpts = { area: id };
+    if (!open) {
+      // ---- shut: a roll-down shutter in the deck's wall, a dead sign, a red lamp, the hint ----
+      const w = R.dw + 0.5;
+      edgeBox(R.door, 0.12, w, 0, 2.8, 0.14, '#3a3c4c', { c2: '#202230' });
+      for (let k = 0; k < 9; k++) edgeBox(R.door, 0.2, w - 0.1, 0.25 + k * 0.28, 0.04, 0.03, '#25262f');
+      edgeBox(R.door, 0.2, w - 0.2, 0.1, 0.06, 0.04, C.amber).glow = true;
+      for (const t of [g0 - 0.3, g1 + 0.3]) edgeBox(t, 0.2, 0.3, 0, 3.1, 0.3, DARK, { c2: DARK2 });
+      edgeBox(R.door, 0.2, w + 0.6, 2.8, 0.3, 0.3, DARK, { c2: DARK2 });
+      const [sx, sz] = at(R.door, 0.38);
+      L.signs.push({ text: A.sign || A.name.toUpperCase(), x: sx, y: 3.35, z: sz, w: Math.min(3.2, w + 0.8), h: 0.5, nx, nz, bg: '#0a0b14', fg: '#6c7088', glow: false, area: id });
+      const [rx, rz] = at(g1 + 0.3, 0.4);
+      const red = cyl(L, rx, 2.4, rz, 0.07, 0.1, '#ff3a3a', { seg: 8 }); red.glow = true;
+      h.light(rx, 2.4, rz, '#ff3a3a', 3, 'neon', lightOpts);
+      const [ix, iz] = at(R.door, 1.0);
+      L.items.push({ kind: 'shutter', area: id, x: P(ix), y: P(iz), r: 56, text: `${A.name}: ${A.hint}` });
+      continue;
+    }
+    // ---- open: a partition with a doorway, a frame in the area's colour, its name over the door ----
+    for (const [a, b] of [[edge.a, g0 - 0.2], [g1 + 0.2, edge.b]]) {
+      if (b - a < 0.05) continue;
+      edgeBox((a + b) / 2, 0, b - a, 0, WALL_H, 0.4, DARK2, { c2: DARK, solid: 'wall' });
+      edgeBox((a + b) / 2, 0, b - a, WALL_H - 0.16, 0.07, 0.07, R.col).glow = true;
+    }
+    for (const t of [g0 - 0.1, g1 + 0.1]) {
+      edgeBox(t, 0, 0.3, 0, WALL_H, 0.5, DARK, { c2: DARK2, solid: 'wall' });
+      edgeBox(t, 0.27, 0.06, 0.2, 2.5, 0.05, R.col).glow = true;
+    }
+    edgeBox(R.door, 0, R.dw + 0.6, 2.7, WALL_H - 2.7, 0.5, DARK, { c2: DARK2 });
+    edgeBox(R.door, 0.27, R.dw + 0.1, 2.68, 0.05, 0.05, R.col).glow = true;
+    const [sx, sz] = at(R.door, 0.29);
+    h.sign(A.sign || A.name.toUpperCase(), sx, 3.35, sz, Math.min(3.0, R.dw + 1.2), 0.5, nx, nz, R.col);
+    const [lx, lz] = at(R.door, 1.2);
+    h.light(lx, 2.8, lz, R.col, 6, 'neon', lightOpts);
+    // the floor: worn plate inside, a lit sill across the doorway
+    const ground = id === 'gantry' ? GROUND.grate : id === 'wall' ? GROUND.hull : GROUND.paving;
+    paint(L, Math.ceil(x0 / TM), Math.ceil(z0 / TM), Math.floor(x1 / TM) - 1, Math.floor(z1 / TM) - 1, ground);
+    edgeBox(R.door, 0, R.dw, 0.01, 0.02, 0.3, R.col).glow = true;
+    // a low ceiling over a room, hidden while Rook is in it
+    if (R.roof) {
+      const roof = { id: L.roofs.length + 1, x0, z0, x1, z1, pieces: [], glass: [] };
+      L.roofs.push(roof);
+      box(L, (x0 + x1) / 2, WALL_H, (z0 + z1) / 2, x1 - x0, 0.3, z1 - z0, DARK2, { c2: '#2a2c3a', to: roof.pieces });
+    }
+    if (R.outlook) L.outlook.push({ area: id, x0, z0, x1, z1, dir: R.side === 'e' ? [-1, 0] : R.side === 'w' ? [1, 0] : R.side === 's' ? [0, -1] : [0, 1] });
+    furnish(L, R, id, h);
+    // the people who live here
+    (A.people || []).forEach((who, k) => {
+      const seat = R.seats?.[k];
+      if (!seat) return;
+      const [px, pz] = roomPoint(R, seat);
+      L.npcs.push({ role: who.role, name: who.name, x: P(px), y: P(pz), a: seat[2], look: who.look, fixed: true, patron: who.role === 'townsfolk', area: id });
+    });
+    // shop spots that move in here once it is open
+    if (R.spot) for (const shop of A.spots || []) {
+      const [px, pz] = roomPoint(R, R.spot);
+      const ring = cyl(L, px, 0.02, pz, 0.75, 0.03, R.col, { seg: 16 }); ring.glow = true;
+      h.light(px, 1.2, pz, R.col, 5, 'neon', lightOpts);
+      h.shopSpot(shop, px, pz, 52);
+    }
+    L.zones.push({ name: A.name, x0: P(x0), y0: P(z0), x1: P(x1), y1: P(z1), indoor: true });
+  }
+}
+
+/** Furniture from a room's `dress` list. Every entry is data: [kind, dx, dz, ...] from the room's corner. */
+function furnish(L, R, id, h) {
+  const { x0, z0, z1 } = roomRect(R);
+  const X = (dx) => x0 + dx, Z = (dz) => z0 + dz;
+  const lo = { area: id };
+  for (const e of R.dress || []) {
+    const [kind] = e;
+    if (kind === 'prop') { const [, m, dx, dz, o] = e; h.prop(m, X(dx), Z(dz), o); }
+    else if (kind === 'box') { const [, dx, dz, sx, sy, sz, col, o = {}] = e; box(L, X(dx), o.y || 0, Z(dz), sx, sy, sz, col, o); }
+    else if (kind === 'neon') { const [, dx, y, dz, sx, sy, sz, col] = e; h.glow(X(dx), y, Z(dz), sx, sy, sz, col); }
+    else if (kind === 'light') { const [, dx, y, dz, col, r, k] = e; h.light(X(dx), y, Z(dz), col, r, k, lo); }
+    else if (kind === 'sign') { const [, text, dx, y, dz, w, hh, nx, nz, col] = e; h.sign(text, X(dx), y, Z(dz), w, hh, nx, nz, col); }
+    else if (kind === 'haze') { const [, dx, dz, r, density] = e; L.haze.push({ area: id, x: X(dx), y: 2.2, z: Z(dz), r, density }); }
+    else if (kind === 'rack') { const [, dx, dz, len, stock, along] = e; h.rack(X(dx), Z(dz), len, stock, along); }
+    else if (kind === 'lamp') {
+      // a shade hung on a cord, a warm bulb, its light
+      const [, dx, dz, col, y = 2.6] = e;
+      box(L, X(dx), y + 0.2, Z(dz), 0.03, WALL_H - y - 0.2, 0.03, '#2a2c3a');
+      cyl(L, X(dx), y, Z(dz), 0.3, 0.24, DARK2, { seg: 10, top: 0.12 });
+      const b = cyl(L, X(dx), y - 0.04, Z(dz), 0.22, 0.05, col, { seg: 10 }); b.glow = true;
+      h.light(X(dx), y - 0.2, Z(dz), col, 6, 'lantern', lo);
+    } else if (kind === 'panel') {
+      const [, dx, dz, col] = e;
+      h.glow(X(dx), WALL_H - 0.08, Z(dz), 2.0, 0.05, 0.5, col);
+      h.light(X(dx), WALL_H - 0.4, Z(dz), col, 8, 'lantern', lo);
+    } else if (kind === 'booth') {
+      // against the north wall: a high-backed bench, a table, a bench facing it
+      const [, dx, dz, col] = e;
+      const x = X(dx), z = Z(dz);
+      box(L, x, 0, z + 0.35, 2.0, 1.15, 0.55, '#3a2030', { c2: '#1a1018', solid: true });
+      box(L, x, 0, z + 1.25, 1.4, 0.75, 0.75, '#34384f', { c2: STEEL2, solid: true });
+      h.glow(x, 0.74, z + 1.25 + 0.39, 1.3, 0.03, 0.03, col);
+      box(L, x, 0, z + 2.1, 2.0, 0.45, 0.5, '#3a2030', { c2: '#1a1018', solid: true });
+      box(L, x, 0.45, z + 2.32, 2.0, 0.55, 0.12, '#3a2030', { c2: '#1a1018' });
+    } else if (kind === 'stool') {
+      const [, dx, dz, col] = e;
+      cyl(L, X(dx), 0, Z(dz), 0.08, 1.05, STEEL2);
+      cyl(L, X(dx), 1.05, Z(dz), 0.4, 0.05, '#34384f', { solid: true, seg: 10 });
+      const ring = cyl(L, X(dx), 1.02, Z(dz), 0.42, 0.02, col, { seg: 10 }); ring.glow = true;
+    } else if (kind === 'drip') {
+      const [, dx, dz] = e;
+      cyl(L, X(dx), 0, Z(dz), 0.03, 1.9, '#8a90a8');
+      const bag = box(L, X(dx), 1.6, Z(dz), 0.18, 0.28, 0.08, '#9affc8'); bag.glow = true;
+    } else if (kind === 'pinboard') {
+      // the west wall: a board of faces and notes, the Unlisted's own registry
+      const [, dx, dz] = e;
+      box(L, X(dx), 1.0, Z(dz), 0.06, 1.5, 2.6, '#5a4a38');
+      for (let k = 0; k < 14; k++) box(L, X(dx) + 0.05, 1.15 + (k % 4) * 0.32, Z(dz) - 1.1 + Math.floor(k / 4) * 0.62 + (k % 2) * 0.12, 0.02, 0.22, 0.18, ['#e8e2d0', '#d8c890', '#c8d8e0'][k % 3]);
+    } else if (kind === 'flowers') {
+      // along the foot of the Wall: cans with plastic flowers in, left by people who could not afford lettering
+      const [, dx, dz, len] = e;
+      for (let k = 0; k < 7; k++) {
+        const x = X(dx) - len / 2 + 0.5 + k * (len - 1) / 6;
+        cyl(L, x, 0, Z(dz), 0.08, 0.2, '#6a7080');
+        const f = box(L, x, 0.2, Z(dz), 0.14, 0.12, 0.14, [C.pink, C.amber, C.violet, C.white][k % 4]); f.glow = k % 2 === 0;
+      }
+    } else if (kind === 'streetlamp') {
+      // a lamp post on the inner wall, its arm out over the walkway
+      const [, dx, dz] = e;
+      box(L, X(dx), 0, Z(dz), 0.16, 3.4, 0.16, '#2a2c3a', { solid: true });
+      box(L, X(dx) - 0.7, 3.3, Z(dz), 1.4, 0.08, 0.1, '#2a2c3a');
+      h.glow(X(dx) - 1.2, 3.22, Z(dz), 0.5, 0.05, 0.25, '#e8f4ff');
+      h.light(X(dx) - 1.2, 3.1, Z(dz), '#cfe6ff', 8, 'lantern', lo);
+    } else if (kind === 'rail') {
+      // the gantry's railing along its outer edge: posts, two rails, a lit strip; nobody goes over it
+      const xr = x0 + 0.3;
+      for (let z = z0 + 0.4; z < z1; z += 2) box(L, xr, 0, z, 0.1, 1.1, 0.1, '#3a3d50');
+      box(L, xr, 1.05, (z0 + z1) / 2, 0.12, 0.08, z1 - z0, '#4a4e66');
+      box(L, xr, 0.55, (z0 + z1) / 2, 0.06, 0.05, z1 - z0, '#3a3d50');
+      h.glow(xr + 0.08, 1.0, (z0 + z1) / 2, 0.03, 0.03, z1 - z0 - 0.2, C.cyan);
+      for (let tz = Math.floor(z0 / TM); tz < Math.ceil(z1 / TM); tz++) setTile(L, Math.floor(xr / TM), tz, WALL, 11);
+    }
+  }
 }
