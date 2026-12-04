@@ -2091,3 +2091,18 @@ test('the sim sees clutter as solid, and a tall prop stops shots', () => {
   for (const k of L.clutter) assert.ok(flags[ti(k.x, k.z)] & CONTENT.SOLID, `${k.m} is solid in the sim`);
   for (const k of L.clutter.filter((q) => /utility-box|barrier/.test(q.m))) assert.ok(flags[ti(k.x, k.z)] & CONTENT.BLOCKS_SHOT, `${k.m} stops shots`);
 });
+
+test('boss rooms and the ground round a boss stay clear of clutter and wrecks', () => {
+  const near = (L, x, y, r) => [...L.clutter, ...L.wrecks].some((c) => Math.hypot(c.x * CONTENT.PX - x, c.z * CONTENT.PX - y) < r);
+  for (let floor = 1; floor <= DESCENT.floors.length; floor++) for (const seed of [3, 9]) {
+    const L = generateLevel({ gen: 'descent', floor, seed });
+    const room = L.rooms.find((r) => r.role === 'boss');
+    const inRoom = [...L.clutter, ...L.wrecks].some((c) => { const x = c.x * CONTENT.PX, y = c.z * CONTENT.PX; return x >= room.x0 && x <= room.x1 && y >= room.y0 && y <= room.y1; });
+    assert.ok(!inRoom, `floor ${floor} seed ${seed}: nothing dressed in the boss room`);
+  }
+  const site9 = Object.values(CHAPTERS).find((c) => c.level?.objective?.enemy === 'overseer');
+  if (site9) {
+    const L = generateLevel({ ...site9.level, seed: 4 });
+    for (const sp of [...L.spawns, ...(L.waves || []).flatMap((w) => w.units || [])]) if (ENEMIES[sp.kind]?.boss) assert.ok(!near(L, sp.x, sp.y, 7 * CONTENT.PX), 'nothing dressed near the Overseer');
+  }
+});

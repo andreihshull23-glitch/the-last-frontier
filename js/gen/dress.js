@@ -7,7 +7,7 @@
 // WRECKS: per place, { count, list: [{ look (a LOOKS key in actors.js), pose: dead | slump | idle, wash }] }.
 // A thing at or over SHOT_H metres tall blocks shots and sight (as kit pieces do from 1.0 m); lower ones are
 // cover a body cannot walk through but a bullet clears and a jump can.
-import { TILE, PX, SOLID, OPAQUE, BLOCKS_SHOT } from '../content.js';
+import { TILE, PX, SOLID, OPAQUE, BLOCKS_SHOT, ENEMIES } from '../content.js';
 import { PH_BOX } from '../data/ph.js';
 import { WRECK_FOOT } from '../data/wrecks.js';
 import { buildNav, floodFrom } from '../level.js';
@@ -81,6 +81,11 @@ export function wallSpots(L, seed, { every = 6, width = 1, depth = 0.6, minStart
     if (o.route) { let prev = [o.x, o.y]; for (const pt of o.route) { line(prev, pt); prev = pt; } if (o.route.length > 2) line(prev, o.route[0]); }
   }
   for (const wv of L.waves || []) for (const u of wv.units || []) mark(u.x, u.y, 2);
+  // a boss fight keeps its floor: no dressing in a boss room, nor within 8 m of where a boss stands (the 3 m
+  // Overseer walks wide and climbs what is in its room; nothing of ours may crowd or trap it)
+  for (const r of L.rooms || []) if (r.role === 'boss') for (let j = Math.floor(r.y0 / 16) - 1; j <= Math.ceil(r.y1 / 16); j++) for (let k = Math.floor(r.x0 / 16) - 1; k <= Math.ceil(r.x1 / 16); k++) if (k >= 0 && j >= 0 && k < w && j < h) busy[j * w + k] = 1;
+  const bosses = [...(L.spawns || []), ...(L.waves || []).flatMap((wv) => wv.units || []), ...(L.rooms || []).flatMap((r) => (r.waves || []).flat())];
+  for (const u of bosses) if (u && u.x != null && ENEMIES[u.kind]?.boss) mark(u.x, u.y, 16);
   for (const d of L.doors || []) if (d.cx != null) mark(d.cx / TM * 16, d.cz / TM * 16, 4);
   const D = [[0, -1], [1, 0], [0, 1], [-1, 0]];
   const out = [];
