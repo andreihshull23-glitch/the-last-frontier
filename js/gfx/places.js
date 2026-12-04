@@ -26,9 +26,10 @@
 //   width], `bulbs` (a row of warm lamps) or none.
 export const PLACES = {
   deck: {
-    grade: { shadows: '#2b2440', mids: '#c89a74', highs: '#ffd6a0', strength: 0.32, sat: 0.94, contrast: 1.07, lift: [0.010, 0.007, 0.014], exposure: 1.04 },
-    haze: { color: '#d4925a', density: 0.42, fog: 1.0 },
-    look: { surface: 0.9, bump: 1.0, wet: 0.12, wetGain: 1.6, grime: 0.75, grid: 1.15, env: 0.35, rim: [0.42, 0.3, 0.22] },
+    // the market floor blew out to orange under the lamps at grid 1.15 / exposure 1.04: pulled back so the warmth stays in the light, not the floor
+    grade: { shadows: '#2b2440', mids: '#b8957c', highs: '#ffd6a0', strength: 0.26, sat: 0.9, contrast: 1.08, lift: [0.010, 0.007, 0.014], exposure: 0.95 },
+    haze: { color: '#d4925a', density: 0.36, fog: 1.0 },
+    look: { surface: 0.9, bump: 1.0, wet: 0.12, wetGain: 1.6, grime: 0.75, grid: 0.92, env: 0.35, rim: [0.42, 0.3, 0.22] },
     env: { sky: '#1a1420', floor: '#0e0a0c', bands: [['#ff3fa4', 0.56, 0.015], ['#3fe0ff', 0.62, 0.01]], bulbs: '#ffb468' },
     // the air: tungsten-warm hemisphere and lamps; the neon outside keeps its own colour
     light: { sky: '#8a7060', ground: '#2e2220', hemi: 0.5, sun: '#ffc890', sunI: 0.14, tint: [1.06, 0.97, 0.84], kinds: { lantern: '#ffb672', window: '#ffc07a' } },
