@@ -1,0 +1,94 @@
+{
+  "id": "crusher",
+  "kind": "humanoid-robot",
+  "source": "rigged",
+  "mesh": "Tripo rigged FBX tripo_convert_08d66f8d-c1b1-4a90-8f30-d69cf971f1d7 (Mixamo skeleton, 65 bones) with its .fbm texture folder; kept outside the repo (scratchpad cast/mecha1/x/)",
+  "texture": "<.fbm>/*_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": "plates",
+  "targetHeight": 1.8,
+  "autoLevel": {
+    "median": 0.18,
+    "p90": 0.45,
+    "maxGamma": 1.15
+  },
+  "weld": true,
+  "capHoles": true,
+  "pieces": true,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "clipsFrom": "man",
+  "commands": [
+    "<venv>/bin/python -I tools/rook/from_rig.py <tripo_convert_08d66f8d-c1b1-4a90-8f30-d69cf971f1d7.fbx> <rig.json> 1.812",
+    "python3 -I tools/rook/build.py <rig.json> - assets/people-crusher.json tools/rook assets/people-man.json 1.8 <basecolor.png> --config tools/rig/models/crusher.json",
+    "<venv>/bin/python -I tools/blender/bake-ao.py assets/people-crusher.json 0.45 16"
+  ],
+  "bigArms": true,
+  "assign": [
+    {
+      "bone": "LowerArm.L",
+      "min": [
+        0.62,
+        0.72,
+        -1
+      ],
+      "max": [
+        2,
+        1.2,
+        1
+      ]
+    },
+    {
+      "bone": "Wrist.L",
+      "min": [
+        0.62,
+        0,
+        -1
+      ],
+      "max": [
+        2,
+        0.72,
+        1
+      ]
+    },
+    {
+      "bone": "LowerArm.R",
+      "min": [
+        -2,
+        0.72,
+        -1
+      ],
+      "max": [
+        -0.62,
+        1.2,
+        1
+      ]
+    },
+    {
+      "bone": "Wrist.R",
+      "min": [
+        -2,
+        0,
+        -1
+      ],
+      "max": [
+        -0.62,
+        0.72,
+        1
+      ]
+    }
+  ],
+  "look": {
+    "crusher": {
+      "scale": 1.15,
+      "gun": null,
+      "stride": 1,
+      "legIK": true,
+      "fall": 0.3,
+      "enemy": "crusher"
+    }
+  },
+  "notes": "Gorilla-built crusher: arms hang to the floor with huge claws. The reach clean-up handed claw tips and forearm plates to the hips and thighs; assign puts everything outside |x| 0.62 on the forearms (above 0.72 m) and hands (below). Levelled darker (median 0.18) than the cast: the near-black scan comes up brown, the yellow hazard stripes keep their colour. Raw clips sink the short legs 11-17 cm; stride 1 with legIK fixes it; fall lifts the corpse (Death lays the chest 0.48 under the floor)."
+}

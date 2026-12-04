@@ -40,6 +40,8 @@ const FAMILY = {
   winslow: HUMAN,
   wsoldier: HUMAN,
   wheavy: HUMAN,
+  // a static model cut into parts on its own small rig (tools/rig/turret.py): turned and kicked by turretPose
+  turret: { idle: 'Idle', hand: 'Muzzle' },
   woman: HUMAN,
   robot: {
     idle: 'Idle', walk: 'Walk', run: 'Run', aim: ['Shoot', 0.12], shoot: 'Shoot', runAim: 'Run_Holding', death: 'Death', hit: 'HitRecieve_1',
@@ -424,6 +426,9 @@ export function createActors(assets) {
         return { up, lo, ft, end };
       }).filter(Boolean);
     }
+    // a pack cut into turntable parts (tools/rig/turret.py) names its bones; turretPose moves them
+    const tj = pk.json.turret;
+    if (tj) a.turret = { base: bones[0], turn: boneOf(a, tj.turn), gun: boneOf(a, tj.gun), yaw0: null };
     if (look.plugin && !opts.ghost) addPlugin(a, look.plugin);
     if (look.eyes && !opts.ghost) addEyes(a, look.eyes);
     if (look.gun) setGun(a, look.gun);
@@ -792,6 +797,7 @@ export function createActors(assets) {
       a.inner.position.y = a.innerY + a.look.fall * a.inner.scale.y * d * d * (3 - 2 * d);
     }
     if (a.look.fam === 'alien') creature(a, dt);
+    if (a.turret) turretPose(a, dt);
     if (a.gun && a.gunBase) {
       // recoil: the gun kicks back and up, then settles
       // `kickK` is set per shot: a shotgun or rifle kicks harder than an SMG
@@ -868,6 +874,24 @@ export function createActors(assets) {
     turnBone(a, 'Head', 1, 0, 0, sl.nod * k);
     turnBone(a, 'Head', 0, 0, 1, 0.22 * k);
     armIn(a, 'UpperArm.L', -0.12 * k); armIn(a, 'UpperArm.R', 0.12 * k);
+  }
+
+  /**
+   * A turret (a pack with `turret` bones): the base keeps the facing it was placed with while the turret's upper part
+   * turns with the figure; a shot slides the gun back and lets it return; knocked out, the gun droops.
+   */
+  const UPY = new THREE.Vector3(0, 1, 0), RIGHTX = new THREE.Vector3(1, 0, 0);
+  function turretPose(a, dt) {
+    const t = a.turret, yaw = a.root.rotation.y;
+    if (t.yaw0 === null) t.yaw0 = yaw;
+    t.base.quaternion.setFromAxisAngle(UPY, t.yaw0 - yaw);
+    t.turn.quaternion.setFromAxisAngle(UPY, yaw - t.yaw0);
+    const dur = 0.16, k = a.shootT < dur ? Math.sin((a.shootT / dur) * Math.PI) * (1 - a.shootT / dur) : 0;
+    t.gun.position.z -= k * 0.09;
+    if (a.dead) {
+      const d = Math.min(1, a.deadT / 0.6);
+      t.gun.quaternion.setFromAxisAngle(RIGHTX, 0.38 * d * d * (3 - 2 * d));
+    }
   }
 
   /** Bend each knee so the shin ends on its foot (look.legIK), the knee pointing the way the figure faces. */

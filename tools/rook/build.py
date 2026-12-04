@@ -201,6 +201,12 @@ print('colour mean', np.round(col.mean(0)), 'p10/p90 lum', np.percentile(col.mea
 # weights
 wj = RIG['verts'] if RIG else json.load(open(weights_path))
 assert len(wj) == len(pos)
+# config `merge` {bone: into}: a bone's weights go to another (a gun built into a forearm rides the forearm whole, not
+# bent at the wrist the rig put inside it). Off by default.
+for _k, _w in enumerate(wj if CFG.get('merge') else []):
+    _acc = {}
+    for _n, _x in _w['w']: _n = CFG['merge'].get(_n, _n); _acc[_n] = _acc.get(_n, 0) + _x
+    _w['w'] = sorted(_acc.items(), key=lambda t: -t[1])[:4]
 wp = np.array([w['p'] for w in wj]); assert np.abs(wp - pos).max() < 2e-3, np.abs(wp - pos).max()
 # Clean-up that every rig gets, whoever weighted it (auto-riggers make the same two mistakes on clothed bodies):
 # 1. an arm only owns what lies close to its bones, so a hand hanging by a thigh pouch or a coat hem cannot carry it off;
@@ -258,6 +264,13 @@ for k, w in enumerate(wj):
     w["w"] = sorted(acc_w.items(), key=lambda t: -t[1])[:4]
 print('clean-up: arm weights moved', moved[0], 'at heights', np.percentile(moved_y, [5, 50, 95]).round(2) if moved_y else '-', 'hem weights moved to the hips', moved[1])
 if LOCK: print('arms locked to', LOCK, ':', locked, 'weights')
+# config `assign` [{bone, min: [x, y, z], max: [x, y, z]}, ...]: every vertex inside a box (metres, as built) rides that
+# bone alone, whatever the rig said (a riot shield strapped to a forearm, a skirt panel that belongs to one thigh).
+# Later boxes win. Applied after the weight clean-up, so the reach limits do not undo it. Off by default.
+for _a in CFG.get('assign', []):
+    _in = np.all((pos >= np.array(_a['min'])) & (pos <= np.array(_a['max'])), axis=1)
+    for _k in np.where(_in)[0]: wj[_k]['w'] = [(_a['bone'], 1.0)]
+    print('assign', _a['bone'], int(_in.sum()), 'vertices')
 sk = np.zeros((len(pos), 3), np.uint8); missing = [k for k, w in enumerate(wj) if not w['w']]
 from numpy.linalg import norm
 for k, w in enumerate(wj):

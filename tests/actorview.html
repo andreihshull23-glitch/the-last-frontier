@@ -56,6 +56,8 @@
       : [...row('trooper'), ...row('heavy'), rook, ['soldier', LOOKS.trooper, { pose: 'idle' }], ['heavy', LOOKS.heavy, { pose: 'idle' }]];
   }
   else if (which === 'tinposes') { const lk = LOOKS[q.get('look') || 'deputy']; list = ['idle', 'aim', 'walk', 'run', 'shoot', 'melee', 'hit', 'dead'].map((pose) => [pose, lk, { pose }]); }
+  // set=turret: the turret's base stays as placed while its upper part turns (o.yaw: radians after placing), then shot and dead
+  else if (which === 'turret') list = [0, 0.8, 1.6, -0.8, -1.6, 3.1].map((yaw) => ['yaw ' + yaw, LOOKS.turret, { pose: 'aim', yaw }]).concat([['shoot', LOOKS.turret, { pose: 'shoot' }], ['dead', LOOKS.turret, { pose: 'dead' }]]);
   else if (which === 'robots') list = ['guard','scout','foreman'].map((k) => [k, { ...LOOKS[k], gun: null, scale: 1 }, {}]);
   else if (which === 'hollow') list = ['walker', 'husk', 'mite', 'seer', 'gazer'].map((k) => [k, LOOKS[k], {}]);
   else if (which === 'enemies') list = ['bandit', 'gunman', 'dynamiter', 'brute', 'bounty', 'walker', 'husk', 'trooper', 'guard', 'scout', 'enforcer', 'crusher', 'overseer', 'turret', 'foreman', 'warden', 'deputy'].map((k) => [k, LOOKS[k], {}]);
@@ -70,6 +72,7 @@
     const x = (i % cols) * cell, z = Math.floor(i / cols) * 3.2;
     actors.place(a, x, z, Math.PI / 2 + (+(q.get('turn') || 0)));
     scene.add(a.root);
+    if (o.yaw) { actors.update(a, 0.01, {}); a.root.rotation.y += o.yaw; }
     const mode = o.pose || q.get('pose') || 'aim';
     if (mode === 'dead') a.dead = true;
     if (mode === 'melee') a.meleeT = 0.2;

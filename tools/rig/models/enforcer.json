@@ -1,0 +1,88 @@
+{
+  "id": "enforcer",
+  "kind": "humanoid-robot",
+  "source": "rigged",
+  "mesh": "Tripo rigged FBX tripo_convert_0ef62651-5125-42f2-9531-ee2ca5c86f3e (Mixamo skeleton, 65 bones) with its .fbm texture folder; kept outside the repo (scratchpad cast/mechB/x/)",
+  "texture": "<.fbm>/*_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": "plates",
+  "targetHeight": 1.8,
+  "autoLevel": {
+    "median": 0.25,
+    "p90": 0.55,
+    "maxGamma": 1.15
+  },
+  "weld": true,
+  "capHoles": true,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "clipsFrom": "man",
+  "commands": [
+    "<venv>/bin/python -I tools/rook/from_rig.py <tripo_convert_0ef62651-5125-42f2-9531-ee2ca5c86f3e.fbx> <rig.json> 1.812",
+    "python3 -I tools/rook/build.py <rig.json> - assets/people-enforcer.json tools/rook assets/people-man.json 1.8 <basecolor.png> --config tools/rig/models/enforcer.json",
+    "<venv>/bin/python -I tools/blender/bake-ao.py assets/people-enforcer.json 0.45 16"
+  ],
+  "bigArms": true,
+  "cleanup": {
+    "limbIslands": false
+  },
+  "assign": [
+    {
+      "bone": "LowerArm.L",
+      "min": [
+        0.55,
+        0.3,
+        -1
+      ],
+      "max": [
+        2,
+        1.47,
+        1
+      ]
+    },
+    {
+      "bone": "LowerArm.L",
+      "min": [
+        0.45,
+        0.3,
+        -1
+      ],
+      "max": [
+        2,
+        1.12,
+        1
+      ]
+    },
+    {
+      "bone": "Wrist.R",
+      "min": [
+        -2,
+        0.4,
+        -1
+      ],
+      "max": [
+        -0.58,
+        0.8,
+        1
+      ]
+    }
+  ],
+  "look": {
+    "enforcer": {
+      "scale": 1.15,
+      "gun": "gun/blaster-h",
+      "grip": [
+        1.4,
+        0.12,
+        0
+      ],
+      "stride": 1,
+      "legIK": true,
+      "fall": 0.25,
+      "enemy": "enforcer"
+    }
+  },
+  "notes": "Heavy robot with a riot shield strapped to its left forearm. The source mesh is one closed surface, so limbIslands (one limb per connected piece) handed the whole robot to its majority limb (the right leg): off. assign (build.py) puts the shield (boxes on the outer left side) on LowerArm.L whole, and the right fist (whose claw tips the reach clean-up handed to the thigh) on Wrist.R; pieces is off because it sent the fist back to the thigh. Not humanoid: the blaster is held in the right fist (grip for the big fist); the shield arm stays free. stride 1 with legIK: the raw clips sink the thick feet 2-9 cm."
+}

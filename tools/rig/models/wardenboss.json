@@ -1,0 +1,46 @@
+{
+  "id": "wardenboss",
+  "kind": "humanoid-robot",
+  "source": "rigged",
+  "mesh": "Tripo rigged FBX tripo_convert_e96ec6e6-294c-48fd-b980-9da7a4e394ed (Mixamo skeleton, 65 bones) with its .fbm texture folder; kept outside the repo (scratchpad cast/warden/x/)",
+  "texture": "<.fbm>/*_basecolor.png",
+  "height": 1.812,
+  "joints": "rig",
+  "weights": "rig",
+  "rigid": "plates",
+  "targetHeight": 1.8,
+  "autoLevel": {
+    "median": 0.25,
+    "p90": 0.55,
+    "maxGamma": 1.15
+  },
+  "weld": true,
+  "capHoles": true,
+  "pieces": true,
+  "ao": 0.45,
+  "aoSamples": 16,
+  "clipsFrom": "man",
+  "commands": [
+    "<venv>/bin/python -I tools/rook/from_rig.py <tripo_convert_e96ec6e6-294c-48fd-b980-9da7a4e394ed.fbx> <rig.json> 1.812",
+    "python3 -I tools/rook/build.py <rig.json> - assets/people-wardenboss.json tools/rook assets/people-man.json 1.8 <basecolor.png> --config tools/rig/models/wardenboss.json",
+    "<venv>/bin/python -I tools/blender/bake-ao.py assets/people-wardenboss.json 0.45 16"
+  ],
+  "cleanup": {
+    "limbIslands": false,
+    "armReach": {
+      "pct": 15,
+      "pad": 0.035,
+      "min": 0.06
+    }
+  },
+  "look": {
+    "warden": {
+      "scale": 1.25,
+      "gun": "gun/blaster-e",
+      "stride": 0.9,
+      "legIK": true,
+      "enemy": "warden"
+    }
+  },
+  "notes": "The Warden, an android with long hanging panels like a skirt. Tripo weighted most of the panels to the hands (Wrist owned 900+ vertices down to the shins), so aiming lifted the skirt. A tighter arm reach (pct 15: the 75th percentile was the panels themselves) lets the clean-up move them to the thigh on each side (or the hips above), so panels follow the legs and part when it strides. limbIslands off: the mesh is one surface. stride 0.9: the raw clips float the feet ~9 cm."
+}
