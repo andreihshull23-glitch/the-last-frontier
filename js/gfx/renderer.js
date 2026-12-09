@@ -10,7 +10,8 @@ import { Merger } from './assets.js';
 import { registerTints } from './tints.js';
 import { createPost } from './post.js';
 import { PLACES, placeOf, paintEnvironment } from './places.js';
-import { buildWrecks } from './wrecks.js';
+import { buildWrecks, measureWreck } from './wrecks.js';
+import { makeCase } from './cases.js';
 import { createGore } from './gore.js';
 import { drawHUD, toast } from '../hud.js';
 
@@ -297,7 +298,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       rainGeo.attributes.position.needsUpdate = true;
     } else if (motes.visible) {
       const hollow = L.theme === 'hollow';
-      motes.material.color.set(hollow ? 0xb8a0ff : L.theme === 'deck' ? 0x9fdcff : 0xffd9b0);
+      motes.material.color.set(hollow ? 0xbcc8b4 : L.theme === 'deck' ? 0x9fdcff : 0xffd9b0);
       for (let i = 0; i < MOTE_N; i++) {
         const q = moteSeed.subarray(i * 4, i * 4 + 4);
         motePos[i * 3] = wrap(q[0] * 300 + Math.sin(t * 0.3 + q[3] * 6) * 0.8 + t * 0.15, cx, MOTE_BOX);
@@ -416,15 +417,11 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     g.position.set(it.x * U, 0, it.y * U);
     const o = { group: g, it, lid: null, spin: null, open: 0 };
     if (it.kind === 'cache') {
-      const tint = it.tier === 2 ? 'crate_meridian' : it.tier === 1 ? 'crate_gold' : 'crate';
-      const body = assets.mesh('gun/crate-small', tint);
-      const lid = assets.mesh('gun/crate-small#lid', tint);
-      const pv = assets.raw('gun/crate-small#lid').pivot;
-      lid.position.set(pv[0], pv[1], pv[2]);
-      body.castShadow = lid.castShadow = true;
+      // a hard case (cases.js): the tier is its trim stripe and lamp, not its body
+      const { body, lid, lamp } = makeCase(THREE, assets, it.tier || 0);
       const inner = new THREE.Group();
       inner.add(body, lid);
-      inner.scale.setScalar(1.15);
+      if (lamp) { inner.add(lamp); o.caseLamp = lamp; }
       if (it.armory) { const ring = new THREE.Mesh(G.ring, basic('#ffb43f', { opacity: 0.8, side: THREE.DoubleSide })); ring.scale.setScalar(0.9); ring.position.y = 0.05; g.add(ring); const beam = new THREE.Mesh(G.box, basic('#ffb43f', { opacity: 0.25, blending: THREE.AdditiveBlending })); beam.scale.set(0.12, 6, 0.12); beam.position.y = 3; g.add(beam); }
       inner.rotation.y = it.a || 0;
       g.add(inner);
@@ -434,11 +431,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     } else if (it.kind === 'objective') {
       const k = it.item;
       if (k === 'strongbox' || k === 'payroll') {
-        const tint = k === 'strongbox' ? 'crate_meridian' : 'crate_gold';
-        const body = assets.mesh('gun/crate-wide', tint), lid = assets.mesh('gun/crate-wide#lid', tint);
-        const pv = assets.raw('gun/crate-wide#lid').pivot; lid.position.set(pv[0], pv[1], pv[2]);
-        body.castShadow = true;
-        const inner = new THREE.Group(); inner.add(body, lid); inner.scale.setScalar(1.25); inner.rotation.y = 0.5; g.add(inner);
+        const { body, lid, lamp } = makeCase(THREE, assets, k === 'strongbox' ? 2 : 1);
+        const inner = new THREE.Group(); inner.add(body, lid); if (lamp) inner.add(lamp); inner.scale.setScalar(1.3); inner.rotation.y = 0.5; g.add(inner);
       } else if (k === 'satchel') {
         g.add(procMesh((m) => { m.addBox(0, 0, 0, 0.5, 0.34, 0.24, 0.3, C('#8a5a36'), C('#5c3e2a')); m.addBox(0, 0.3, 0.02, 0.52, 0.1, 0.27, 0.3, C('#6e4a30')); m.addBox(0.02, 0.14, 0.13, 0.1, 0.1, 0.03, 0.3, C('#d9a83a')); }));
       } else if (k === 'ledger') {
@@ -474,10 +468,10 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       const add = (m, sc = 1, t = 'street') => { const x = assets.mesh(m, t); x.scale.multiplyScalar(sc); x.castShadow = true; g.add(x); return x; };
       if (it.sys === 'relay') add('cyber/antenna-1', 1.2);
       else if (it.sys === 'generator') add('cyber/tank', 0.9);
-      else if (it.sys === 'fabricator') add('station/container-tall', 0.8, 'deckprop');
+      else if (it.sys === 'fabricator') add('station/container-tall', 0.8, 'freight');
       else if (it.sys === 'hatch') { const h = procMesh((m) => { m.addBox(0, 0, 0, 1.3, 0.12, 1.3, 0.1, C('#3a3f4a'), C('#22262e')); m.addBox(0, 0.12, 0, 1.0, 0.04, 1.0, 0.2, C('#c9a23a'), C('#8a6e28')); }); g.add(h); }
       else if (it.sys === 'terminal') add('cyber/computer-large', 0.7);
-      else if (it.sys === 'chute') add('station/container-flat-open', 0.75, 'deckprop');
+      else if (it.sys === 'chute') add('station/container-flat-open', 0.75, 'freight');
       else if (it.sys === 'junction') {
         // a breaker cabinet with a hazard band and a throw lever
         g.add(procMesh((m) => { m.addBox(0, 0, 0, 0.95, 1.7, 0.55, 0.1, C('#4a4f5a'), C('#2a2e36')); m.addBox(0, 1.25, 0.28, 0.8, 0.12, 0.02, 0, C('#d9a83a')); m.addBox(0, 0.4, 0.28, 0.5, 0.5, 0.02, 0, C('#1a1d24')); }));
@@ -585,7 +579,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     const group = new THREE.Group();
     group.add(built.group);
     // wrecked machines and the fallen, posed from the cast and baked static (wrecks.js)
-    try { const wr = buildWrecks(THREE, assets, actors, L, r.place, (L.seed || 1) & 0xffff, TM); if (wr) { group.add(wr); r.wreckSpots = wr.userData.spots; } else r.wreckSpots = []; } catch (err) { console.warn('No wrecks', err); }
+    try { const wr = buildWrecks(THREE, assets, actors, L); if (wr) { group.add(wr); r.wreckSpots = wr.userData.spots; } else r.wreckSpots = []; } catch (err) { console.warn('No wrecks', err); }
     scene.add(group);
     const W = {
       built, group, level: L, actors: new Map(), npcs: new Map(), corpses: [], props: new Map(), pickups: new Map(), bombs: new Map(),
@@ -1994,11 +1988,12 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       elev = b > 0 ? 0.9 : lerp(0.42, 0.05, a);
     }
     if (hollow) {
-      fogCol = fogCol.clone().lerp(new THREE.Color('#2a2040'), 0.85);
+      // cold stone murk; the violet and green are the Hollow's own glow, not the air
+      fogCol = fogCol.clone().lerp(new THREE.Color('#1e1c1e'), 0.85);
       fogNear = 4; fogFar = Math.max(22, R * 2.1);
-      hemiSky = new THREE.Color('#6a58a8'); hemiGround = new THREE.Color('#1a1428'); hemiI = 0.42;
-      sunCol = new THREE.Color('#a48cff'); sunI = 0.28;
-      skyTop = new THREE.Color('#0c0818'); skyHor = new THREE.Color('#3a2a5a');
+      hemiSky = new THREE.Color('#5c5a64'); hemiGround = new THREE.Color('#17140f'); hemiI = 0.5;
+      sunCol = new THREE.Color('#8e8a9c'); sunI = 0.32;
+      skyTop = new THREE.Color('#0a0909'); skyHor = new THREE.Color('#242022');
     }
     if (mine && !L.ambient) {
       fogCol = new THREE.Color('#070605'); fogNear = 2.5; fogFar = Math.max(17, R * 1.7 + 4);
@@ -2077,11 +2072,12 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       sky.material = pano;
       // dimmer from the deck, and the whole tower goes red at lockdown
       const k = L.theme === 'deck' ? 0.7 : 1;
-      pano.color.setRGB(k * (1 - n * 0.15), k * (1 - n * 0.55), k * (1 - n * 0.5));
+      if (hollow) pano.color.setRGB(0.9, 0.88, 0.88);
+      else pano.color.setRGB(k * (1 - n * 0.15), k * (1 - n * 0.55), k * (1 - n * 0.5));
       mesas.visible = false;
     } else sky.material = skyFlat;
     mesaMat.color.copy(lin(mix(mix('#a8705a', '#6a3a48', a), '#0c0e18', b)));
-    if (hollow) mesaMat.color.copy(col('#1c1430'));
+    if (hollow) mesaMat.color.copy(col('#151314'));
     outerGround.material.color.copy(lin(mix(mix('#c99a6a', '#8a5a44', a), '#0a0c14', b)));
     if (L.city) { mesaMat.color.copy(col('#0b0a14')); outerGround.material.color.copy(col('#0b0a14')); }
     outerGround.visible = !mine;
@@ -2094,7 +2090,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     // sees them lit rather than as a silhouette.
     lantern.intensity = L.ambient ? 0.9 : mine ? 2.3 : Math.max(L.city ? 0.8 : 0, n * 1.9) + (hollow ? 0.5 : 0);
     lantern.distance = R * 1.35 + 3;
-    lantern.color.copy(col(hollow ? '#cdbcff' : '#ffc98a'));
+    lantern.color.copy(col(hollow ? '#dcd6d0' : '#ffc98a'));
     lantern.position.set(px - Math.cos(r.yaw) * 0.7, 2.3, pz - Math.sin(r.yaw) * 0.7);
   }
 
@@ -2162,5 +2158,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
   };
 
   r.resize();
+  // tests/wreckfoot.mjs: how much floor a posed wreck covers
+  r.measureWreck = (look, pose, off, turn) => measureWreck(THREE, actors, look, pose, off, turn);
   return r;
 }

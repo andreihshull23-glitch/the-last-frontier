@@ -1,8 +1,12 @@
 // Compares what is drawn with what blocks, on every kind of level.
 //   node tests/collision-audit.mjs [--list]
 // "Walk-through": tiles covered by a drawn object at body height (0.15–1.5 m) that nothing blocks.
+// Drawn objects: the level's pieces, its scanned clutter (L.clutter) and its wrecks (L.wrecks, as the box
+// their pose covers).
 // "Invisible": blocking tiles (not walls or rock) with nothing drawn on them.
 import { MODEL_BOX } from '../js/data/models.js';
+import { PH_BOX } from '../js/data/ph.js';
+import { wreckFit } from '../js/gen/dress.js';
 import { SOLID, ROCK, TILE, PX } from '../js/content.js';
 import { generateLevel } from '../js/gen/index.js';
 import * as R from '../js/rules.js';
@@ -13,11 +17,19 @@ const list = process.argv.includes('--list');
 function covered(L) {
   // per tile: which drawn piece (index) covers it at body height
   const cov = new Int32Array(L.w * L.h).fill(-1);
-  L.pieces.forEach((p, i) => {
+  // clutter and wrecks join the pieces: a clutter entry as its scanned model's box, a wreck as its pose's box
+  // in the wall's frame (gen/dress.js), measured from the wall face
+  const all = [...L.pieces,
+    ...(L.clutter || []).map((c) => ({ ...c, m: '@ph', b: PH_BOX[c.m.slice(3)] })),
+    ...(L.wrecks || []).map((w) => { const P = wreckFit(w.look, w.pose), f = P.foot; return { m: '@wreck', x: w.x - Math.cos(w.out) * P.off, z: w.z - Math.sin(w.out) * P.off, r: Math.atan2(Math.cos(w.out), Math.sin(w.out)), f }; })];
+  L.pieces = all;
+  all.forEach((p, i) => {
     let x0, x1, z0, z1, y0, y1;
     const sc = Array.isArray(p.s) ? p.s : [p.s ?? 1, p.s ?? 1, p.s ?? 1];
     if (p.m === '@box') { x0 = -p.sx / 2; x1 = p.sx / 2; z0 = -p.sz / 2; z1 = p.sz / 2; y0 = p.y; y1 = p.y + p.sy; }
     else if (p.m === '@cyl') { x0 = z0 = -p.sx; x1 = z1 = p.sx; y0 = p.y; y1 = p.y + p.sy; }
+    else if (p.m === '@ph') { const b = p.b; if (!b) return; x0 = b[0]; x1 = b[3]; z0 = b[2]; z1 = b[5]; y0 = 0; y1 = b[4]; }
+    else if (p.m === '@wreck') { x0 = p.f[0]; x1 = p.f[1]; z0 = p.f[2]; z1 = p.f[3]; y0 = 0; y1 = p.f[4]; }
     else {
       const b = MODEL_BOX[p.m]; if (!b) return;
       x0 = b[0] * sc[0]; x1 = b[3] * sc[0]; z0 = b[2] * sc[2]; z1 = b[5] * sc[2]; y0 = (p.y || 0) + b[1] * sc[1]; y1 = (p.y || 0) + b[4] * sc[1];

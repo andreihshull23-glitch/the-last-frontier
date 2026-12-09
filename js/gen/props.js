@@ -27,16 +27,38 @@ function solidBox(L, x, z, r, sx, sz, tall = false, hgt = 10) {
   }
 }
 
-/** A personal lift pad: where a runner arrives and leaves. (Once a horse.) */
+/**
+ * A freight lift platform, square, `size` metres a side: a worn steel deck on a dark frame, the plate in the
+ * surface library, hazard striping only along its edge, a recessed grate in the middle and, with `lamp`, a
+ * dim amber lamp on a short post at its back. Flat: nothing on it blocks.
+ */
+export function liftPlatform(L, x, z, r = 0, size = 2.2, o = {}) {
+  const to = o.to, h = size / 2;
+  const S = (p, surf) => { p.surf = surf; return p; };
+  S(box(L, x, 0, z, size + 0.16, 0.06, size + 0.16, '#26262a', { r, c2: '#141416', to }), 'plate');           // frame
+  S(box(L, x, 0.06, z, size, 0.05, size, '#55524c', { r, c2: '#3a3834', to }), 'plate');                       // deck plate
+  S(box(L, x, 0.11, z, size * 0.46, 0.006, size * 0.46, '#2e2d2a', { r, to }), 'grate');                       // centre grate
+  // hazard striping along the edge: worn amber and black, 0.12 m wide
+  const n = Math.max(4, Math.round(size / 0.3));
+  for (let side = 0; side < 4; side++) {
+    for (let k = 0; k < n; k++) {
+      const t = -h + (k + 0.5) * (size / n), along = side % 2 === 0;
+      const a = along ? t : (side === 1 ? h - 0.07 : -h + 0.07), b = along ? (side === 0 ? -h + 0.07 : h - 0.07) : t;
+      const [wx, wz] = rot(x, z, r, a, b);
+      S(box(L, wx, 0.11, wz, along ? size / n : 0.12, 0.008, along ? 0.12 : size / n, k % 2 ? '#1c1a18' : '#8a6a2a', { r, to }), 'painted');
+    }
+  }
+  if (o.lamp !== false) {
+    const [px, pz] = rot(x, z, r, 0, -h - 0.2);
+    S(box(L, px, 0, pz, 0.14, 1.1, 0.14, '#3a3a3e', { r, c2: '#1c1c20', to }), 'plate');
+    const lamp = box(L, px, 1.1, pz, 0.2, 0.08, 0.14, '#c88a3a', { r, to }); lamp.glow = true;
+    if (!to) L.lights.push({ x: px, y: 1.2, z: pz, c: [0.8, 0.52, 0.2], r: 4, kind: 'lantern' });
+  }
+}
+
+/** A personal lift pad where a runner arrives and leaves: a small freight platform. (Once a horse.) */
 export function horse(L, x, z, r, coat = '#ffd23f', o = {}) {
-  const c = coat.startsWith('#f') || coat.startsWith('#3') ? coat : '#ffd23f';
-  cyl(L, x, 0, z, 1.0, 0.08, STEEL, { c2: STEEL_D, seg: 14, to: o.to });
-  const ring = cyl(L, x, 0.08, z, 0.9, 0.03, c, { seg: 14, to: o.to }); ring.glow = true;
-  cyl(L, x, 0.1, z, 0.74, 0.03, '#20222e', { seg: 14, to: o.to });
-  const [px, pz] = rot(x, z, r, 0.0, -1.15);
-  box(L, px, 0, pz, 0.3, 1.25, 0.2, STEEL_L, { r, c2: STEEL_D, to: o.to });
-  const lamp = box(L, px, 1.25, pz, 0.34, 0.1, 0.24, c, { r, to: o.to }); lamp.glow = true;
-  if (!o.to) neon(L, x, 0.8, z, c, 6);
+  liftPlatform(L, x, z, r, 1.9, o);
 }
 
 function shadeHex(hex, k) {
@@ -50,7 +72,7 @@ export function wagon(L, x, z, r, o = {}) {
   box(L, x, 0.3, z, 1.9, 0.3, 3.6, STEEL_L, { r, c2: STEEL_D });
   for (const [a, b] of [[-0.8, -1.3], [0.8, -1.3], [-0.8, 1.3], [0.8, 1.3]]) { const [wx, wz] = rot(x, z, r, a, b); cyl(L, wx, 0, wz, 0.32, 0.36, '#14151c', { seg: 8 }); }
   const [cx, cz] = rot(x, z, r, 0, -0.5);
-  if (o.load !== false) place(L, o.covered ? 'station/container-flat' : 'station/container-wide', cx, cz, { y: 0.6, r, s: 0.8, t: 'deckprop', solid: false });
+  if (o.load !== false) place(L, o.covered ? 'station/container-flat' : 'station/container-wide', cx, cz, { y: 0.6, r, s: 0.8, t: 'freight', solid: false });
   const [hx, hz] = rot(x, z, r, 0, 1.55);
   box(L, hx, 0.6, hz, 1.7, 0.8, 0.5, STEEL, { r, c2: STEEL_D });
   const [gx, gz] = rot(x, z, r, 0, 1.82);
@@ -86,7 +108,8 @@ export function crate(L, x, z, r = 0, size = 0.9, o = {}) {
 /** A low barrier with a strip of light along it. */
 export function hitchRail(L, x, z, r, len = 3) {
   box(L, x, 0, z, len, 0.9, 0.22, STEEL, { r, c2: STEEL_D });
-  glowBox(L, x, 0.9, z, len, 0.04, 0.26, '#ffb43f', { r });
+  box(L, x, 0.9, z, len + 0.04, 0.04, 0.26, '#6a665e', { r, bevel: 0.01 });
+  for (const side of [-1, 1]) { const [gx, gz] = rot(x, z, r, 0, side * 0.115); glowBox(L, gx, 0.78, gz, len - 0.1, 0.025, 0.01, '#c88a3a', { r }); }
   solidBox(L, x, z, r, len, 0.3, false, 9);
 }
 
@@ -156,7 +179,10 @@ export function flag(L, x, z, s = 1.5, t = null) {
 
 /** A fire in a drum: what people warm their hands at down here. */
 export function campfire(L, x, z, lit = true) {
-  cyl(L, x, 0, z, 0.38, 0.8, '#3a3230', { c2: '#1c1818', seg: 10 });
+  // a burnt-out steel drum: rolled ribs, a lipped rim, scorched toward the top
+  const d = cyl(L, x, 0, z, 0.34, 0.86, '#4a3a30', { c2: '#2a201c', seg: 16 }); d.surf = 'painted';
+  for (const y of [0.24, 0.58]) cyl(L, x, y, z, 0.355, 0.04, '#3a2e28', { seg: 16 });
+  cyl(L, x, 0.84, z, 0.36, 0.03, '#1c1614', { seg: 16, top: 0.33 });
   if (lit) {
     glowCyl(L, x, 0.78, z, 0.32, 0.05, '#ff9a3a', { seg: 10 });
     L.lights.push({ x, y: 1.0, z, c: [1, 0.55, 0.22], r: 11, kind: 'fire' });
@@ -177,20 +203,29 @@ export function railTrack(L, x0, z0, x1, z1) {
 }
 
 export function table(L, x, z, o = {}) {
-  cyl(L, x, 0, z, 0.12, 0.8, STEEL_D, { seg: 6 });
-  cyl(L, x, 0.8, z, 0.75, 0.08, STEEL_L, { c2: STEEL, seg: 10 });
+  // a round bar table: a weighted foot, a steel column, a laminate top with a metal edge; stools with a
+  // footring, a column and a padded seat
+  cyl(L, x, 0, z, 0.36, 0.05, STEEL_D, { seg: 16, top: 0.3 });
+  cyl(L, x, 0.05, z, 0.06, 0.95, '#4a4a52', { seg: 10 });
+  cyl(L, x, 1.0, z, 0.62, 0.03, '#6a665e', { seg: 20 });
+  cyl(L, x, 1.03, z, 0.6, 0.03, '#2e2a28', { seg: 20 });
   if (o.stools !== false) {
     for (let k = 0; k < 3; k++) {
-      const a = (k / 3) * Math.PI * 2 + (o.turn || 0);
-      cyl(L, x + Math.cos(a) * 1.15, 0, z + Math.sin(a) * 1.15, 0.24, 0.5, STEEL, { c2: STEEL_D, seg: 8 });
+      const a = (k / 3) * Math.PI * 2 + (o.turn || 0), sx = x + Math.cos(a) * 1.0, sz = z + Math.sin(a) * 1.0;
+      cyl(L, sx, 0, sz, 0.2, 0.03, STEEL_D, { seg: 12 });
+      cyl(L, sx, 0.03, sz, 0.035, 0.7, '#4a4a52', { seg: 8 });
+      cyl(L, sx, 0.3, sz, 0.17, 0.02, '#5a5a62', { seg: 12, top: 0.17 });
+      cyl(L, sx, 0.72, sz, 0.19, 0.07, '#3a2430', { c2: '#24161c', seg: 14 });
     }
   }
   solidDisc(L, x, z, 0.72, false, 9);
 }
 
 export function counter(L, x, z, r, len, o = {}) {
-  box(L, x, 0, z, len, 1.02, 0.78, STEEL, { r, c2: STEEL_D });
-  box(L, x, 1.02, z, len + 0.12, 0.08, 0.9, STEEL_L, { r });
+  box(L, x, 0, z, len - 0.1, 0.12, 0.66, '#0e0f14', { r });
+  box(L, x, 0.12, z, len, 0.9, 0.78, o.c || STEEL, { r, c2: STEEL_D });
+  box(L, x, 1.0, z, len + 0.14, 0.03, 0.92, '#6a665e', { r, bevel: 0.01 });
+  box(L, x, 1.02, z, len + 0.12, 0.06, 0.9, o.top || STEEL_L, { r });
   solidBox(L, x, z, r, len, 0.8, false, 11);
 }
 

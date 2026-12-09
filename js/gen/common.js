@@ -110,12 +110,12 @@ export const STREET_CLUTTER = [
   ['cyber/computer', 1.2, { s: [0.9, 1.0], clear: 2, tint: 'street' }],
   ['scifi/prop-itemholder', 2, { s: [1, 1.4], clear: 2, tint: 'deckprop', solid: 'low' }],
   ['scifi/prop-chest', 1.5, { s: [0.9, 1.1], clear: 2, tint: 'deckprop', solid: 'low' }],
-  ['station/container', 2, { s: [0.6, 0.75], clear: 3, tint: 'deckprop' }],
+  ['station/container', 2, { s: [0.6, 0.75], clear: 3, tint: 'freight' }],
 ];
 export const STREET_BULK = [
-  ['station/container-flat', 3, { s: [0.7, 0.85], clear: 4, tint: 'deckprop' }],
-  ['station/container-tall', 2, { s: [0.7, 0.85], clear: 3, tint: 'deckprop' }],
-  ['station/container-wide', 3, { s: [0.7, 0.85], clear: 3, tint: 'deckprop' }],
+  ['station/container-flat', 3, { s: [0.7, 0.85], clear: 4, tint: 'freight' }],
+  ['station/container-tall', 2, { s: [0.7, 0.85], clear: 3, tint: 'freight' }],
+  ['station/container-wide', 3, { s: [0.7, 0.85], clear: 3, tint: 'freight' }],
   ['station/skip', 2, { s: [0.7, 0.85], clear: 4, tint: 'deckprop' }],
   ['cyber/computer-large', 1, { s: [0.6, 0.7], clear: 3, tint: 'street' }],
 ];
@@ -128,12 +128,12 @@ export const STREET_LITTER = [
 ];
 export const HOLLOW_FLORA = [
   ['nat/mushroom_redGroup', 4, { solid: false, s: [1, 2.2], tint: 'hollow_glow' }],
-  ['nat/mushroom_tanTall', 3, { solid: false, s: [1.2, 2.6], tint: 'hollow_glow' }],
+  ['nat/mushroom_tanTall', 3, { solid: false, s: [1.2, 2.6], tint: 'hollow_sick' }],
   ['nat/statue_obelisk', 1.5, { s: [0.9, 1.5], clear: 3, tint: 'hollow' }],
   ['nat/statue_columnDamaged', 1.5, { s: [0.9, 1.3], clear: 3, tint: 'hollow' }],
   ['nat/stump_oldTall', 2, { clear: 2, tint: 'hollow' }],
   ['nat/tree_thin_dark', 1.5, { s: [0.9, 1.3], clear: 3, tint: 'hollow' }],
-  ['nat/grass_large', 4, { solid: false, tint: 'hollow_glow' }],
+  ['nat/grass_large', 4, { solid: false, tint: 'hollow_growth' }],
 ];
 
 /** Paint a wobbly path between two tile positions and reserve it. */

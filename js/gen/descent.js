@@ -6,6 +6,7 @@ import { TILE, PX, MACRO, SOLID, BLOCKS_SHOT, ROCK, GROUND, LOOT_NAMES, DESCENT,
 import { makeRng } from '../rng.js';
 import { createLevel, skinRock, box, cyl, paint, reserve, addFlags, setTile, validateLevel, buildNav, floodFrom, tileCentre, place, WALL } from '../level.js';
 import { TM, pickSystems } from './common.js';
+import { liftPlatform } from './props.js';
 
 const P = (m) => m * PX;
 const TAU = Math.PI * 2;
@@ -209,11 +210,13 @@ function build(spec, seed) {
       }
     }
     if (r.role === 'entrance') {
-      place(L, 'station/container-wide', cx + 2.8, cz + 2.4, { r: 0.4, s: 0.8, t: 'deckprop' });
+      place(L, 'scifi/prop-crate4', cx + 2.8, cz + 2.4, { r: 0.4, y: 0.6, t: 'deckprop' });
       paint(L, Math.floor((cx - 1.6) / TM), Math.floor((cz - 1.6) / TM), Math.floor((cx + 1.6) / TM), Math.floor((cz + 1.6) / TM), GROUND.plank);
-      for (const [a, b] of [[-1.7, -1.7], [1.7, -1.7], [-1.7, 1.7], [1.7, 1.7]]) { box(L, cx + a, 0, cz + b, 0.22, 4, 0.22, look.pillar); glow(cx + a, 0.3, cz + b, 0.24, 3.2, 0.06, '#ffd23f'); }
+      // the freight lift: guide posts with a dim amber lamp strip, a worn steel platform, the car's roof frame
+      for (const [a, b] of [[-1.7, -1.7], [1.7, -1.7], [-1.7, 1.7], [1.7, 1.7]]) { box(L, cx + a, 0, cz + b, 0.22, 4, 0.22, look.pillar); glow(cx + a, 2.2, cz + b, 0.24, 0.5, 0.05, '#c88a3a'); }
       box(L, cx, 3.9, cz, 3.7, 0.18, 3.7, look.cover2);
-      const ring = cyl(L, cx, 0.02, cz, 1.5, 0.03, '#ffd23f', { seg: 18 }); ring.glow = true;
+      liftPlatform(L, cx, cz, 0, 3.1, { lamp: false });
+      L.lights.push({ x: cx, y: 3.4, z: cz, c: [0.8, 0.52, 0.2], r: 6, kind: 'lantern' });
       L.start = { x: P(cx), y: P(cz), a: -Math.PI / 2 };
     } else if (r.role === 'combat' || r.role === 'boss') {
       // cover laid out in a few patterns, always leaving lanes through the middle

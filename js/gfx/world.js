@@ -38,8 +38,9 @@ export const THEMES = {
     cap: [15, 16, 25], rockTint: null,
   },
   hollow: {
-    ground: { ...BASE_GROUND, [G.sand]: [74, 64, 100], [G.trail]: [88, 76, 116], [G.rockfloor]: [64, 56, 90], [G.hollow]: [52, 44, 78], [G.grass]: [84, 80, 120], [G.camp]: [60, 52, 80] },
-    cap: [70, 58, 100], rockTint: 'hollow',
+    // cold grey-brown stone; the Hollow's own ground a black glass with the faintest violet in it
+    ground: { ...BASE_GROUND, [G.sand]: [70, 66, 62], [G.trail]: [82, 77, 72], [G.rockfloor]: [62, 58, 56], [G.hollow]: [44, 40, 46], [G.grass]: [58, 60, 52], [G.camp]: [64, 60, 58] },
+    cap: [52, 48, 48], rockTint: 'hollow',
   },
 };
 const HARD = new Set([G.wood, G.plank, G.paving, G.field]);
@@ -60,6 +61,19 @@ function valueNoise(x, y, seed) {
 // wood and stone from the older kits are painted as dark plate wherever nothing says otherwise
 const OLD_KIT = /^(nat|west|forest|arena)\/(?!rock_|stone_|rocks)/;
 const hexRgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+
+/**
+ * How much a code-built box's edges are chamfered (metres): furniture-sized boxes get a bevel that catches
+ * the light, so they read as made things and not grey blocks. Lit strips, slabs and walls longer than 4 m,
+ * and thin panels stay hard-edged; a piece may say `bevel: <metres>` or `bevel: 0` itself.
+ */
+export function bevelOf(p) {
+  if (p.bevel != null) return p.bevel;
+  if (p.glow) return 0;
+  const lo = Math.min(p.sx, p.sz), hi = Math.max(p.sx, p.sz);
+  if (lo < 0.12 || p.sy < 0.1 || hi > 4) return 0;
+  return Math.min(0.05, 0.012 + lo * 0.03, p.sy * 0.2);
+}
 
 export function buildWorld(assets, L, opts = {}) {
   const THREE = window.THREE;
@@ -180,7 +194,11 @@ export function buildWorld(assets, L, opts = {}) {
   const rockTinted = (m) => theme.rockTint && (m.startsWith('cave/') || m.startsWith('nat/rock_') || m.startsWith('nat/stone_') || m.startsWith('forest/rocks'));
   const addPiece = (m, p) => {
     m.surface = p.surf ? SURF[p.surf] ?? SURF.auto : SURF.auto;   // a box or cylinder may name its surface
-    if (p.m === '@box') m.addBox(p.x, p.y, p.z, p.sx, p.sy, p.sz, p.r, hexRgb(p.c), p.c2 ? hexRgb(p.c2) : null);
+    if (p.m === '@box') {
+      const b = bevelOf(p);
+      if (b > 0) m.addBevelBox(p.x, p.y, p.z, p.sx, p.sy, p.sz, p.r, hexRgb(p.c), p.c2 ? hexRgb(p.c2) : null, b);
+      else m.addBox(p.x, p.y, p.z, p.sx, p.sy, p.sz, p.r, hexRgb(p.c), p.c2 ? hexRgb(p.c2) : null);
+    }
     else if (p.m === '@cyl') m.addCyl(p.x, p.y, p.z, p.sx, p.sy, p.sz, hexRgb(p.c), p.c2 ? hexRgb(p.c2) : null, p.seg, p.axis || 'y', p.r || 0);
     else if (!p.glow && opts.swaps !== false && drawSwap(assets, m, p, L.theme === 'hollow' ? 'hollow' : null)) { /* a scanned prop in its place (props.js) */ }
     else m.add(p.m, p.x, p.y, p.z, p.r, p.s, p.t || (rockTinted(p.m) ? theme.rockTint : OLD_KIT.test(p.m) ? 'timber' : null), p.shade || 1);
@@ -188,8 +206,8 @@ export function buildWorld(assets, L, opts = {}) {
   // lit things (neon, screens) are drawn unshaded, in a mesh of their own
   const glowM = new Merger(assets);
   for (const p of L.pieces) addPiece(p.glow ? glowM : sectorAt(p.x, p.z), p);
-  // scanned clutter along the walls (props.js CLUTTER), drawn only
-  if (opts.place && opts.clutter !== false) placeClutter(assets, L, opts.place, seed, sectorAt, TM);
+  // scanned clutter along the walls: what the level lists (gen/dress.js chose it and made it solid)
+  if (opts.clutter !== false) placeClutter(assets, L, sectorAt);
   if (!glowM.empty) {
     const mesh = new THREE.Mesh(glowM.build(), assets.glowMaterial());
     group.add(mesh);
