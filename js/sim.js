@@ -2215,7 +2215,7 @@ function damageEnemy(sim, e, dmg, ang, stagger = false, byId = 0) {
   }
 }
 
-function killEnemy(sim, e, ang) {
+export function killEnemy(sim, e, ang) {
   const s = sim.state, p = s.player;
   const def = ENEMIES[e.kind];
   const flaring = e.state === 'flare';
