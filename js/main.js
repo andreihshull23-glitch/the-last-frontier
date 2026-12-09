@@ -635,6 +635,10 @@ function dispatch(events) {
       case 'node_hit': audio.play('zap', 0.4); break;
       case 'severed': audio.play('zap'); audio.play('disrupt', 0.6); break;
       case 'kickback': audio.play('kick'); break;
+      // the first gun Rook ever picks up: say how guns work (once, a viewer setting)
+      case 'gun_taken':
+        if (!app.settings.tipGun) { setSetting('tipGun', true); toast(renderer, 'Found guns are yours for the rest of the trip, floor to floor. Ride up or go down and they are gone. Unlock guns at Tess\'s counter so the caches drop them, and pick one as your loadout.', 'story', true); }
+        break;
       default: break;
     }
   }

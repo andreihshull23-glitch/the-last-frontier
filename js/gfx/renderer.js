@@ -422,7 +422,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       const inner = new THREE.Group();
       inner.add(body, lid);
       if (lamp) { inner.add(lamp); o.caseLamp = lamp; }
-      if (it.armory) { const ring = new THREE.Mesh(G.ring, basic('#ffb43f', { opacity: 0.8, side: THREE.DoubleSide })); ring.scale.setScalar(0.9); ring.position.y = 0.05; g.add(ring); const beam = new THREE.Mesh(G.box, basic('#ffb43f', { opacity: 0.25, blending: THREE.AdditiveBlending })); beam.scale.set(0.12, 6, 0.12); beam.position.y = 3; g.add(beam); }
+      if (it.armory) { const ring = new THREE.Mesh(G.ring, basic('#ffb43f', { opacity: 0.8, side: THREE.DoubleSide })); ring.scale.setScalar(0.9); ring.position.y = 0.05; g.add(ring); const beam = new THREE.Mesh(G.box, basic('#ffb43f', { opacity: 0.25, blending: THREE.AdditiveBlending })); beam.scale.set(0.16, 18, 0.16); beam.position.y = 9; g.add(beam); o.beam = beam; }
       inner.rotation.y = it.a || 0;
       g.add(inner);
       o.lid = lid;
@@ -1767,6 +1767,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         o.spin.position.y = 0.95 + Math.sin(r.time * 2.4 + it.id) * 0.08;
         o.ring.material.opacity = 0.5 + Math.sin(r.time * 4 + it.id) * 0.2;
       } else if (it.kind === 'cache') {
+        if (o.beam) o.beam.visible = !it.done;
         if (o.lockRing) { o.lockRing.visible = Boolean(it.secret) && !it.done; o.lockRing.material.opacity = 0.5 + Math.sin(r.time * 3 + it.id) * 0.25; }
         const target = it.done ? 1 : 0;
         if (o.open !== target) { o.open += Math.sign(target - o.open) * Math.min(Math.abs(target - o.open), dt * 3); o.lid.rotation.z = o.open * 2.2; }

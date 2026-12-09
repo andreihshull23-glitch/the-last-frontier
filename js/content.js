@@ -86,6 +86,27 @@ export const GUN_ORDER = ['revolver', 'rifle', 'shotgun', 'smg', 'longrifle', 'p
 /** The gun every drifter rides out with. Everything else is found on the ride. */
 export const START_GUN = 'revolver';
 
+// ---- getting guns ------------------------------------------------------
+// Three ways a gun reaches Rook's hands on a trip (see CLAUDE.md, "Guns"):
+// 1. the loadout: one unlocked gun picked at the gun counter or the first lift stop, given full on the first floor;
+// 2. the weapons cache on every floor, on the way to the objective and marked on the HUD (a gun from `pool`);
+// 3. people who carry guns drop one now and then (`drops`: enemy kind -> guns it can leave, first one in the pool that
+//    Rook does not have; `chance` per kill, `perFloor` caps it so a floor gives about one extra gun at most).
+export const LOADOUT = {
+  // reserve rounds that come with the loadout gun, so it starts full and can be reloaded
+  reserve: { cartridges: 36, shells: 12 },
+};
+export const GUN_DROPS = {
+  perFloor: 1,
+  elite: 2,          // an elite's chance is this many times higher
+  drops: {
+    gunman: { chance: 0.12, guns: ['rifle', 'smg', 'bouncer'] },
+    bandit: { chance: 0.05, guns: ['shotgun', 'scatter'] },
+    trooper: { chance: 0.12, guns: ['pulse', 'scatter', 'smg'] },
+    bounty: { chance: 0.6, guns: ['bouncer', 'longrifle', 'rifle'] },
+  },
+};
+
 // ---- relics: passive items found on a ride and lost when it ends -------------------------
 // `mod` multiplies or adds to the run's modifiers (see sim.js, runMods).
 export const RELICS = {
@@ -942,6 +963,7 @@ export const ASK = {
       'It does not want anything the way we want things. It wants more of itself. The husks are what that looks like from outside.',
       'You held a piece of it. You saw yourself walking behind you. I would not ask you how that felt; I would just buy you a drink.',
     ] },
+    { q: 'Where do I get guns?', a: 'Three ways. Tess sends one down with you: pick it at her counter or at the lift, and you start every trip holding it. Every floor has a weapons cache on the way to the job, amber beam, marked on your HUD. And Saints, gunhands and troopers drop what they carry, now and then. What you find is yours until you go up or go down. Pay Tess to build a gun and it starts turning up in caches.' },
     { q: 'Any advice?', a: [
       'Gangers talk, machines do not. If it is quiet, it is a machine. If it is shouting, you have about three seconds.',
       'Scout walkers fire flares. Kill them first or you will be fighting the whole district.',

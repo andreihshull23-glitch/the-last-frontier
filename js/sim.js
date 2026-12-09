@@ -10,7 +10,7 @@ import {
   TOWER, ALERT, BLACKOUT,
   RELIC_FX, TRAIT_FX, BOSSES, relicPool,
   ECHO_STAGES, ECHO_LINES, FLOOR_SYSTEMS, FLOOR_TERMINALS, CORRUPT_LINES, RECORDS_LINES, RECORDS_RELAY, SECRETS, RUN_EVENTS, EVENT_TONE, MEMORY,
-  SHORTCUTS, SHORTCUT_RULES, COMMS,
+  SHORTCUTS, SHORTCUT_RULES, COMMS, LOADOUT, GUN_DROPS,
 } from './content.js';
 import { makeRng } from './rng.js';
 import { buildNav, nearestNav, floodFrom } from './level.js';
@@ -76,10 +76,12 @@ function segCircle(x0, y0, x1, y1, cx, cy, r) {
 export function createSim(config, level) {
   const ch = config.character;
   const town = config.mode === 'town';
-  // A ride starts with the sidearm; everything else is found. In town you may try every gun you have unlocked.
+  // A ride starts with the sidearm and the loadout (one unlocked gun, picked on the deck); everything else is found.
+  // In town you may try every gun you have unlocked.
   const carry = config.carry || null;
   const pool = config.pool || [];
-  const owned = carry ? Object.keys(carry.mags) : town ? GUN_ORDER.filter((g) => g === START_GUN || pool.includes(g)) : [START_GUN];
+  const loadout = !town && !carry && GUNS[config.loadout] && config.loadout !== START_GUN ? config.loadout : null;
+  const owned = carry ? Object.keys(carry.mags) : town ? GUN_ORDER.filter((g) => g === START_GUN || pool.includes(g)) : loadout ? [START_GUN, loadout] : [START_GUN];
   const upgrades = config.armory?.upgrades || [];
   // a trip's first floor can start with relics: the Resistance Network's drop, an investigation's payoff
   const relics = carry ? carry.relics.filter((r) => RELICS[r]) : [...new Set((config.startRelics || []).filter((r) => RELICS[r]))];
@@ -105,9 +107,9 @@ export function createSim(config, level) {
       aim: level.start.a || 0,
       dodgeT: 0, dodgeX: 0, dodgeY: 0, iframes: 0, recoverT: 0,
       sprinting: false, sprintLock: 0, stepT: 0,
-      gun: carry?.gun && mags[carry.gun] !== undefined ? carry.gun : START_GUN, mags, rest: {},
+      gun: carry?.gun && mags[carry.gun] !== undefined ? carry.gun : loadout || START_GUN, mags, rest: {},
       relics, pulses: carry ? carry.pulses + mods0.pulses : PULSE.start, jumpT: 0, jumpCd: 0, jumpX: level.start.x, jumpY: level.start.y, shotCount: 0, reviveUsed: false,
-      ammo: carry ? { ...carry.ammo } : { cartridges: ch.cartridges ?? AMMO.cartridges.start, shells: ch.shells ?? 0 },
+      ammo: carry ? { ...carry.ammo } : loadoutAmmo({ cartridges: ch.cartridges ?? AMMO.cartridges.start, shells: ch.shells ?? 0 }, loadout),
       dynamite: carry ? carry.dynamite : ch.dynamite ?? 0, bandages: carry ? carry.bandages : ch.bandages ?? 0,
       fireCd: 0, fireBuffer: 0, fanQueue: 0, fanT: 0, reloading: false, reloadT: 0, swapT: 0, throwCd: 0,
       healT: 0, hurtT: 0, lastHitBy: null, charmUsed: false, shotT: -9,
@@ -182,12 +184,12 @@ export function createSim(config, level) {
   }
   for (const l of level.lights) if (l.kind === 'fire') state.lights.push({ x: l.x * PX, y: l.z * PX, kind: 'fire', r: 150, t: -1 });
 
-  // one cache on every run is a weapons cache: far from the lift, on the map from the start, a gun inside
+  // one cache on every floor is a weapons cache: on the way to the job, on the map and the HUD from the start, a gun inside
   if (!town) {
     const caches = state.interactables.filter((i) => i.kind === 'cache');
     if (caches.length) {
-      const far = caches.reduce((a, b) => (Math.hypot(b.x - level.start.x, b.y - level.start.y) > Math.hypot(a.x - level.start.x, a.y - level.start.y) ? b : a));
-      far.armory = true; far.known = true; far.seen = true; far.tier = Math.max(far.tier, 1);
+      const box = pickArmory(sim, caches);
+      box.armory = true; box.known = true; box.seen = true; box.tier = Math.max(box.tier, 1);
     }
     // the floor's own terminals, its secrets, what the stratum remembers; on a trip, its run events
     dressFloor(sim);
@@ -206,6 +208,8 @@ export function createSim(config, level) {
     if (clockStart === 'night') emit(sim, 'toast', { text: 'The district is already in lockdown. They will be moving soon.', tone: 'warn' });
     if (level.dark) emit(sim, 'toast', { text: 'No power down here. Watch the edges of the lamp.', tone: 'warn' });
     if (!carry) for (const r of relics) emit(sim, 'toast', { text: `Waiting at the lift: ${RELICS[r].name}. ${RELICS[r].desc}`, tone: 'good', long: true });
+    if (loadout) emit(sim, 'toast', { text: `Loadout: the ${GUNS[loadout].name.toLowerCase()}, full, beside the sidearm. 1 and 2 switch.`, tone: 'good' });
+    if (state.interactables.some((i) => i.armory)) emit(sim, 'comms', { who: 'Tess', text: carry ? 'Weapons cache on this floor too. Amber beam, marked.' : 'Weapons cache is marked on your HUD. Amber beam, on your way in. There is a gun in it.' });
     if (config.relicGift && RELICS[config.relicGift]) emit(sim, 'toast', { text: `Taken from the elite floor: ${RELICS[config.relicGift].name}. ${RELICS[config.relicGift].desc}`, tone: 'good', long: true });
     // WARDEN has a file on Rook from earlier runs, and says so
     const W = state.warden;
@@ -323,6 +327,39 @@ function weighted(sim, list, weight) {
   for (const x of list) { roll -= weight(x); if (roll <= 0) return x; }
   return list[list.length - 1];
 }
+/** The loadout gun comes with reserve rounds of its kind (LOADOUT.reserve), at least. */
+function loadoutAmmo(ammo, gun) {
+  const kind = gun && GUNS[gun].ammo;
+  if (kind && LOADOUT.reserve[kind]) ammo[kind] = Math.max(ammo[kind] || 0, LOADOUT.reserve[kind]);
+  return ammo;
+}
+/**
+ * The floor's weapons cache: the cache on the walk from the lift to the job, nearest its middle.
+ * The job is the primary objective, else a target to kill, else the farthest exit. Walking distances (flood over nav).
+ */
+function pickArmory(sim, caches) {
+  const s = sim.state, L = sim.level, nav = sim.cache.nav;
+  const from = floodFrom(L, nav, L.start.x, L.start.y);
+  const at = (f, x, y) => { const i = navIdx(sim, x, y); return i >= 0 ? f[i] : -1; };
+  const reach = caches.filter((c) => at(from, c.x, c.y) >= 0);
+  if (!reach.length) return caches[0];
+  const exits = s.interactables.filter((i) => i.kind === 'exit' && at(from, i.x, i.y) >= 0);
+  const goal = s.interactables.find((i) => i.kind === 'objective' && i.role === 'primary') || s.interactables.find((i) => i.kind === 'objective')
+    || s.enemies.find((e) => e.target) || exits.sort((a, b) => at(from, b.x, b.y) - at(from, a.x, a.y))[0];
+  const D = goal ? at(from, goal.x, goal.y) : -1;
+  if (D <= 0) {
+    // nowhere to walk to: the cache nearest half the farthest one's distance
+    const far = Math.max(...reach.map((c) => at(from, c.x, c.y)));
+    return reach.reduce((a, b) => (Math.abs(at(from, b.x, b.y) - far / 2) < Math.abs(at(from, a.x, a.y) - far / 2) ? b : a));
+  }
+  const to = floodFrom(L, nav, goal.x, goal.y);
+  const score = (c) => {
+    const a = at(from, c.x, c.y), b = at(to, c.x, c.y);
+    const detour = b >= 0 ? Math.max(0, a + b - D) : D;
+    return Math.abs(a - D * 0.5) + 1.5 * detour + (a > D ? D : 0) + (a < D * 0.15 ? D * 0.5 : 0);
+  };
+  return reach.reduce((x, y) => (score(y) < score(x) ? y : x));
+}
 /** A gun the drifter does not have, from the ones this campaign can find. Higher tiers are rarer. */
 function rollGun(sim, luck = 1) {
   const s = sim.state, p = s.player;
@@ -357,7 +394,7 @@ function takeItem(sim, it) {
     if (s.coin < it.price) { emit(sim, 'toast', { text: `That costs ${it.price} coin. You have ${s.coin}.`, tone: 'bad' }); return; }
     s.coin -= it.price;
   }
-  if (it.gun) giveGun(sim, it.gun);
+  if (it.gun) { giveGun(sim, it.gun); emit(sim, 'gun_taken', { gun: it.gun }); }
   else if (it.relic) giveRelic(sim, it.relic);
   else if (it.heal) { p.hp = Math.min(p.maxHp, p.hp + it.heal); emit(sim, 'healed', { amount: it.heal, x: p.x, y: p.y }); }
   it.done = true;
@@ -2216,6 +2253,7 @@ function killEnemy(sim, e, ang) {
       s.pickups.push({ id: s.nextId++, kind: 'ammo', ammo: shells ? 'shells' : 'cartridges', x: e.x + jit(), y: e.y + jit(), amount: shells ? sim.rng.int(3, 5) : sim.rng.int(6, 11) });
     }
   }
+  enemyGunDrop(sim, e);
   if (e.elite) {
     const jit = () => sim.rng.range(-14, 14);
     for (let k = 0; k < 3; k++) s.pickups.push({ id: s.nextId++, kind: 'cash', x: e.x + jit(), y: e.y + jit(), amount: sim.rng.int(4, 9) });
@@ -2227,6 +2265,20 @@ function killEnemy(sim, e, ang) {
   if (flaring) emit(sim, 'toast', { text: 'Scout down before the flare went up.', tone: 'good' });
   if (e.named || e.prize) markedDown(sim, e);
   if (s.boss === e.id) s.boss = null;
+}
+
+/** People who carry guns drop one now and then (GUN_DROPS): one Rook does not have, from the pool; at most `perFloor`. */
+function enemyGunDrop(sim, e) {
+  const s = sim.state, p = s.player, d = GUN_DROPS.drops[e.kind];
+  if (!d || s.mode === 'town' || (s.gunDrops || 0) >= GUN_DROPS.perFloor) return;
+  const pool = s.config.pool || [];
+  const lying = (g) => s.interactables.some((i) => i.kind === 'gun' && !i.done && i.gun === g);
+  const g = d.guns.find((k) => GUNS[k] && pool.includes(k) && p.mags[k] === undefined && !lying(k));
+  if (!g || !sim.rng.chance(Math.min(1, d.chance * (e.elite ? GUN_DROPS.elite : 1)))) return;
+  s.gunDrops = (s.gunDrops || 0) + 1;
+  dropItem(sim, e.x, e.y + 26, { gun: g });
+  const who = ENEMIES[e.kind].name;
+  emit(sim, 'toast', { text: `${who[0].toUpperCase() + who.slice(1)} dropped a ${GUNS[g].name.toLowerCase()}. Walk over and take it.`, tone: 'good' });
 }
 
 function separate(sim) {
@@ -3222,7 +3274,7 @@ export function inBlackout(s, x, y) {
 const blackoutSight = (s, e) => (!s.blackout ? 1 : s.blackout.kind === 'full' ? BLACKOUT.full.sight : inBlackout(s, e.x, e.y) ? BLACKOUT.partial.sight : 1);
 const towerElite = (s) => (towerHigh(s, 'security') ? TOWER.security.elite : 0) + (alertStage(s.alert || 0) >= 1 ? ALERT.elevated.elite : 0);
 /** Powered loot (the weapons cache, the cargo chute) will not open in a full blackout. */
-const powerLocked = (s, it) => powerOut(s) && ((it.kind === 'cache' && it.armory) || (it.kind === 'infra' && it.sys === 'chute'));
+export const powerLocked = (s, it) => powerOut(s) && ((it.kind === 'cache' && it.armory) || (it.kind === 'infra' && it.sys === 'chute'));
 /** How long the lift takes to answer: longer at CRITICAL. */
 export const extractTime = (s) => PLAYER.extractTime * (alertStage(s.alert || 0) >= 3 ? ALERT.critical.extract : 1);
 
