@@ -3165,7 +3165,7 @@ function useOverride(sim) {
     case 'shortcut': openShortcut(sim, t.it, 'override'); break;
     default: break;
   }
-  if (t.it) systemDisrupted(sim, t.it.sys);
+  if (t.it) systemDisrupted(sim, t.it.sys, kept);
   emit(sim, 'hacked', { type: t.type, id: t.e?.id ?? null, x: at.x, y: at.y, spikes: p.spikes, kept });
 }
 
@@ -3619,9 +3619,9 @@ export function towerState(sim) {
 /** Systems whose use counts as disrupting the tower (Relay capacitor, Ghost protocol, the Saboteur). */
 const DISRUPT = new Set(['relay', 'generator', 'fabricator', 'hatch', 'junction', 'checkpoint', 'terminal', 'beacon', 'conduit', 'node']);
 /** A tower system was worked or overridden: start the timers the relics run on. */
-function systemDisrupted(sim, sys) {
+function systemDisrupted(sim, sys, free = false) {
   const s = sim.state, md = sim.cache.mods;
-  if (md.relayCap) s.fx.relay = RELIC_FX.relayCap.time;
+  if (md.relayCap && !free) s.fx.relay = RELIC_FX.relayCap.time;
   if (md.ghost) s.fx.ghost = RELIC_FX.ghost.time;
   if (md.sabotage) {
     lowerAlert(sim, RELIC_FX.sabotage.lower);

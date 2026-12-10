@@ -85,22 +85,120 @@ test('an expedition settles exactly once; going down costs the kit, not the runn
   assert.equal(c.deaths, 1);
 });
 
-test('plug-ins are bought once and fitted one at a time', () => {
+test('plug-ins: Opal sells only the cheap ones, Doc fits for a fee, one socket until the splice bench', () => {
+  const { PLUGINS, INVESTMENTS } = CONTENT;
   const c = campaign();
   const first = c.character.trait;
+  assert.ok(TRAITS[first].starter, 'the first plug-in is one of the drawer');
   assert.deepEqual(R.ownedPlugins(c), [first]);
-  const other = Object.keys(TRAITS).find((t) => t !== first && t !== 'leather');
-  assert.equal(R.canBuyPlugin(c, other).ok, false, 'costs creds');
+  assert.deepEqual(R.fittedPlugins(c.character), [first]);
+  assert.equal(R.pluginSlots(c), 1, 'one socket to start');
+  // Opal's shop: only the cheap ones
+  const good = Object.keys(TRAITS).find((t) => !TRAITS[t].shop && t !== first);
+  assert.equal(R.canBuyPlugin(c, good).reason, 'Salvage only');
+  const cheap = Object.keys(TRAITS).find((t) => TRAITS[t].shop && t !== first);
+  assert.equal(R.canBuyPlugin(c, cheap).ok, false, 'costs creds');
   c.cash = 1000;
-  assert.ok(R.buyPlugin(c, other).ok);
-  assert.equal(R.buyPlugin(c, other).ok, false, 'already owned');
+  assert.ok(R.buyPlugin(c, cheap).ok);
+  assert.equal(R.buyPlugin(c, cheap).ok, false, 'already owned');
   assert.equal(c.character.trait, first, 'buying does not fit it');
-  assert.ok(R.fitPlugin(c, other).ok);
-  assert.equal(c.character.trait, other);
+  assert.deepEqual(R.trayPlugins(c), [cheap], 'it waits on the tray');
+  // one socket: pull the first, then fit
+  assert.equal(R.canFitPlugin(c, cheap).ok, false, 'the one socket is taken');
+  const cash0 = c.cash;
+  assert.ok(R.pullPlugin(c, first).ok);
+  assert.equal(c.cash, cash0 - PLUGINS.pull);
+  assert.deepEqual(R.fittedPlugins(c.character), []);
+  assert.ok(R.fitPlugin(c, cheap).ok);
+  assert.equal(c.cash, cash0 - PLUGINS.pull - PLUGINS.fit, 'Doc charges to fit');
+  assert.equal(c.character.trait, cheap);
   assert.equal(R.fitPlugin(c, 'nope').ok, false);
+  // the splice bench: a second socket (it needs the clinic restocked first)
+  assert.equal(R.canInvest(c, 'splice').ok, false);
+  assert.ok(R.invest(c, 'clinic').ok);
+  assert.ok(R.invest(c, 'splice').ok, INVESTMENTS.splice.name);
+  assert.equal(R.pluginSlots(c), 2);
+  assert.ok(R.fitPlugin(c, first).ok);
+  assert.deepEqual(R.fittedPlugins(c.character).sort(), [first, cheap].sort());
+  // the run takes both
+  const b = R.beginExpedition(c, R.availableMissions(c)[0].id, 5);
+  assert.deepEqual([...b.config.character.traits].sort(), [first, cheap].sort());
+  R.resolveExpedition(c, { expeditionId: c.activeExpedition.id, outcome: 'missing' });
   // a save keeps them
   const back = R.fromSavePayload(JSON.parse(JSON.stringify(R.toSavePayload(c))));
-  assert.deepEqual(back.campaign.plugins.sort(), [first, other].sort());
+  assert.deepEqual(back.campaign.plugins.sort(), [first, cheap].sort());
+  assert.deepEqual(R.fittedPlugins(back.campaign.character).sort(), [first, cheap].sort());
+});
+
+test('every plug-in has a drawback, and the drawback is on while it is fitted', async () => {
+  const { pluginMods } = CONTENT;
+  const { createSim: make } = await import('../js/sim.js');
+  for (const [id, t] of Object.entries(TRAITS)) {
+    assert.ok(t.drawback && Object.keys(t.minus || {}).length, `${id} has a drawback`);
+    const m = pluginMods([id]);
+    const worse = Object.entries(t.minus).every(([k, v]) => (k === 'maxHp' ? m.maxHp < (t.fx?.maxHp || 0) + 1 : k === 'heal' || k === 'speed' || k === 'regen' ? m[k] < 1 : m[k] > 1));
+    assert.ok(worse, `${id}: the drawback makes things worse`);
+  }
+  // the Subdermal plating: more health, a slower walk
+  const c = campaign();
+  c.cash = 2000; c.plugins.push('leather');
+  R.pullPlugin(c, c.character.trait); R.fitPlugin(c, 'leather');
+  assert.equal(R.maxHp(c.character), 100 + TRAITS.leather.fx.maxHp);
+  const slow = ride(c, R.availableMissions(c)[0].id).sim;
+  assert.ok(Math.abs(slow.cache.plug.speed - TRAITS.leather.minus.speed) < 1e-9, 'the drawback is in the run');
+  // the Salvage scanner pings: the alert rises faster
+  const plain = armed([]);
+  const before = plain.s.alert;
+  const { raiseAlert } = await import('../js/sim.js');
+  raiseAlert(plain.sim, 10);
+  const base = plain.s.alert - before;
+  plain.sim.cache.plug = pluginMods(['scavenger']);
+  const b2 = plain.s.alert; raiseAlert(plain.sim, 10);
+  assert.ok(plain.s.alert - b2 > base * 1.1, 'the scanner raises the alert faster');
+  void make;
+});
+
+test('a plug-in salvaged off a machine is a find: carried home it lands on Doc\'s tray, lost if Rook goes down', async () => {
+  const { PLUGINS } = CONTENT;
+  const { killEnemy } = await import('../js/sim.js');
+  const salvage = (outcome) => {
+    const c = campaign();
+    const { sim } = ride(c, R.availableMissions(c)[0].id);
+    const s = sim.state, p = s.player;
+    PLUGINS.salvage.robot = 1;     // make it certain for the test
+    const [robot] = lineUp(sim, ['guard']);
+    killEnemy(sim, robot, 0);
+    PLUGINS.salvage.robot = 0.035;
+    const drop = s.pickups.find((k) => k.kind === 'plugin');
+    assert.ok(drop && TRAITS[drop.plugin], 'a plug-in dropped');
+    assert.ok(sim.events.some((e) => e.type === 'plugin_drop'));
+    drop.x = p.x; drop.y = p.y;
+    run(sim, 0.1, {});
+    const find = s.carried.loot.find((l) => l.plugin === drop.plugin);
+    assert.ok(find && find.bulk === PLUGINS.bulk, 'picked up: a find with bulk');
+    if (outcome === 'died') { p.hp = 0; run(sim, 4); }
+    else {
+      const ex = s.interactables.find((i) => i.kind === 'exit');
+      p.x = ex.x; p.y = ex.y;
+      run(sim, 0.2, { interactPressed: true });
+      run(sim, 8, { interactHeld: true });
+    }
+    assert.equal(s.report.outcome, outcome);
+    const owned0 = R.ownedPlugins(c).includes(drop.plugin);
+    const r = R.resolveExpedition(c, s.report);
+    return { c, id: drop.plugin, r, owned0 };
+  };
+  const home = salvage('extracted');
+  if (!home.owned0) {
+    assert.ok(R.trayPlugins(home.c).includes(home.id), 'carried home: on Doc\'s tray');
+    home.c.cash = 500;
+    R.pullPlugin(home.c, home.c.character.trait);
+    assert.ok(R.fitPlugin(home.c, home.id).ok, 'Doc fits it');
+    assert.ok(R.fittedPlugins(home.c.character).includes(home.id));
+  } else assert.ok(home.r.lines.some((l) => /Doc buys it/.test(l.value)), 'a spare sells to Doc');
+  const lost = salvage('died');
+  if (!lost.owned0) assert.ok(!R.ownedPlugins(lost.c).includes(lost.id), 'went down with it: gone');
+  assert.ok(lost.r.lost.some((n) => /Plug-in/.test(n)), 'listed as lost');
 });
 
 test('giving up brings the drifter home alive', () => {
@@ -325,6 +423,33 @@ test('the Descent: rooms seal, clear and pay, and floors chain', () => {
   assert.equal(c.descentBest, 1);
 });
 
+test('a save from the Override meter\'s day: one plug-in fitted, the rest on the tray, a jack spike to start', () => {
+  const c = campaign();
+  const payload = JSON.parse(JSON.stringify(R.toSavePayload(c)));
+  // the old shape: one `trait`, no `traits`, no `spikes`; plug-ins bought at the old rig shop
+  const ch = payload.campaign.character;
+  delete ch.traits; delete ch.spikes;
+  ch.trait = 'jtap';
+  payload.campaign.plugins = ['steady', 'jtap', 'backdoor', 'kickback', 'no_such_plugin'];
+  const r = R.fromSavePayload(payload);
+  assert.ok(r.ok);
+  const back = r.campaign;
+  assert.deepEqual(R.fittedPlugins(back.character), ['jtap'], 'the fitted one stays fitted');
+  assert.deepEqual(back.plugins.sort(), ['backdoor', 'jtap', 'kickback', 'steady'], 'every plug-in owned is kept; unknown ones are dropped');
+  assert.deepEqual(R.trayPlugins(back).sort(), ['backdoor', 'kickback', 'steady'], 'the rest wait on Doc\'s tray, refittable');
+  assert.equal(back.character.spikes, 1, 'a jack spike to start with');
+  // a save with more fitted than there are sockets: the extras go on the tray
+  const p2 = JSON.parse(JSON.stringify(payload));
+  p2.campaign.character.traits = ['steady', 'kickback'];
+  const r2 = R.fromSavePayload(p2).campaign;
+  assert.deepEqual(R.fittedPlugins(r2.character), ['steady']);
+  assert.ok(R.trayPlugins(r2).includes('kickback'));
+  // and it round-trips
+  const again = R.fromSavePayload(JSON.parse(JSON.stringify(R.toSavePayload(back)))).campaign;
+  assert.deepEqual(R.fittedPlugins(again.character), ['jtap']);
+  assert.equal(again.character.spikes, 1);
+});
+
 test('old saves land on the right chapter after the two new ones', () => {
   const c = campaign();
   const payload = R.toSavePayload(c);
@@ -503,54 +628,105 @@ test('tower systems: every district has some, and each one changes the floor', a
   }
 });
 
-test('Override: needs charge, takes control of a machine, which then fights for Rook', async () => {
-  const { OVERRIDE } = await import('../js/content.js');
+test('jack spikes: T spends one on a machine, which then fights for Rook; none left, nothing happens', async () => {
+  const { OVERRIDE } = CONTENT;
   const { sim, s } = armed([]);
   const p = s.player;
   const [robot, man] = lineUp(sim, ['guard', 'bandit']);
   man.x = robot.x + 120; man.y = robot.y;
   p.aim = 0;
-  p.hack = 0;
+  s.tower.network = 90;     // no free spikes from a dead network
+  p.spikes = 0;
   update(sim, 1 / 60, { hack: true });
-  assert.ok(!(robot.hackT > 0), 'no charge, no override');
-  p.hack = OVERRIDE.max;
+  assert.ok(!(robot.hackT > 0), 'no spike, no override');
+  p.spikes = 2;
   update(sim, 1 / 60, { hack: true, ax: robot.x, ay: robot.y });
   assert.ok(robot.hackT > 0, 'the machine is ours');
-  assert.ok(p.hack < OVERRIDE.max, 'charge spent');
+  assert.equal(p.spikes, 1, 'one spike spent');
   const hp0 = man.hp;
   run(sim, 3, {});
-  assert.ok(man.hp < hp0, 'the hacked machine shot its own side');
+  assert.ok(man.hp < hp0, 'the spiked machine shot its own side');
   // a shield can be stripped
   const [, shielded] = lineUp(sim, ['bandit', 'bandit']);
   shielded.shield = shielded.shieldMax = 200; shielded.elite = 'shielded';
   shielded.x = p.x + 100; shielded.y = p.y;
-  p.hack = OVERRIDE.max;
   update(sim, 1 / 60, { hack: true });
   assert.equal(shielded.shield, 0, 'shield stripped');
+  assert.equal(p.spikes, 0);
+  assert.ok(OVERRIDE.cap >= 2 && OVERRIDE.cap <= 4);
 });
 
-test('Overclock spends Override charge, boosts, then crashes and blocks Override', async () => {
-  const { OVERCLOCK } = await import('../js/content.js');
+test('jack spikes: capped, found in caches and on dead machines, bought from Hattie, carried between trips', async () => {
+  const { OVERRIDE, SUPPLIES } = CONTENT;
+  const { killEnemy } = await import('../js/sim.js');
+  const c = campaign();
+  assert.equal(c.character.spikes, OVERRIDE.start, 'a new campaign starts with a couple');
+  // buying: Hattie, up to the cap
+  c.cash = 1000;
+  while (R.canBuy(c, 'spike').ok) R.buy(c, 'spike');
+  assert.equal(c.character.spikes, OVERRIDE.cap);
+  assert.match(R.canBuy(c, 'spike').reason, /Carrying all/);
+  assert.ok(SUPPLIES.spike.cost < 40, 'cheap');
+  // the Junction tap carries one more
+  c.plugins.push('jtap'); R.pullPlugin(c, c.character.trait); R.fitPlugin(c, 'jtap');
+  assert.equal(R.ammoCap(c, 'spikes'), OVERRIDE.cap + 1);
+  // a dead machine: a spike in its port (made certain here)
+  const { sim } = ride(c, R.availableMissions(c)[0].id);
+  const s = sim.state, p = s.player;
+  assert.equal(p.spikes, OVERRIDE.cap, 'they ride down with Rook');
+  OVERRIDE.salvage.robot = 1;
+  const [robot] = lineUp(sim, ['guard']);
+  killEnemy(sim, robot, 0);
+  OVERRIDE.salvage.robot = 0.06;
+  const drop = s.pickups.find((k) => k.kind === 'spike');
+  assert.ok(drop, 'a spike dropped');
+  drop.x = p.x; drop.y = p.y;
+  run(sim, 0.1, {});
+  assert.equal(p.spikes, OVERRIDE.cap + 1, 'picked up, to the Junction tap\'s cap');
+  // at the cap a spike stays on the floor
+  s.pickups.push({ id: s.nextId++, kind: 'spike', x: p.x, y: p.y });
+  run(sim, 0.1, {});
+  assert.equal(p.spikes, OVERRIDE.cap + 1);
+  assert.ok(s.pickups.some((k) => k.kind === 'spike'), 'left where it lay');
+  // a cache: certain for the best tier, here
+  p.spikes = 0;
+  OVERRIDE.cache[2] = 1;
+  const cache = s.interactables.find((i) => i.kind === 'cache' && !i.done && !i.secret);
+  cache.tier = 2; p.x = cache.x; p.y = cache.y;
+  run(sim, 3, { interactHeld: true });
+  OVERRIDE.cache[2] = 0.3;
+  assert.equal(p.spikes, 1, 'a spike in the cache');
+  // carried home: what is left goes back on the deck with Rook
+  p.spikes = 2;
+  const ex = s.interactables.find((i) => i.kind === 'exit');
+  p.x = ex.x; p.y = ex.y;
+  run(sim, 0.2, { interactPressed: true }); run(sim, 8, { interactHeld: true });
+  R.resolveExpedition(c, s.report);
+  assert.equal(c.character.spikes, 2);
+});
+
+test('everything a spike does can be done without one: terminals and network seals by hand', async () => {
+  const { OVERRIDE, SHORTCUT_RULES, SYSTEMS } = CONTENT;
+  const { shortcutLocked } = await import('../js/sim.js');
+  assert.ok(!Object.values(SYSTEMS).some((d) => d.overrideOnly), 'no system takes only a spike');
   const { sim, s } = armed([]);
   const p = s.player;
-  for (const e of s.enemies) { e.x = 60; e.y = 60; }
-  update(sim, 1 / 60, { overclock: true });
-  assert.equal(p.oc, 0, 'not charged');
-  p.hack = 100;
-  update(sim, 1 / 60, { overclock: true });
-  assert.ok(p.oc > 0, 'overclocked');
-  assert.equal(p.hack, 100 - OVERCLOCK.cost, 'paid from the one meter');
-  const x0 = p.x;
-  run(sim, 0.5, { mx: 1 });
-  const fast = p.x - x0;
-  run(sim, OVERCLOCK.time, {});
-  assert.ok(p.crash > 0, 'crashed');
-  p.hack = 100;
-  update(sim, 1 / 60, { hack: true });
-  assert.equal(p.hack, 100, 'no override while rebooting');
-  const x1 = p.x;
-  run(sim, 0.5, { mx: 1 });
-  assert.ok(p.x - x1 < fast, 'slower in the crash than overclocked');
+  p.spikes = 0;
+  const term = { id: s.nextId++, kind: 'infra', sys: 'terminal', x: p.x + 20, y: p.y, r: 54, done: false, seen: true, known: true, duration: SYSTEMS.terminal.duration };
+  s.interactables.push(term);
+  const a0 = s.alert;
+  run(sim, SYSTEMS.terminal.duration + 0.6, { interactHeld: true });
+  assert.ok(term.done && s.jamT > 0 && s.jamT <= OVERRIDE.jamHand, 'ripped out by hand: jammed a while');
+  assert.ok(s.alert > a0, 'and loud');
+  // a network seal: pried by hand, slowly, and the alert goes up
+  const seal = { id: s.nextId++, kind: 'infra', sys: 'shortcut', short: 'stacks_shaft', lock: 'override', survey: false, x: p.x, y: p.y + 20, r: 54, done: false, seen: true, known: true, duration: SHORTCUT_RULES.pry.hold };
+  s.interactables.push(seal);
+  assert.equal(shortcutLocked(s, seal), null, 'not locked to the hand');
+  term.x = 9999;
+  const a1 = s.alert;
+  run(sim, SHORTCUT_RULES.pry.hold + 0.6, { interactHeld: true });
+  assert.ok(seal.done, 'pried open');
+  assert.ok(s.alert > a1, 'everyone heard it');
 });
 
 test('a run saved before the new systems still resumes', () => {
@@ -558,9 +734,14 @@ test('a run saved before the new systems still resumes', () => {
   const { sim } = ride(c, R.availableMissions(c)[0].id);
   const old = JSON.parse(snapshot(sim));
   for (const k of ['warden', 'sys', 'secured', 'hazards', 'jammed', 'jamT', 'tower', 'alert', 'alertStage', 'blackout']) delete old[k];
-  for (const k of ['hack', 'oc', 'crash']) delete old.player[k];
+  for (const k of ['spikes']) delete old.player[k];
+  // a run from the Override meter's day: the meter turns into a spike or two, and Overclock's fields go
+  old.player.hack = 80; old.player.oc = 2; old.player.crash = 0;
+  delete old.config.character.traits;
   const back = restoreSim(old, sim.level);
-  run(back, 2, { mx: 1, fireHeld: true, fire: true, hack: true, overclock: true });
+  assert.equal(back.state.player.spikes, 2);
+  assert.ok(!('hack' in back.state.player) && !('oc' in back.state.player) && !('crash' in back.state.player));
+  run(back, 2, { mx: 1, fireHeld: true, fire: true, hack: true });
   assert.equal(back.state.phase !== undefined, true);
 });
 
@@ -774,8 +955,8 @@ test('the living tower: each stratum starts its own readings, and they carry flo
 });
 
 test('tower rules: power runs the turrets, the network the overrides and WARDEN, security and production the waves', async () => {
-  const { OVERRIDE } = await import('../js/content.js');
-  const { overridePreview } = await import('../js/sim.js');
+  const { TOWER } = await import('../js/content.js');
+  const { overridePreview, spikeKeep } = await import('../js/sim.js');
   // power
   {
     const { sim, s, p } = tower();
@@ -786,15 +967,15 @@ test('tower rules: power runs the turrets, the network the overrides and WARDEN,
     s.tower.power = 80; run(sim, 0.3, {});
     assert.ok(!turret.offline && !(turret.stunT > 0), 'power back, turret back');
   }
-  // network: overrides cost less, WARDEN cannot adapt
+  // network: a spike may come back out whole, WARDEN cannot adapt
   {
     const { sim, s, p } = tower();
     const [robot] = lineUp(sim, ['guard']);
     p.aim = 0; robot.x = p.x + 120; robot.y = p.y;
-    const full = overridePreview(sim).cost;
-    assert.equal(full, OVERRIDE.cost.robot);
+    assert.equal(overridePreview(sim).cost, 1, 'one spike');
+    assert.equal(spikeKeep(sim), 0, 'the network up: every spike is spent');
     s.tower.network = 20;
-    assert.equal(overridePreview(sim).cost, Math.round(OVERRIDE.cost.robot * 0.7), 'a third off with the network down');
+    assert.ok(Math.abs(spikeKeep(sim) - TOWER.network.keep) < 1e-9, 'the network down: some come back out');
     s.warden.stats.close = 600; const lv = s.warden.level;
     robot.x = 60; robot.y = 60;
     triggerWave(sim);
@@ -1357,9 +1538,9 @@ test('corrupted terminals raise the Hollow and each does one thing; records term
   for (let i = 0; i < 90 && !named.dead; i++) update(c.sim, 1 / 60, { ax: named.x, ay: named.y, fire: i % 20 === 0, fireHeld: true });
   assert.ok(named.dead && c.s.pickups.length >= before + 4, 'the named one pays');
   // the summons: walkers come up the lines, the implants are charged
-  const d = use('summon', (f) => { f.s.player.hack = 0; });
+  const d = use('summon', (f) => { f.s.player.spikes = 0; });
   assert.ok(d.s.enemies.length > d.n0 && d.s.enemies.slice(d.n0).every((e) => e.kind === 'walker'), 'walkers');
-  assert.ok(d.s.player.hack > 0, 'charge');
+  assert.equal(d.s.player.spikes, 1, 'a spike left in the port');
   // a records terminal: the two nearest systems are on the map now, and a secret if there is one
   const f = tripFloor(1, 4);
   const p = f.s.player;
@@ -1489,36 +1670,37 @@ function shotAt(s, e, damage, owner = 'player') {
 /** Override what is at (x, y), standing a little way off and aiming at it. */
 function overrideAt(sim, x, y, from = 90) {
   const p = sim.state.player;
-  p.x = x - from; p.y = y; p.hack = 100; p.aim = 0;
+  p.x = x - from; p.y = y; p.spikes = 3; p.aim = 0;
   update(sim, 1 / 60, { hack: true, ax: x, ay: y });
 }
 
 test('relics that change the play: Relay capacitor, Burnout, Echo relay, Cargo stabilizer, Ghost protocol, optics, Severance', async () => {
-  const { RELIC_FX, OVERCLOCK, CARGO, relicPool } = await import('../js/content.js');
-  const { overridePreview, raiseAlert, startBlackout, visionRadius, cargoCap, towerState } = await import('../js/sim.js');
-  // Relay capacitor: a disrupted system makes the next overrides cheaper for a while
+  const { RELIC_FX, CARGO, relicPool, RELICS: RR } = await import('../js/content.js');
+  const { raiseAlert, startBlackout, visionRadius, cargoCap, towerState, spikeKeep } = await import('../js/sim.js');
+  // Relay capacitor: a disrupted system, and the next spike inside the window comes back out
   {
     const { sim, s, p } = tower();
     giveRelic(sim, 'relay_cap', true);
+    s.tower.network = 90;
     const j = infraAt(s, 'junction', p.x + 100, p.y);
     const t = infraAt(s, 'terminal', p.x + 100, p.y);
     overrideAt(sim, t.x, t.y);
     assert.ok(t.done && s.fx.relay > 0, 'terminal jammed, capacitor charged');
+    assert.equal(p.spikes, 2, 'that one was spent');
+    assert.equal(spikeKeep(sim), 1);
     j.x = t.x; j.y = t.y; t.x += 9000;
-    const cheap = overridePreview(sim).cost;
-    run(sim, RELIC_FX.relayCap.time + 0.5, {});
-    const full = overridePreview(sim).cost;
-    assert.equal(cheap, Math.round(full * RELIC_FX.relayCap.cost), 'cheaper while it holds, then it wears off');
+    update(sim, 1 / 60, { hack: true });
+    assert.ok(j.surged, 'junction spiked');
+    assert.equal(p.spikes, 2, 'the spike came back out');
+    assert.ok(spikeKeep(sim) < 1, 'once');
   }
-  // Burnout protocol: a longer overclock, a longer crash
+  // Burnout protocol: retired with Overclock; a run that holds it keeps it, nobody finds it again
   {
-    const { sim, s, p } = tower();
+    assert.ok(RR.burnout.retired && !relicPool().includes('burnout'));
+    const { sim, s } = tower();
     giveRelic(sim, 'burnout', true);
-    p.hack = 100;
-    update(sim, 1 / 60, { overclock: true });
-    assert.ok(Math.abs(p.oc - (OVERCLOCK.time + RELIC_FX.burnout.time)) < 0.05);
-    run(sim, OVERCLOCK.time + RELIC_FX.burnout.time + 0.1, {});
-    assert.ok(p.crash > OVERCLOCK.crash * 1.5, 'the crash is harsher');
+    assert.ok(s.player.relics.includes('burnout'));
+    run(sim, 0.5, { mx: 1 });
   }
   // Echo relay: the echo's shots stagger what they hit; without it they do not
   for (const held of [false, true]) {
@@ -1570,11 +1752,11 @@ test('relics that change the play: Relay capacitor, Burnout, Echo relay, Cargo s
     for (const e of [sup, a, b]) { e.state = 'engage'; e.y += 200; }
     run(sim, 0.4, {});
     assert.ok(a.link === sup.id, 'linked');
-    s.player.hack = 0;
+    s.player.spikes = 0;
     sup.hp = 1; shotAt(s, sup, 50);
     update(sim, 1 / 60, {});
     assert.ok(sup.dead && a.stunT > 0 && !a.link, 'the link snapped and the guard seized');
-    assert.ok(s.player.hack >= RELIC_FX.severance.charge);
+    assert.equal(s.player.spikes, RELIC_FX.severance.spikes, 'a spike out of its uplink');
   }
   // retired relics are honoured but never found again; ids this build does not know are dropped
   assert.ok(!relicPool().includes('overclock') && !relicPool().includes('heat_sink'));
@@ -1587,9 +1769,9 @@ test('relics that change the play: Relay capacitor, Burnout, Echo relay, Cargo s
   run(back, 0.5, { fire: true, fireHeld: true });
 });
 
-test('the tower plug-ins: the Junction tap reaches further and pays less; the Kickback loop pays for dodged hits', async () => {
-  const { OVERRIDE, TRAIT_FX, PLAYER: _ } = await import('../js/content.js').then((m) => ({ ...m, PLAYER: null }));
-  const { overridePreview } = await import('../js/sim.js');
+test('the tower plug-ins: the Junction tap reaches further and carries one more; the Kickback loop pays for dodged hits', async () => {
+  const { OVERRIDE, pluginMods } = await import('../js/content.js');
+  const { overridePreview, spikeCap } = await import('../js/sim.js');
   const { TRAITS: T } = await import('../js/content.js');
   assert.ok(T.jtap && T.kickback);
   {
@@ -1597,41 +1779,45 @@ test('the tower plug-ins: the Junction tap reaches further and pays less; the Ki
     const j = infraAt(s, 'junction', p.x + 450, p.y);
     p.aim = 0;
     assert.equal(overridePreview(sim), null, 'out of reach');
-    s.config.character.trait = 'jtap';
-    assert.equal(overridePreview(sim)?.cost, Math.round(OVERRIDE.cost.junction * TRAIT_FX.jtap.cost), 'in reach, and cheaper');
+    s.config.character.traits = ['jtap']; sim.cache.plug = pluginMods(['jtap']);
+    assert.equal(overridePreview(sim)?.type, 'junction', 'in reach');
+    assert.equal(spikeCap(s.config.character), OVERRIDE.cap + 1, 'one more spike');
     j.x = p.x + 100;
     const [robot] = lineUp(sim, ['guard']);
-    robot.x = p.x + 100; robot.y = p.y + 300; j.x += 9000;
-    p.aim = Math.atan2(robot.y - p.y, robot.x - p.x);
-    assert.equal(overridePreview(sim)?.cost, OVERRIDE.cost.robot, 'machines cost the same');
+    robot.x = p.x + 450; robot.y = p.y; j.x += 9000;
+    assert.equal(overridePreview(sim), null, 'machines: no further');
+    // the drawback: hits hurt more
+    p.hp = p.maxHp = 1000; p.iframes = 0;
+    const { damagePlayerForTest } = { damagePlayerForTest: null };
+    void damagePlayerForTest;
+    assert.ok(sim.cache.plug.hurt > 1);
   }
   {
     const { sim, s, p } = tower();
-    s.config.character.trait = 'kickback';
-    p.stamina = 10; p.hack = 0; p.iframes = 1;
+    s.config.character.traits = ['kickback']; sim.cache.plug = pluginMods(['kickback']);
+    p.stamina = 10; p.iframes = 1;
     s.bullets.push({ id: s.nextId++, x: p.x - 30, y: p.y, px: p.x - 30, py: p.y, vx: 900, vy: 0, damage: 10, owner: 'enemy', life: 0.3, kind: 'pistol', stagger: false, src: { kind: 'bandit', faction: 'saints', id: 0 }, grazed: false,
       pierce: 0, robotMul: 1, chain: 0, chainRange: 0, stun: 0, heavy: false, hit: [], bounce: 0, explode: null, big: false, ground: false, hollow: false, pellet: false });
     update(sim, 1 / 60, {}); update(sim, 1 / 60, {});
     assert.ok(p.stamina >= 39, 'stamina back');
-    assert.ok(p.hack >= TRAIT_FX.kickback.charge, 'charge gained');
   }
 });
 
-test('synergies: the Saboteur, the Overclocker and the Archivist builds', async () => {
-  const { SYNERGIES, RELIC_FX, RELICS: RR } = await import('../js/content.js');
-  const { synergiesOf, overridePreview, raiseAlert, startBlackout } = await import('../js/sim.js');
-  for (const [id, S] of Object.entries(SYNERGIES)) for (const r of S.needs) assert.ok(RR[r] && !RR[r].retired, `${id} needs ${r}, which can be found`);
+test('synergies: the Saboteur, the Scrapper and the Archivist builds', async () => {
+  const { SYNERGIES, RELIC_FX, RELICS: RR, OVERRIDE, PLUGINS } = await import('../js/content.js');
+  const { synergiesOf, raiseAlert, startBlackout, killEnemy } = await import('../js/sim.js');
+  for (const [id, S] of Object.entries(SYNERGIES)) if (!S.retired && id !== 'overdrive') for (const r of S.needs) assert.ok(RR[r] && !RR[r].retired, `${id} needs ${r}, which can be found`);
   const builds = new Set(Object.values(SYNERGIES).map((S) => S.build).filter(Boolean));
-  assert.deepEqual([...builds].sort(), ['archivist', 'overclocker', 'saboteur']);
-  // Saboteur: a disrupted system pays charge back and calms the tower
+  assert.deepEqual([...builds].sort(), ['archivist', 'saboteur', 'scrapper']);
+  // Saboteur: every system calms the tower, every third gives a spike back
   {
     const { sim, s, p } = tower();
     giveRelic(sim, 'relay_cap', true); giveRelic(sim, 'ghost_proto', true);
     assert.ok(synergiesOf(p.relics).includes('saboteur'));
-    s.alert = 40;
+    s.alert = 40; s.tower.network = 90; s.fx.sabotage = RELIC_FX.sabotage.every - 1;
     const t = infraAt(s, 'terminal', p.x + 100, p.y);
     overrideAt(sim, t.x, t.y);
-    assert.equal(Math.round(p.hack), 100 - 45 + RELIC_FX.sabotage.charge);
+    assert.equal(p.spikes, 3, 'spent one, got one back');
     assert.ok(s.alert <= 40 - 20 - RELIC_FX.sabotage.lower + 0.1);
   }
   // Lights out: no alert at all in the dark
@@ -1642,34 +1828,38 @@ test('synergies: the Saboteur, the Overclocker and the Archivist builds', async 
     s.alert = 10; raiseAlert(sim, 20);
     assert.equal(s.alert, 10);
   }
-  // Redline: kills keep the overclock going; Short circuit: overrides are free while it runs
+  // Scrapper: Strip-down doubles what dead machines give up; Hotwire burns a spiked machine out with the spike
   {
     const { sim, s, p } = tower();
-    for (const r of ['burnout', 'severance', 'skeleton_key']) giveRelic(sim, r, true);
-    assert.ok(synergiesOf(p.relics).includes('redline') && synergiesOf(p.relics).includes('short_circuit'));
-    p.hack = 100;
-    update(sim, 1 / 60, { overclock: true });
-    const [m] = lineUp(sim, ['bandit']);
-    m.hp = 1;
-    const oc = p.oc;
-    shotAt(s, m, 50); update(sim, 1 / 60, {});
-    assert.ok(m.dead && p.oc > oc + RELIC_FX.redline.extend * 0.9, 'the kill bought time');
-    infraAt(s, 'junction', p.x + 100, p.y); p.aim = 0;
-    assert.equal(overridePreview(sim).cost, 0);
+    for (const r of ['core_shard', 'scrap_plating', 'skeleton_key', 'severance']) giveRelic(sim, r, true);
+    assert.ok(synergiesOf(p.relics).includes('strip_down') && synergiesOf(p.relics).includes('hotwire'));
+    const base = OVERRIDE.salvage.robot;
+    OVERRIDE.salvage.robot = 0.5; PLUGINS.salvage.robot = 0.5;
+    const [m] = lineUp(sim, ['guard']);
+    killEnemy(sim, m, 0);
+    OVERRIDE.salvage.robot = base; PLUGINS.salvage.robot = 0.035;
+    assert.ok(s.pickups.some((k) => k.kind === 'spike') && s.pickups.some((k) => k.kind === 'plugin'), 'doubled to certain');
+    const [r] = lineUp(sim, ['guard']);
+    r.x = p.x + 120; r.y = p.y; p.aim = 0; p.spikes = 3; s.tower.network = 90;
+    sim.cache.mods.keep = 0;
+    update(sim, 1 / 60, { hack: true });
+    assert.ok(r.hackT > 0 && r.hotwired);
+    run(sim, OVERRIDE.ally.robot + 0.5, {});
+    assert.ok(r.dead, 'it burned out with the spike');
   }
-  // Archivist: the echo hits harder and its hits pay charge; Clean manifest: finds worth more
+  // Archivist: the echo hits harder and its stagger sticks; Clean manifest: finds worth more
   {
     const { sim, s } = tower();
     giveRelic(sim, 'echo_relay', true); giveRelic(sim, 'cargo_stab', true);
     const [m] = lineUp(sim, ['bandit']);
-    s.player.y -= 300; s.player.hack = 0;
+    s.player.y -= 300;
     const hp = m.hp;
     shotAt(s, m, 0, 'echo'); update(sim, 1 / 60, {});
     assert.ok(hp - m.hp > 30, 'harder');
-    assert.ok(s.player.hack >= RELIC_FX.archive.charge);
+    assert.ok(m.stunT > RELIC_FX.echoRelay.stun, 'staggered longer');
     assert.ok(Math.abs(runMods(['cargo_stab', 'magnet_coil']).loot - 1.2) < 1e-9);
   }
-  assert.ok(Math.abs(runMods(['burnout', 'hair_trigger']).reload - 1.3) < 1e-9, 'Overdrive is reachable again');
+  assert.ok(Math.abs(runMods(['burnout', 'hair_trigger']).reload - 1.3) < 1e-9, 'Overdrive still works in a run that holds Burnout');
 });
 
 /** A Descent boss floor with Rook walked into the boss room, the boss arrived and frozen in place. */
