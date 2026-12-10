@@ -46,6 +46,8 @@ function shell() {
     stash: [], found: {}, sections: [], mods: [], investigations: [], intel: 0, boons: [], revealed: [], scouted: [], runs: [],
     // the echo's growth and what each stratum remembers (see the section "the echo and the tower's memory")
     echo: { seen: 0, syncs: 0 }, memory: {},
+    // the gun Rook takes down beside the sidearm (null: the first gun in the pool)
+    loadout: null,
   };
 }
 
@@ -192,6 +194,16 @@ function describe(c, kind, def) {
 /** Guns that can turn up on a ride: the common ones, plus whatever the gunsmith has been paid to build. */
 export function gunPool(c) {
   return GUN_ORDER.filter((g) => g !== START_GUN && (GUNS[g].base || c.armory.guns.includes(g)));
+}
+/** The loadout: one gun from the pool that goes down with Rook on every trip, full. Unset or no longer valid: the first in the pool. */
+export function loadoutOf(c) {
+  const pool = gunPool(c);
+  return pool.includes(c.loadout) ? c.loadout : pool[0] || null;
+}
+export function setLoadout(c, id) {
+  if (!gunPool(c).includes(id)) return fail(GUNS[id] ? `Unlock the ${GUNS[id].name.toLowerCase()} first` : 'No such gun');
+  c.loadout = id;
+  return { ok: true };
 }
 
 const DESCENT_DEF = {
@@ -487,6 +499,8 @@ function runConfig(c, kind, def, title, tier, id, missionId, seed) {
     }),
     armory: { guns: [...c.armory.guns], upgrades: [...c.armory.upgrades] },
     pool: gunPool(c),
+    // the gun that goes down beside the sidearm; only the first floor of a trip gives it (later floors carry what Rook holds)
+    loadout: loadoutOf(c),
     perks: p,
     intel: { fullMap: c.investments.includes('telegraph'), riderIntel: p.includes('rider_intel') },
     bounty,
@@ -1333,6 +1347,8 @@ export function fromSavePayload(payload) {
     guns: Array.isArray(raw.armory?.guns) ? [...new Set(raw.armory.guns.filter((g) => GUNS[g] && g !== 'revolver'))] : [],
     upgrades: Array.isArray(raw.armory?.upgrades) ? [...new Set(raw.armory.upgrades.filter((u) => UPGRADES[u]))] : [],
   };
+  // the loadout: a gun id, never the sidearm; one that is not in the pool falls back to the first in it (loadoutOf)
+  c.loadout = typeof raw.loadout === 'string' && GUNS[raw.loadout] && raw.loadout !== START_GUN ? raw.loadout : null;
   if (old) {
     // The first build told the story through contracts. Map what was done onto chapters.
     const did = (t) => c.ledger.some((e) => e.type === t);

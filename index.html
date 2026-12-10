@@ -447,6 +447,12 @@
   .result.route .result-head, .result.cargo .result-head { font-size: calc(clamp(40px, 8vw, 84px) * var(--head-scale)); }
   .result.route .result-head { color: var(--ink-head); }
   .doors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; margin: 6px 0; max-width: 980px; }
+  /* the loadout: the gun that goes down beside the sidearm (the first lift stop and the gun counter) */
+  .loadout { border-left: 3px solid var(--c-amber); padding: 8px 0 8px 14px; max-width: 980px; display: grid; gap: 8px; }
+  .loadout p { margin: 0; }
+  .loadout .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .loadout .btn.small { min-width: 0; }
+  .loadout .btn.on { border-color: var(--c-amber); color: var(--c-amber); box-shadow: inset 0 -3px 0 var(--c-amber); }
   .door {
     --kind: var(--c-cyan);
     position: relative;

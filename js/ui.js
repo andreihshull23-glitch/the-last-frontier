@@ -11,6 +11,17 @@ import { GEAR, SUPPLIES, INVESTMENTS, TRAITS, FACTIONS, GUNS, GUN_ORDER, UPGRADE
   CONTRABAND, SECTIONS, NETWORK, INVESTIGATIONS, REGISTRY, SYSTEMS, RELICS, RUN_EVENTS, MEMORY } from './content.js';
 
 const RUNS_SHOWN = R.RUNS_CAP;
+/**
+ * The loadout picker: the gun that goes down beside the sidearm on every trip. `attr` is the button's action attribute
+ * (`data-act` on a screen, `data-p` in a panel).
+ */
+function loadoutBlock(camp, attr) {
+  const cur = R.loadoutOf(camp), pool = R.gunPool(camp);
+  if (!cur) return '';
+  return `<div class="loadout"><p class="eyebrow">Loadout</p>
+    <p>You go down with the sidearm and the <strong>${GUNS[cur].name.toLowerCase()}</strong>, loaded, with spare rounds. Guns you find on the way come on top of it. If you go down, it costs nothing: it stays unlocked.</p>
+    <div class="row">${pool.map((g) => `<button class="btn ghost small${g === cur ? ' on' : ''}" ${attr}="loadout" data-id="${g}" aria-pressed="${g === cur}">${GUNS[g].name}</button>`).join('')}</div></div>`;
+}
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const signed = (n) => (n > 0 ? `+${n}` : String(n));
@@ -139,6 +150,7 @@ export function createUI(root, panelEl, api) {
           <div><h3>WARDEN</h3><p>It watches how you fight, sends what counters it, and remembers between trips. The customs clerk can scrub its file. Override (T) turns its machines against it; Overclock (Z) burns the same charge on your own implants.</p></div>
           <div><h3>Fighting</h3><p>Every enemy shows where its attack will land before it lands: a cone, a line or a circle on the ground. Step out, or roll through with Space. An aimed shot staggers most enemies out of a wind-up.</p></div>
           <div><h3>Machines</h3><p>Meridian's robots take more punishment than people. Energy weapons hit them much harder, and the arc caster locks them up for a moment.</p></div>
+          <div><h3>Guns</h3><p>You go down with the sidearm and your loadout: one unlocked gun, picked at Tess's gun counter or at the first lift stop. Every floor has a weapons cache on the way to the job (amber beam, marked on the HUD) with a gun in it, and gunhands and troopers sometimes drop theirs. Found guns last the trip. Unlocking a gun at the counter puts it in the caches.</p></div>
           <div><h3>Quiet</h3><p>Enemies see in a cone and hear gunfire, sprinting and explosions. A ring over a head is suspicion filling. Scouts fire flares: kill them first.</p></div>
         </div>
         <table class="keys"><caption class="muted">Keyboard and mouse. On a phone the buttons are on screen.</caption>
@@ -186,6 +198,7 @@ export function createUI(root, panelEl, api) {
         ${r.events?.length ? `<p class="muted">On this trip: ${esc(r.events.map((k) => RUN_EVENTS[k]?.name).filter(Boolean).join(' · '))}.</p>` : ''}
         ${r.f === 0 && (r.assist?.length || r.relics?.length) ? `<p class="muted">The Network: ${esc([...(r.assist || []).filter((k) => k !== 'relic').map((k) => NETWORK[k]?.name), ...(r.relics || []).map((k) => `${RELICS[k]?.name} waiting at the lift`)].filter(Boolean).join(' · '))}.</p>` : ''}
         ${shortcutNote(c(), r)}
+        ${r.f === 0 ? loadoutBlock(c(), 'data-act') : ''}
         <div class="doors">${data.options.map((o, i) => `<button class="door door-${o.kind}" data-act="door" data-i="${i}">
           <span class="tag">${esc(o.tag)}</span><strong>${esc(o.title)}</strong><span class="brief">${esc(o.brief)}</span><span class="reward">${esc(o.reward)}</span></button>`).join('')}</div>
         ${data.canGoUp ? '<button class="btn ghost" data-act="goup">Ride back up to Mercy Deck<span class="btn-sub">Keep what you carry; the stratum stays as it was</span></button>' : ''}
@@ -258,6 +271,7 @@ export function createUI(root, panelEl, api) {
     else if (act === 'hire') { const r = R.hireDrifter(c(), Number(btn.dataset.i)); if (r.ok) { api.persist(); api.enterTown('saloon'); } else flash(r.reason); }
     else if (act === 'door') api.pickDoor(Number(btn.dataset.i));
     else if (act === 'goup') api.goUp();
+    else if (act === 'loadout') { const r = R.setLoadout(c(), btn.dataset.id); if (r.ok) { api.persist(); render(); } else flash(r.reason); }
     else if (act === 'cargo-toggle') { const i = Number(btn.dataset.i); data.take[i] = !data.take[i]; render(); }
     else if (act === 'cargo-done') { const r = api.cargoDone(data.take); if (!r.ok) flash(r.reason); }
     else if (act === 'results-done') { if (R.needsSuccessor(c())) show('hire'); else api.enterTown(data.summary?.down ? 'clinic' : 'trail'); }
@@ -366,20 +380,24 @@ export function createUI(root, panelEl, api) {
         if (s.robotMul > 1) bits.push(`+${Math.round((s.robotMul - 1) * 100)}% to machines`);
         return bits.join(' · ');
       };
+      const lo = R.loadoutOf(camp);
+      const carryBtn = (g, sub) => (g === lo ? `<span class="have">Your loadout<br><span class="muted">${sub}</span></span>` : `<button class="btn ghost" data-p="loadout" data-id="${g}">Take it down<span class="btn-sub">${sub}</span></button>`);
       const guns = GUN_ORDER.map((g) => {
         const owned = g === 'revolver' || camp.armory.guns.includes(g);
         const def = GUNS[g];
         return owned
-          ? `<div class="item built"><div><h3>${esc(def.name)} <span class="muted">· ${esc(def.role)}</span></h3><p>${esc(def.desc)}</p><p class="have">${esc(stat(g))}</p></div><span class="have">${g === 'revolver' ? 'You always carry it' : 'Unlocked: can be found'}</span></div>`
+          ? `<div class="item built"><div><h3>${esc(def.name)} <span class="muted">· ${esc(def.role)}</span></h3><p>${esc(def.desc)}</p><p class="have">${esc(stat(g))}</p></div>${g === 'revolver' ? '<span class="have">You always carry it</span>' : carryBtn(g, 'Unlocked: in caches')}</div>`
           : def.base
-            ? `<div class="item built"><div><h3>${esc(def.name)} <span class="muted">· ${esc(def.role)}</span></h3><p>${esc(def.desc)}</p><p class="have">${esc(stat(g))}</p></div><span class="have">Found on every run</span></div>`
+            ? `<div class="item built"><div><h3>${esc(def.name)} <span class="muted">· ${esc(def.role)}</span></h3><p>${esc(def.desc)}</p><p class="have">${esc(stat(g))}</p></div>${carryBtn(g, 'Stock: in caches')}</div>`
             : buyRow(`${def.name} · ${def.role}`, def.desc, stat(g), R.canBuyGun(camp, g), 'Unlock', `data-p="gun" data-id="${g}"`);
       }).join('');
       const work = Object.entries(UPGRADES).filter(([, u]) => !u.blueprint).map(([id, u]) => (ups.includes(id)
         ? `<div class="item built"><div><h3>${esc(u.name)}</h3><p>${esc(u.desc)}</p></div><span class="have">Fitted</span></div>`
         : buyRow(u.name, u.desc, GUNS[u.gun].name, R.canBuyUpgrade(camp, id), 'Fit', `data-p="upgrade" data-id="${id}"`))).join('');
       return `${head(SHOPS.gunsmith.keeper, 'Gun counter')}
-        <p class="muted">You go out with the sidearm and find everything else on the way: in caches, at fences down the shaft, and on whatever you kill. Paying Tess to build a gun means it can turn up from then on. Try any of them at the range behind the counter.</p>
+        <p class="lede">“You go down with the sidearm and one gun of your choice: that is your loadout. Every floor has a weapons cache on the way to the job, amber beam, marked on your HUD, with a gun in it. Gunhands and troopers drop theirs now and then. Pay me to build a gun and it can turn up in the caches, and you can take it down.”</p>
+        <p class="muted">What you find stays with you floor to floor until the trip ends. Try any gun at the range behind the counter.</p>
+        ${loadoutBlock(camp, 'data-p')}
         <h3 class="section">Guns</h3><div class="items">${guns}</div>
         <h3 class="section">Workshop</h3><div class="items">${work}</div>${foot()}`;
     },
@@ -687,7 +705,13 @@ export function createUI(root, panelEl, api) {
     if (act !== 'buy' && act !== 'gun' && act !== 'upgrade' && act !== 'invest' && act !== 'plugbuy') api.audio.play('ui');
     if (act === 'close') closePanel();
     else if (act === 'buy') done(R.buy(camp, id));
-    else if (act === 'gun') done(R.buyGun(camp, id));
+    else if (act === 'gun') {
+      const r = R.buyGun(camp, id);
+      done(r);
+      // Tess says what an unlock is for
+      if (r.ok) { notice = `Tess: “The ${GUNS[id].name.toLowerCase()} is on my books. It turns up in weapons caches from now on, and you can take it down as your loadout.”`; renderPanel(); }
+    }
+    else if (act === 'loadout') { const r = R.setLoadout(camp, id); if (r.ok) { notice = `Loadout: the ${GUNS[id].name.toLowerCase()} goes down with you.`; api.persist(); } else notice = r.reason; renderPanel(); }
     else if (act === 'upgrade') done(R.buyUpgrade(camp, id));
     else if (act === 'plugbuy') done(R.buyPlugin(camp, id));
     else if (act === 'plugfit') done(R.fitPlugin(camp, id), 'ui');

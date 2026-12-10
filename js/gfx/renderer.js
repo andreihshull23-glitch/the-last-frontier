@@ -32,6 +32,17 @@ const QUALITY = [
 ];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerp = (a, b, t) => a + (b - a) * t;
+/**
+ * A critically damped spring toward `target` (Unity's SmoothDamp): reaches it in about `T` seconds with no
+ * overshoot, and its velocity is carried from frame to frame, so a target that jumps does not jerk the value.
+ * Returns [value, velocity]. dt 0 changes nothing.
+ */
+function damp(cur, target, vel, T, dt) {
+  if (!(dt > 0)) return [cur, vel];
+  const w = 2 / T, x = w * dt, e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const ch = cur - target, tmp = (vel + w * ch) * dt;
+  return [target + (ch + tmp) * e, (vel - w * tmp) * e];
+}
 
 export function webglAvailable() {
   try {
@@ -422,7 +433,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       const inner = new THREE.Group();
       inner.add(body, lid);
       if (lamp) { inner.add(lamp); o.caseLamp = lamp; }
-      if (it.armory) { const ring = new THREE.Mesh(G.ring, basic('#ffb43f', { opacity: 0.8, side: THREE.DoubleSide })); ring.scale.setScalar(0.9); ring.position.y = 0.05; g.add(ring); const beam = new THREE.Mesh(G.box, basic('#ffb43f', { opacity: 0.25, blending: THREE.AdditiveBlending })); beam.scale.set(0.12, 6, 0.12); beam.position.y = 3; g.add(beam); }
+      if (it.armory) { const ring = new THREE.Mesh(G.ring, basic('#ffb43f', { opacity: 0.8, side: THREE.DoubleSide })); ring.scale.setScalar(0.9); ring.position.y = 0.05; g.add(ring); const beam = new THREE.Mesh(G.box, basic('#ffb43f', { opacity: 0.25, blending: THREE.AdditiveBlending })); beam.scale.set(0.16, 18, 0.16); beam.position.y = 9; g.add(beam); o.beam = beam; }
       inner.rotation.y = it.a || 0;
       g.add(inner);
       o.lid = lid;
@@ -721,32 +732,83 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     const cy = Math.cos(r.yaw), sy = Math.sin(r.yaw);
     return { mx: fwd * cy - right * sy, my: fwd * sy + right * cy };
   };
+  /**
+   * The shoulder camera. Called twice a frame by main: with dt 0 before the sim steps (only the new look
+   * direction, so the aim ray is this frame's), then with the frame's dt once Rook's drawn position is
+   * interpolated. Everything that eases is a critically damped spring on real dt (`damp`), so it behaves the same
+   * at any refresh rate and never starts or stops moving in one frame. The pivot itself is not smoothed: it rides
+   * the interpolated Rook exactly, so aiming never lags.
+   */
+  /** A figure drawn between the last two fixed steps (main fills `r.prevFig` and `r.figAlpha`); a jump is not smoothed. */
+  const figAt = (key, x, y) => {
+    const pv = r.prevFig?.get(key);
+    if (!pv || Math.abs(x - pv[0]) + Math.abs(y - pv[1]) > 60) return [x, y];
+    const a = r.figAlpha ?? 1;
+    return [pv[0] + (x - pv[0]) * a, pv[1] + (y - pv[1]) * a];
+  };
+  const cs = r.camState = { side: undefined, sideV: 0, scale: 1, scaleV: 0, dist: 1, distV: 0, indoor: 0, indoorV: 0, hold: 0 };
   r.updateCamera = (sim, dt) => {
     const cam = CAMERAS[r.camMode] || CAMERAS.shoulder;
-    const p = r.playerPos || sim.state.player;
+    const pl = sim.state.player;
+    const p = r.playerPos || pl;
     const px = p.x * U, pz = p.y * U;
-    // The pivot rides the (interpolated) drifter exactly: no lag for the camera to catch up on.
     r.pivot.set(px, EYE, pz);
     r.camReady = true;
     const b = cameraBasis();
-    // Shoulder offset, shortened if a wall is right beside the drifter.
-    const sideFree = castRay(sim, r.pivot.x / U, r.pivot.z / U, b.rx, b.rz, 1.2 / U, OPAQUE) * U;
-    const sideWant = Math.min(0.92, Math.max(0, sideFree - 0.22));
-    r.side = r.side === undefined ? sideWant : lerp(r.side, sideWant, 1 - Math.exp(-dt * 14));
-    const side = Math.min(r.side, sideWant + 0.25) * cam.side;
-    const sx = r.pivot.x + b.rx * side, sz = r.pivot.z + b.rz * side;
-    r.camDist = r.camDist === undefined ? cam.dist : lerp(r.camDist, cam.dist, 1 - Math.exp(-(dt || 0.016) * 6));
+    // where Rook will be in a moment: walls are felt a little before they arrive, so nothing has to snap
+    const lead = 0.18, ax = (p.x + (pl.vx || 0) * lead) * U, az = (p.y + (pl.vy || 0) * lead) * U;
+    r.camDist = r.camDist === undefined ? cam.dist : lerp(r.camDist, cam.dist, 1 - Math.exp(-dt * 6));
     // inside the deck's rooms (8 m deep, low ceilings) the camera comes in closer and rises less, rather than
     // craning over the partition and looking down into the room
-    r.indoorK = lerp(r.indoorK || 0, r.camMode === 'high' ? 0 : r.indoor || 0, 1 - Math.exp(-(dt || 0.016) * 4));
-    const dist = (r.view.w < r.view.h ? 5.4 : 4.9) * (sim.state.player.sprinting ? 1.07 : 1) * r.camDist * lerp(1, 0.7, r.indoorK);
+    [cs.indoor, cs.indoorV] = damp(cs.indoor, r.camMode === 'high' ? 0 : r.indoor || 0, cs.indoorV, 0.35, dt);
+    r.indoorK = clamp(cs.indoor, 0, 1);
+    // sprinting pulls the camera back a touch: eased, not switched
+    [cs.dist, cs.distV] = damp(cs.dist, pl.sprinting ? 1.07 : 1, cs.distV, 0.3, dt);
+    const dist = (r.view.w < r.view.h ? 5.4 : 4.9) * cs.dist * r.camDist * lerp(1, 0.7, r.indoorK);
     const dx = -b.fx * dist, dz = -b.fz * dist;
-    const hd = Math.hypot(dx, dz) || 1;
-    const free = castRay(sim, sx / U, sz / U, dx / hd, dz / hd, (hd + 0.4) / U, OPAQUE) * U;
+    const hd = Math.hypot(dx, dz) || 1, ux = dx / hd, uz = dz / hd;
+    const reach = (hd + 0.4) / U;
+    const ray = (x, z) => castRay(sim, x / U, z / U, ux, uz, reach, OPAQUE) * U;
+    // Shoulder offset, shortened if a wall is right beside the drifter (now, or a step ahead), and slid in toward
+    // Rook when the line back from that shoulder would cross a pillar or a door frame: the camera looks past it
+    // instead of diving in to the back of Rook's head.
+    const sideNow = castRay(sim, px / U, pz / U, b.rx, b.rz, 1.2 / U, OPAQUE) * U;
+    const sideAhead = castRay(sim, ax / U, az / U, b.rx, b.rz, 1.2 / U, OPAQUE) * U;
+    let sideWant = Math.min(0.92, Math.max(0, Math.min(sideNow, sideAhead) - 0.22));
+    if (r.camMode !== 'high') {
+      let best = sideWant, bestFree = -1;
+      for (const k of [1, 0.66, 0.33, 0]) {
+        const c = sideWant * k;
+        // the same thick probe the pull-in uses below (the outer ray, and from a step ahead)
+        const o = c + clamp(sideNow - c - 0.08, 0, 0.15);
+        const f = Math.min(ray(px + b.rx * c, pz + b.rz * c), ray(px + b.rx * o, pz + b.rz * o), ray(ax + b.rx * c, az + b.rz * c));
+        if (f >= hd + 0.3) { best = c; bestFree = f; break; }
+        if (f > bestFree + 0.25) { best = c; bestFree = f; }
+      }
+      sideWant = best;
+    }
+    if (cs.side === undefined || r.camCut) { cs.side = sideWant; cs.sideV = 0; }
+    [cs.side, cs.sideV] = damp(cs.side, sideWant, cs.sideV, sideWant < cs.side ? 0.1 : 0.35, dt);
+    // the one hard limit: never through the wall that is beside Rook right now
+    const side = clamp(cs.side, 0, Math.max(0, sideNow - 0.12)) * cam.side;
+    const sx = r.pivot.x + b.rx * side, sz = r.pivot.z + b.rz * side;
+    // Walls behind: a thick probe (rays either side of the shoulder line, and one from a step ahead) so a ray
+    // grazing a corner does not flick the camera in and out. The outer ray stays inside the gap the shoulder
+    // offset left to the wall beside Rook, or every wall walked along would count as one behind.
+    const freeNow = ray(sx, sz);
+    const outer = clamp(sideNow - side - 0.08, 0, 0.15), inner = Math.min(0.15, side);
+    const free = Math.min(freeNow, ray(sx + b.rx * outer, sz + b.rz * outer), ray(sx - b.rx * inner, sz - b.rz * inner), ray(ax + b.rx * side, az + b.rz * side));
     // the high camera looks over walls, so nothing squeezes it
-    const want = r.camMode === 'high' ? 1 : free < hd + 0.3 ? clamp((free - 0.3) / hd, 0.08, 1) : 1;
-    // pull in quickly but not in one frame, ease back out slowly
-    r.camScale = want < r.camScale ? Math.max(want, lerp(r.camScale, want, 1 - Math.exp(-dt * 30)) - 0.0) : lerp(r.camScale, want, 1 - Math.exp(-dt * 4));
+    const fit = (f) => (f < hd + 0.3 ? clamp((f - 0.3) / hd, 0.08, 1) : 1);
+    const want = r.camMode === 'high' ? 1 : fit(free);
+    // pull in fast; ease back out slowly, and only once the way has stayed clear for a moment (hysteresis)
+    if (want < cs.scale - 0.02) cs.hold = 0.3; else cs.hold = Math.max(0, cs.hold - dt);
+    const target = want < cs.scale || cs.hold <= 0 ? want : cs.scale;
+    if (r.camCut) { cs.scale = want; cs.scaleV = 0; }
+    [cs.scale, cs.scaleV] = damp(cs.scale, target, cs.scaleV, target < cs.scale ? 0.09 : 0.45, dt);
+    // the one hard limit: never behind the wall that is there right now
+    r.camScale = r.camMode === 'high' ? cs.scale : Math.min(cs.scale, freeNow < hd + 0.1 ? clamp((freeNow - 0.1) / hd, 0.08, 1) : 1);
+    r.camCut = false;
     // Squeezed by a wall: rise over it and tip down toward the drifter (roofs hide while you are inside).
     const crane = (1 - r.camScale) * 2.2 * lerp(1, 0.3, r.indoorK);
     const shake = reduced || !r.shakeOn ? 0 : r.shake * 0.012;
@@ -972,7 +1034,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     r.sim = sim;
     r.toasts = []; r.floaters = []; r.banner = null;
     r.marks.clear(); r.hitDirs = [];
-    r.deathFade = 0; r.camReady = false; r.camScale = 1;
+    r.deathFade = 0; r.camReady = false; r.camScale = 1; r.camCut = true; r.prevFig = null;
     r.yaw = sim.state.player.aim; r.pitch = 0.14;
     r.warmup = 3; r.envT = 0; r.miniKey = null;
     sparks.list = []; dust.list = [];
@@ -1412,7 +1474,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       const hot = e.state === 'engage' || e.state === 'flare' || e.state === 'retreat' || e.state === 'dash';
       const want = e.atk.phase === 'windup' || e.state === 'dash' ? e.atk.angle : e.facing;
       a.face = turn(a.face, want, dt * 12);
-      actors.place(a, e.x * U, e.y * U, a.face);
+      const [ex, ey] = figAt(e.id, e.x, e.y);
+      actors.place(a, ex * U, ey * U, a.face);
       if (e.elite && !a.eliteRing) {
         // an elite wears its modifier: a ring at its feet, and a bubble while its shield holds
         const c = ELITES[e.elite].colour;
@@ -1483,7 +1546,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
       a.dead = B.downT > 0;
       if (!a.dead) a.deadT = 0;
       a.face = turn(a.face, B.facing, dt * 12);
-      actors.place(a, B.x * U, B.y * U, a.face);
+      const [bx, by] = figAt('buddy', B.x, B.y);
+      actors.place(a, bx * U, by * U, a.face);
       const v = simSpeed(a, s, B.x, B.y);
       actors.update(a, dt, { speed: B.moving || v > 0.3 ? v : 0, armed: s.mode !== 'town', facing: a.face, moveAngle: a.mvA });
     }
@@ -1575,7 +1639,8 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         a.face = n.facing;
       }
       a.face = turn(a.face, n.facing, dt * 8);
-      actors.place(a, n.x * U, n.y * U, a.face);
+      const [nx, ny] = figAt(n.id, n.x, n.y);
+      actors.place(a, nx * U, ny * U, a.face);
       // life on the deck: keepers work their counters, customers talk with their hands, and anyone
       // standing still waves when Rook comes close (presentation only, so plain Math.random is fine)
       if (!n.moving && !a.oneShot) {
@@ -1767,6 +1832,7 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         o.spin.position.y = 0.95 + Math.sin(r.time * 2.4 + it.id) * 0.08;
         o.ring.material.opacity = 0.5 + Math.sin(r.time * 4 + it.id) * 0.2;
       } else if (it.kind === 'cache') {
+        if (o.beam) o.beam.visible = !it.done;
         if (o.lockRing) { o.lockRing.visible = Boolean(it.secret) && !it.done; o.lockRing.material.opacity = 0.5 + Math.sin(r.time * 3 + it.id) * 0.25; }
         const target = it.done ? 1 : 0;
         if (o.open !== target) { o.open += Math.sign(target - o.open) * Math.min(Math.abs(target - o.open), dt * 3); o.lid.rotation.z = o.open * 2.2; }

@@ -3,7 +3,7 @@
 import { TILE as TS, PX, MACRO, ENEMIES, GUNS, GUN_ORDER, ITEMS, SOLID, ROCK, WATER, INDOOR, GROUND, RELICS, ELITES, SYNERGIES, WARDEN, OVERRIDE, OVERCLOCK, SYSTEMS, TOWER } from './content.js';
 import { edgeBlood } from './gfx/gore.js';
 import { LOOKS, lookHeight } from './gfx/actors.js';
-import { PLAYER, CLOCK, clockTime, nightFactor, objectiveList, objectiveDone, unsecuredValue, focusPrompt, bossState, currentGun, angleDiff, overridePreview, cargoCap, cargoLoad, towerState, towerCard, infraStatus, sysDef, secretLocked } from './sim.js';
+import { PLAYER, CLOCK, clockTime, nightFactor, objectiveList, objectiveDone, unsecuredValue, focusPrompt, bossState, currentGun, angleDiff, overridePreview, cargoCap, cargoLoad, towerState, towerCard, infraStatus, sysDef, secretLocked, powerLocked } from './sim.js';
 
 // The HUD speaks in the tower's voice (index.html's design system): square clinical type, cyan on dark glass.
 // Only Mercy Deck's own label takes the deck's condensed title-card face, in tungsten.
@@ -253,6 +253,7 @@ function marker(r, ctx, x, y, height, b, color, shape, text, alpha = 1) {
   if (on) {
     ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineWidth = 2;
     if (shape === 'ring') { ctx.beginPath(); ctx.arc(q.x, q.y, 7, 0, TAU); ctx.stroke(); }
+    else if (shape === 'square') { ctx.fillRect(q.x - 6, q.y - 6, 12, 12); ctx.strokeStyle = '#1a1206'; ctx.lineWidth = 1.5; ctx.strokeRect(q.x - 6, q.y - 6, 12, 12); }
     else if (shape === 'bang') label(ctx, '!', q.x, q.y + 8, color, `900 26px ${FONT_DISPLAY}`);
     else { ctx.beginPath(); ctx.moveTo(q.x, q.y - 8); ctx.lineTo(q.x + 7, q.y); ctx.lineTo(q.x, q.y + 8); ctx.lineTo(q.x - 7, q.y); ctx.closePath(); ctx.fill(); }
     if (text) label(ctx, text, q.x, q.y - 14, color, `600 11px ${FONT_MONO}`);
@@ -351,6 +352,7 @@ function drawWorldOverlays(r, ctx, sim, dt, b, ui) {
     if (it.kind === 'objective') marker(r, ctx, it.x, it.y, 1.6, b, LAMP, 'diamond', `${dist}m`);
     else if (it.kind === 'exit' && it.sealT > 0) marker(r, ctx, it.x, it.y, 2.4, b, BLOOD, 'ring', `SEALED ${Math.ceil(it.sealT)}s`, 1);
     else if (it.kind === 'exit') marker(r, ctx, it.x, it.y, 2.4, b, SAGE, 'ring', done ? `EXIT ${dist}m` : `${dist}m`, done ? 1 : 0.55);
+    else if (it.kind === 'cache' && it.armory) marker(r, ctx, it.x, it.y, 1.7, b, '#ffb43f', 'square', dist > 3 ? `WEAPONS ${dist}m` : '', powerLocked(s, it) ? 0.45 : 0.9);
     else if (it.kind === 'ride' && ui.town?.canRide) marker(r, ctx, it.x, it.y, 2.6, b, SAGE, 'ring', dist > 6 ? `FREIGHT LIFT ${dist}m` : '', 0.9);
     else if (it.kind === 'talk' && ui.town?.giver === it.role) marker(r, ctx, it.x, it.y, 2.75, b, LAMP, 'bang', dist > 9 ? `${dist}m` : '');
     else if (it.kind === 'shop' && ui.town?.flag === it.shop) marker(r, ctx, it.x, it.y, 2.6, b, LAMP, 'bang', dist > 9 ? `${dist}m` : '');

@@ -635,6 +635,10 @@ function dispatch(events) {
       case 'node_hit': audio.play('zap', 0.4); break;
       case 'severed': audio.play('zap'); audio.play('disrupt', 0.6); break;
       case 'kickback': audio.play('kick'); break;
+      // the first gun Rook ever picks up: say how guns work (once, a viewer setting)
+      case 'gun_taken':
+        if (!app.settings.tipGun) { setSetting('tipGun', true); toast(renderer, 'Found guns are yours for the rest of the trip, floor to floor. Ride up or go down and they are gone. Unlock guns at Tess\'s counter so the caches drop them, and pick one as your loadout.', 'story', true); }
+        break;
       default: break;
     }
   }
@@ -656,7 +660,8 @@ function advance(sim, dt) {
   const inp = controls.sample();
   const active = !ui.panel && !renderer.mapOpen;
   if (active) renderer.look(inp.lookX + inp.turn * TURN_SPEED * dt, inp.lookY - inp.pitch * PITCH_SPEED * dt);
-  renderer.updateCamera(sim, dt);
+  // this frame's look direction for the aim ray; nothing eases yet (dt 0): that happens once Rook is placed below
+  renderer.updateCamera(sim, 0);
   // Presses survive frames in which no fixed step runs (high refresh rates).
   for (const k of EDGES) if (inp[k]) app.pending[k] = true;
   if (inp.slot) app.pending.slot = inp.slot;
@@ -674,18 +679,22 @@ function advance(sim, dt) {
     let steps = 0;
     while (app.acc >= STEP && steps < 5 && !ui.panel) {
       app.prev = { x: sim.state.player.x, y: sim.state.player.y };
+      app.prevFig = figurePositions(sim.state, app.prevFig);
       stepSim(sim, steps === 0 ? { ...base, ...app.pending } : base);
       if (steps === 0) app.pending = {};
       app.acc -= STEP;
       steps += 1;
     }
     if (steps >= 5) app.acc = 0;
-    // Draw the drifter between the last two steps, so motion is even at any refresh rate.
+    // Draw the drifter and everyone else between the last two steps, so motion is even at any refresh rate,
+    // then let the camera follow with the frame's real dt.
     {
       const q = sim.state.player, pv = app.prev, a = Math.min(1, app.acc / STEP);
       const jump = !pv || Math.hypot(q.x - pv.x, q.y - pv.y) > 60;
       renderer.playerPos = jump ? null : { x: pv.x + (q.x - pv.x) * a, y: pv.y + (q.y - pv.y) * a };
-      renderer.updateCamera(sim, 0);
+      if (jump && pv) renderer.camCut = true;    // a teleport: cut, do not swing
+      renderer.figAlpha = a; renderer.prevFig = app.prevFig;
+      renderer.updateCamera(sim, dt);
     }
     // footsteps
     const p = sim.state.player;
@@ -694,8 +703,17 @@ function advance(sim, dt) {
       app.stepT -= dt * (sp / 150);
       if (app.stepT <= 0) { app.stepT = 0.36; audio.play('step', p.sprinting ? 0.9 : 0.5); }
     }
-  } else { app.pending = {}; renderer.playerPos = null; }
+  } else { app.pending = {}; renderer.playerPos = null; renderer.prevFig = null; renderer.updateCamera(sim, dt); }
   return inp;
+}
+
+/** Where every figure stands before a fixed step (id -> [x, y]), so the renderer can draw them between steps. */
+function figurePositions(s, map = new Map()) {
+  map.clear();
+  for (const e of s.enemies) if (!e.dead) map.set(e.id, [e.x, e.y]);
+  for (const n of s.npcs) map.set(n.id, [n.x, n.y]);
+  if (s.buddy) map.set('buddy', [s.buddy.x, s.buddy.y]);
+  return map;
 }
 
 function frame(ts) {
@@ -802,8 +820,10 @@ function padMenus(dt) {
   items[i].scrollIntoView?.({ block: 'nearest' });
 }
 
+const clampDt = (s) => Math.max(0, Math.min(0.1, s));
 function frameBody(ts) {
-  const dt = app.last ? Math.min(0.1, (ts - app.last) / 1000) : 0;
+  // a frame after a tab switch counts as 0.1 s at most; a clock that steps back counts as none
+  const dt = app.last ? clampDt((ts - app.last) / 1000) : 0;
   app.last = ts;
   // The controller can press a menu button that starts or ends a scene, so read it before looking at the scene.
   controls.padFrame(dt);
@@ -811,7 +831,7 @@ function frameBody(ts) {
   const sim = app.sim;
   if (app.lift) {
     const L = app.lift;
-    renderer.playerPos = null;      // no interpolation while the lift moves: draw Rook where the sim says
+    renderer.playerPos = null; renderer.prevFig = null;      // no interpolation while the lift moves: draw Rook where the sim says
     if (renderer.liftCam(L.sim, dt)) L.done();
     else renderer.draw(L.sim, dt, { cameraUpdated: true, noHud: true, showPlayer: true });
     return;

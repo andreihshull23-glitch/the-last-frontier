@@ -137,6 +137,9 @@ function armed(guns) {
   const { sim } = ride(c, R.availableMissions(c)[0].id);
   const s = sim.state;
   s.player.maxHp = s.player.hp = 1e6;
+  // only the guns asked for, after the sidearm (the loadout would take slot 2)
+  for (const g of Object.keys(s.player.mags)) if (g !== START_GUN) delete s.player.mags[g];
+  s.player.gun = START_GUN;
   for (const g of guns) giveGun(sim, g, true);
   update(sim, 1 / 60, { slot: 1 });
   for (let i = 0; i < 30; i++) update(sim, 1 / 60, {});
@@ -224,11 +227,11 @@ test('guns are gated by the story and each behaves differently', () => {
   }
 });
 
-test('a ride starts with the sidearm, and guns and relics are found', () => {
+test('a ride starts with the sidearm and the loadout, and guns and relics are found', () => {
   const c = campaign();
   const { sim } = ride(c, R.availableMissions(c)[0].id);
   const s = sim.state, p = s.player;
-  assert.deepEqual(Object.keys(p.mags), [START_GUN]);
+  assert.deepEqual(Object.keys(p.mags), [START_GUN, R.loadoutOf(c)]);
   // the best cache on the map always leaves a gun or a relic beside it
   const cache = s.interactables.filter((i) => i.kind === 'cache').sort((a, b) => b.tier - a.tier)[0];
   cache.tier = 2;
@@ -2105,4 +2108,83 @@ test('boss rooms and the ground round a boss stay clear of clutter and wrecks', 
     const L = generateLevel({ ...site9.level, seed: 4 });
     for (const sp of [...L.spawns, ...(L.waves || []).flatMap((w) => w.units || [])]) if (ENEMIES[sp.kind]?.boss) assert.ok(!near(L, sp.x, sp.y, 7 * CONTENT.PX), 'nothing dressed near the Overseer');
   }
+});
+
+// ---- getting guns: the loadout, the weapons cache on the way, guns dropped by people who carry them
+
+test('the loadout goes down on the first floor of a trip, full, and a save keeps it', () => {
+  const c = campaign();
+  assert.equal(R.loadoutOf(c), 'rifle', 'unset: the first gun in the pool');
+  assert.equal(R.setLoadout(c, 'pulse').ok, false, 'only an unlocked gun');
+  assert.equal(R.setLoadout(c, START_GUN).ok, false, 'never the sidearm');
+  assert.ok(R.setLoadout(c, 'shotgun').ok);
+  // a save and a reload keep it; a gun the save does not know falls back
+  const payload = JSON.parse(JSON.stringify(R.toSavePayload(c)));
+  const back = R.fromSavePayload(payload).campaign;
+  assert.equal(back.loadout, 'shotgun');
+  assert.equal(R.loadoutOf(back), 'shotgun');
+  const bad = R.fromSavePayload({ ...payload, campaign: { ...payload.campaign, loadout: 'nope' } }).campaign;
+  assert.equal(bad.loadout, null);
+  assert.equal(R.loadoutOf(bad), 'rifle');
+  // the first floor: in hand, a full magazine, shells to reload it
+  const b = R.beginRoute(back, 0, 5);
+  const door = b.options.find((o) => o.kind === 'story');
+  const cfg = R.routeFloor(back, b.route, door);
+  assert.equal(cfg.loadout, 'shotgun');
+  const sim = createSim(cfg, generateLevel(cfg.level));
+  const p = sim.state.player;
+  assert.deepEqual(Object.keys(p.mags), [START_GUN, 'shotgun']);
+  assert.equal(p.gun, 'shotgun');
+  assert.equal(p.mags.shotgun, sim.cache.guns.shotgun.mag);
+  assert.ok(p.ammo.shells >= 12);
+  // a later floor carries what Rook holds: the loadout is not handed out again
+  const carry = { hp: p.hp, mags: { [START_GUN]: 6 }, gun: START_GUN, relics: [], pulses: 0, ammo: { ...p.ammo }, dynamite: 0, bandages: 0, kills: 0, coin: 0, loot: [], secured: [], hack: 0 };
+  const next = R.routeFloor(back, b.route, door, carry);
+  assert.deepEqual(Object.keys(createSim(next, generateLevel(next.level)).state.player.mags), [START_GUN]);
+});
+
+test('the weapons cache is on the walk to the job, reachable, and marked', () => {
+  const c = campaign();
+  let n = 0;
+  for (let seed = 1; seed <= 4; seed++) {
+    c.activeExpedition = null;
+    const b = R.beginRoute(c, 0, seed);
+    for (const o of b.options.filter((x) => x.kind !== 'rest')) {
+      const cfg = R.routeFloor(c, b.route, o);
+      const L = generateLevel(cfg.level);
+      assert.deepEqual(validateLevel(L), [], o.id);
+      const sim = createSim(cfg, L), s = sim.state;
+      const box = s.interactables.find((i) => i.armory);
+      assert.ok(box && box.known && box.seen, 'marked from the start');
+      const nav = buildNav(L), from = floodFrom(L, nav, L.start.x, L.start.y);
+      const at = (x, y) => from[nearestNav(L, nav, Math.floor(y / CONTENT.TILE) * L.w + Math.floor(x / CONTENT.TILE), 5)];
+      assert.ok(at(box.x, box.y) > 0, 'reachable');
+      const goal = s.interactables.find((i) => i.kind === 'objective' && i.role === 'primary') || s.enemies.find((e) => e.target);
+      if (goal) { assert.ok(at(box.x, box.y) < at(goal.x, goal.y), `before the job (${o.id})`); n++; }
+      assert.ok(sim.events.some((e) => e.type === 'comms' && /Weapons cache/.test(e.text)), 'Tess says it is marked');
+    }
+  }
+  assert.ok(n >= 6);
+});
+
+test('people with guns drop one now and then, the same for the same seed, one a floor at most', () => {
+  const drops = (seed) => {
+    const { sim, s } = armed([]);
+    const p = s.player;
+    sim.rng.state = (seed * 7919) | 0;
+    for (let k = 0; k < 30 && s.enemies.some((x) => !x.dead); k++) {
+      const [e] = lineUp(sim, ['gunman']);
+      e.hp = 1;
+      p.mags[START_GUN] = 6; p.reloading = false; p.fireCd = 0; p.gun = START_GUN;
+      for (let i = 0; i < 40 && !e.dead; i++) update(sim, 1 / 60, { ax: e.x, ay: e.y, fire: i % 2 === 0 });
+      assert.ok(e.dead, `shot dead ${k} ${e.hp} ${p.mags[START_GUN]} ${p.gun}`);
+    }
+    return { guns: s.interactables.filter((i) => i.kind === 'gun').map((i) => i.gun), n: s.gunDrops || 0 };
+  };
+  const a = drops(3);
+  assert.deepEqual(drops(3), a, 'deterministic per seed');
+  assert.ok(a.n <= 1 && a.guns.length <= 1, 'one a floor at most');
+  let any = 0;
+  for (let seed = 1; seed <= 5; seed++) { const d = drops(seed); any += d.n; assert.ok(d.guns.every((g) => ['rifle', 'smg', 'bouncer'].includes(g)), 'a gun the gunhand carries'); }
+  assert.ok(any >= 2, `it does happen (${any})`);
 });
