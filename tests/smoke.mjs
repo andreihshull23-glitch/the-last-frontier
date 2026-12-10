@@ -195,6 +195,11 @@ if (want('town')) {
   await page.keyboard.press('KeyE');
   await waitSim(page, t6 + 2.5);
   await shot(page, '18-extracting');
+  // a high alert can seal this exit for a few seconds: keep trying until the lift stop shows
+  for (let k = 0; k < 8 && !(await page.$('[data-act="goup"]')); k++) {
+    await page.keyboard.press('KeyE');
+    await waitSim(page, (await simT(page)) + 3);
+  }
   // a floor done: the next lift stop. Ride back up instead of going deeper.
   await page.waitForSelector('[data-act="goup"]', { timeout: 240000 });
   await shot(page, '18b-lift-stop');
