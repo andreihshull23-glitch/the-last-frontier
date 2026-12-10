@@ -25,7 +25,7 @@ await wait(0.3);
 await D(async () => {
   const L = window.LF_DEBUG, s = L.state(), p = s.player;
   const S = await import('/js/sim.js');
-  p.hp = p.maxHp = 99999; p.hack = 90;
+  p.hp = p.maxHp = 99999; p.spikes = 3;
   const a = p.aim;
   const live = s.enemies.filter((e) => !e.dead);
   for (const e of live) { e.x = 40; e.y = 40; }

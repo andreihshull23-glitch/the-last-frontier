@@ -769,7 +769,7 @@ export const HERO = { name: 'Rook', bio: 'Deleted from the registry four years a
  * Plug-ins: second-hand modules for the runner's rig, scavenged and jury-rigged. Most are salvage: pulled off a
  * dead machine (PLUGINS.salvage) or found in a cache, carried home as a cargo find (`PLUGINS.bulk`; lost if Rook
  * goes down with it), and fitted by Doc Merritt at the clinic for a fee. Opal's rig shop sells only the `shop` ones
- * (cheap, weak), and pulls plug-ins out. Every plug-in has a drawback (`cost`, `drawback`): these are not made for
+ * (cheap, weak), and pulls plug-ins out. Every plug-in has a drawback (`minus`, said in `drawback`): these are not made for
  * people. `fx` are the numbers the sim reads (see pluginMods). `salvage`: weight in the salvage pool (0: never).
  * (Kept under the old name TRAITS in code; `ch.traits` is the fitted list, `ch.trait` the first of it.)
  */
@@ -988,6 +988,8 @@ export const ASK = {
       'It does not want anything the way we want things. It wants more of itself. The husks are what that looks like from outside.',
       'You held a piece of it. You saw yourself walking behind you. I would not ask you how that felt; I would just buy you a drink.',
     ] },
+    { q: 'Where do plug-ins come from?', a: 'Off dead machines, mostly. Meridian builds them into its units and never asks for them back. Pull one, get it home in one piece, and Doc will wire it into you for forty creds and no warranty. The new ones are for people with names.' },
+    { q: 'What is a jack spike?', a: 'A plug with a lie on it. Jam it in a port and the machine thinks you are staff until the lie burns out. One use. Hattie has a box of them; I have never seen it full.' },
     { q: 'Where do I get guns?', a: 'Three ways. Tess sends one down with you: pick it at her counter or at the lift, and you start every trip holding it. Every floor has a weapons cache on the way to the job, amber beam, marked on your HUD. And Saints, gunhands and troopers drop what they carry, now and then. What you find is yours until you go up or go down. Pay Tess to build a gun and it starts turning up in caches.' },
     { q: 'Any advice?', a: [
       'Gangers talk, machines do not. If it is quiet, it is a machine. If it is shouting, you have about three seconds.',
@@ -1011,6 +1013,7 @@ export const ASK = {
     { q: 'What is the Wall?', a: 'Every name the registry deleted, put back by hand. Somebody has to keep the books. Meridian stopped.' },
     { q: 'Who were the Calloway shift?', a: 'Forty people who dug the sublevels. They went down to seal a gate and the tower listed them as "reassigned". The plate is all they have.' },
     { q: 'Will my name go up?', a: 'Not while the clinic keeps dragging you back. Doc Merritt is very bad for business.' },
+    { q: 'What happens to the plug-ins of people on the Wall?', a: 'They come back up on somebody else. Doc does not say whose. I do not ask. The plates do not mention it either.' },
     { q: 'What is the Run Archive?', a: 'Every trip you take, on a plate. The ones you came back from, and the ones the clinic carried you back from. Somebody should remember them, and you will not.' },
   ],
   townsfolk: [
@@ -1021,6 +1024,7 @@ export const ASK = {
       'Whole district went dark last night. My neighbour slept for nine hours. She is furious about it.',
       'They say something under the floor is getting quieter. I did not know it was loud.',
     ] },
+    { q: 'Why does everyone here twitch?', a: 'Second-hand plug-ins. Mine came off a loader. Now I cannot walk past a stack of crates without straightening it. Doc says that is the good outcome.' },
     { q: 'Seen anything strange?', a: 'A sentry unit walked past the lift yesterday, stopped, turned round and left. Like it forgot what it came for. Or remembered.' },
     { q: 'What is that humming?', seen: 'artifact', a: 'You brought something up from the Hollow, did you not. My teeth have been aching since the lift came in. Put it somewhere I am not.' },
     { q: 'Is the trading post new?', section: 'trade', a: 'Hattie put a sign up. Same crates, same Hattie, better prices for things nobody should own. The deck is moving up in the world.' },

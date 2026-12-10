@@ -414,6 +414,7 @@ export function createUI(root, panelEl, api) {
       return `${head(SHOPS.gunsmith.keeper, 'Gun counter')}
         <p class="lede">“You go down with the sidearm and one gun of your choice: that is your loadout. Every floor has a weapons cache on the way to the job, amber beam, marked on your HUD, with a gun in it. Gunhands and troopers drop theirs now and then. Pay me to build a gun and it can turn up in the caches, and you can take it down.”</p>
         <p class="muted">What you find stays with you floor to floor until the trip ends. Try any gun at the range behind the counter.</p>
+        <p class="muted">“And do not bring me plug-ins. I build guns. A gun does not decide it would rather be a forklift halfway through a fight. Take them to Doc.”</p>
         ${loadoutBlock(camp, 'data-p')}
         <h3 class="section">Guns</h3><div class="items">${guns}</div>
         <h3 class="section">Workshop</h3><div class="items">${work}</div>${foot()}`;
@@ -640,7 +641,12 @@ export function createUI(root, panelEl, api) {
         : `<p class="muted">Intake records turn up once a run, on a terminal somewhere on the map. Carry one home and it goes here.</p>`;
       const inv = (camp.investigations || []).filter((k) => INVESTIGATIONS[k]);
       const found = inv.length ? `<h3 class="section">Investigations (${inv.length} of ${Object.keys(INVESTIGATIONS).length})</h3><ol class="journal">${inv.map((k) => `<li><strong>${esc(INVESTIGATIONS[k].title)}.</strong> ${esc(INVESTIGATIONS[k].text)}</li>`).join('')}</ol>` : '';
-      return `<div class="bar"><div><p class="eyebrow">Journal</p><h2 id="panel-title">What is going on</h2></div></div>${next}${wardenFile(camp, false)}${past}${logs}${found}${shortcutJournal(camp)}${ahead}${foot('Close')}`;
+      // the rig: what is fitted, what is waiting, how many spikes; in the deck's dry voice
+      const ch = camp.character, fit = ch ? R.fittedPlugins(ch) : [], tray = R.trayPlugins(camp);
+      const rig = ch ? `<h3 class="section">Your rig</h3><p>${fit.length ? `Fitted: ${fit.map((t) => `<strong>${esc(TRAITS[t].name)}</strong> (${esc(TRAITS[t].drawback.toLowerCase())})`).join('; ')}.` : 'Nothing fitted. Your socket is empty, which Doc says is the healthiest thing about you.'}
+        ${tray.length ? ` On Doc's tray: ${esc(tray.map((t) => TRAITS[t].name).join(', '))}.` : ''} Sockets: ${R.pluginSlots(camp)}. Jack spikes: ${ch.spikes || 0} of ${R.ammoCap(camp, 'spikes')}.</p>
+        <p class="muted">Plug-ins come off dead machines and out of caches. They only count once they are up on the deck; Doc fits them at the clinic. Spikes are one use each: Hattie sells them.</p>` : '';
+      return `<div class="bar"><div><p class="eyebrow">Journal</p><h2 id="panel-title">What is going on</h2></div></div>${next}${rig}${wardenFile(camp, false)}${past}${logs}${found}${shortcutJournal(camp)}${ahead}${foot('Close')}`;
     },
     pause() {
       const ride = api.inRide();
