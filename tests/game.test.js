@@ -521,7 +521,7 @@ test('every black-market deal pays out and charges its price', async () => {
   }
 });
 
-// ---------------------------------------------------------------- WARDEN, cargo, systems, Override, Overclock
+// ---------------------------------------------------------------- WARDEN, cargo, systems, jack spikes
 
 test('WARDEN reads how Rook fights and leans its elites toward the counter, never only that', async () => {
   const { WARDEN, ELITES } = await import('../js/content.js');

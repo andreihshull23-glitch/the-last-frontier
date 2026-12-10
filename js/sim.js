@@ -2788,7 +2788,7 @@ export function abandon(sim) {
 }
 
 
-// ------------------------------------------------------------------ WARDEN, cargo, the tower's systems, Override, Overclock
+// ------------------------------------------------------------------ WARDEN, cargo, the tower's systems, jack spikes, plug-in salvage
 
 const itemBulk = (k) => ITEMS[k]?.bulk ?? (ITEMS[k]?.heavy ? 4 : 1);
 /** How much Rook can take home. */
