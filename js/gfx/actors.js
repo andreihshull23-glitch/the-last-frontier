@@ -142,7 +142,9 @@ export function drifterLook(index, gear = [], plugin = null) {
   const n = DRIFTER_BODIES.length;
   const i = ((index % n) + n) % n;
   const [fam, model, tint, h] = DRIFTER_BODIES[i];
-  return { fam, model, tint, armsIn: fam === 'rook' ? ROOK_ARMS_IN : 0, hat: h ? hat(h) : null, plugin, key: 'drifter' + i + (plugin ? '|' + plugin : '') };
+  // `plugin`: one plug-in id or a list of them (every fitted one shows)
+  const plugs = plugin ? [].concat(plugin) : [];
+  return { fam, model, tint, armsIn: fam === 'rook' ? ROOK_ARMS_IN : 0, hat: h ? hat(h) : null, plugin: plugs.length ? plugs : null, key: 'drifter' + i + (plugs.length ? '|' + plugs.join(',') : '') };
 }
 
 function registerCharacterTints(assets) {
@@ -470,7 +472,7 @@ export function createActors(assets) {
     // a pack on a rig of its own with no clips (tools/rig/creature.py): creaturePose moves every part
     const cs = pk.json.creature && FAMILY[look.fam]?.creature;
     if (cs && !opts.ghost) creatureSetup(a, cs);
-    if (look.plugin && !opts.ghost) addPlugin(a, look.plugin);
+    if (look.plugin && !opts.ghost) for (const id of [].concat(look.plugin)) addPlugin(a, id);
     if (look.eyes && !opts.ghost) addEyes(a, look.eyes);
     if (look.gun) setGun(a, look.gun);
     return a;

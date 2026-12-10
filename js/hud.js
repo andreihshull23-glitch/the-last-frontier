@@ -1,6 +1,6 @@
 // Screen-space HUD drawn on a 2D canvas above the 3D view: objectives, map,
 // vitals, weapons, markers over things in the world, prompts and toasts.
-import { TILE as TS, PX, MACRO, ENEMIES, GUNS, GUN_ORDER, ITEMS, SOLID, ROCK, WATER, INDOOR, GROUND, RELICS, ELITES, SYNERGIES, WARDEN, OVERRIDE, OVERCLOCK, SYSTEMS, TOWER } from './content.js';
+import { TILE as TS, PX, MACRO, ENEMIES, GUNS, GUN_ORDER, ITEMS, SOLID, ROCK, WATER, INDOOR, GROUND, RELICS, ELITES, SYNERGIES, WARDEN, SYSTEMS, TOWER } from './content.js';
 import { edgeBlood } from './gfx/gore.js';
 import { LOOKS, lookHeight } from './gfx/actors.js';
 import { PLAYER, CLOCK, clockTime, nightFactor, objectiveList, objectiveDone, unsecuredValue, focusPrompt, bossState, currentGun, angleDiff, overridePreview, cargoCap, cargoLoad, towerState, towerCard, infraStatus, sysDef, secretLocked, powerLocked } from './sim.js';
@@ -396,7 +396,7 @@ function drawAlert(ctx, sim, x, y, compact, align) {
   tags.forEach((g, i) => { ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillText(g.text, cx + 1, y + 27); ctx.fillStyle = g.colour; ctx.fillText(g.text, cx, y + 26); cx += widths[i] + gap; });
 }
 
-/** The tower card: what is in the sights or underfoot, its status, what an override costs and does. */
+/** The tower card: what is in the sights or underfoot, its status, and what a jack spike would do to it. */
 function drawTowerCard(r, ctx, sim, cross, compact) {
   const C = towerCard(sim);
   if (!C) return;
@@ -404,7 +404,7 @@ function drawTowerCard(r, ctx, sim, cross, compact) {
   const cw = compact ? 190 : 230;
   ctx.font = `500 ${compact ? 9.5 : 10.5}px ${FONT_MONO}`;
   const line = wrap(ctx, C.line, cw - 18).slice(0, 3);
-  const keys = r.touch ? '' : [C.cost !== null ? `[${key}] override` : '', C.use ? `[${use}] ${C.hold ? 'hold to use' : 'use'}` : ''].filter(Boolean).join('   ');
+  const keys = r.touch ? '' : [C.cost !== null ? `[${key}] spike` : '', C.use ? `[${use}] ${C.hold ? 'hold to use' : 'use'}` : ''].filter(Boolean).join('   ');
   const ch = 50 + line.length * 13 + (keys ? 14 : 0);
   const x = Math.min(r.view.w - cw - 10, cross.x + 46), y = cross.y - ch - 18;
   ctx.fillStyle = 'rgba(5,9,16,0.86)'; ctx.fillRect(x, y, cw, ch);
@@ -415,9 +415,9 @@ function drawTowerCard(r, ctx, sim, cross, compact) {
   ctx.font = `600 ${compact ? 9.5 : 10.5}px ${FONT_MONO}`;
   ctx.fillStyle = DUST; ctx.fillText('Status', x + 10, y + 29);
   ctx.fillStyle = C.colour; ctx.fillText(C.status, x + 62, y + 29);
-  ctx.fillStyle = DUST; ctx.fillText('Override', x + 10, y + 42);
+  ctx.fillStyle = DUST; ctx.fillText('Spike', x + 10, y + 42);
   ctx.fillStyle = C.cost === null ? 'rgba(150,160,190,0.7)' : C.ok ? LAMP : BLOOD;
-  ctx.fillText(C.cost === null ? 'unavailable' : `${C.cost}${C.ok ? '' : ' (not enough)'}`, x + 72, y + 42);
+  ctx.fillText(C.cost === null ? 'no port' : C.ok ? 'takes one' : 'none left', x + 62, y + 42);
   ctx.fillStyle = INK; ctx.font = `500 ${compact ? 9.5 : 10.5}px ${FONT_MONO}`;
   line.forEach((l, i) => ctx.fillText(l, x + 10, y + 56 + i * 13));
   if (keys) { ctx.fillStyle = DUST; ctx.fillText(keys, x + 10, y + 58 + line.length * 13); }
@@ -626,12 +626,6 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
 
   // ---- top right: map and clock ----
   const mm = drawMinimap(r, ctx, sim, right, top, mapMaxW, mapMaxH, ui);
-  // the crash after an overclock: the implants are rebooting, and the map goes to static
-  if (!town && p.crash > 0) {
-    ctx.fillStyle = 'rgba(8,8,16,0.86)'; ctx.fillRect(right - mm.w, top, mm.w, mm.h);
-    for (let i = 0; i < 40; i++) { ctx.fillStyle = `rgba(${150 + Math.random() * 100},${120 + Math.random() * 80},255,${Math.random() * 0.35})`; ctx.fillRect(right - mm.w + Math.random() * mm.w, top + Math.random() * mm.h, 2 + Math.random() * 20, 1 + Math.random() * 2); }
-    label(ctx, 'REBOOTING', right - mm.w / 2, top + mm.h / 2 + 4, '#ff5a8a', `700 11px ${FONT_MONO}`);
-  }
   if (!town && !s.noClock) {
     if (narrow) drawClock(ctx, s, right, top + mm.h + 12, true, 'right');
     else drawClock(ctx, s, w / 2, top + 4, false, 'center');
@@ -754,30 +748,17 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     ctx.fillText(`${p.bandages} dressing${p.bandages === 1 ? '' : 's'}${r.keyHints && !r.touch ? ` [${r.pad ? r.pad.heal : 'Q'}]` : ''}`, vitalsX + 10 + barW, vitalsY + 44);
   }
 
-  // Override, Overclock and cargo: a panel beside the vitals; WARDEN's read under the clock
+  // cargo: one bar beside the vitals; WARDEN's read under the clock
   if (!town) {
-    const sx = vitalsX + barW + 30, sw = compact ? 118 : 160, sh = 62, sy = vitalsY + 58 - sh - (r.touch ? 0 : 4);
+    const sx = vitalsX + barW + 30, sw = compact ? 110 : 140, sh = 28, sy = vitalsY + 58 - sh - (r.touch ? 0 : 4);
     if (sx + sw < w - 200 || r.touch) {
       panel(ctx, sx, sy, sw + 20, sh);
-      const meter = (row, name, key, f, col, note) => {
-        const yy = sy + 9 + row * 17;
-        ctx.font = `700 ${compact ? 9 : 10}px ${FONT_MONO}`; ctx.textAlign = 'left'; ctx.fillStyle = col;
-        ctx.fillText(`${name}${key && r.keyHints && !r.touch ? ` [${key}]` : ''}`, sx + 10, yy + 7);
-        ctx.textAlign = 'right'; ctx.fillStyle = INK; ctx.fillText(note, sx + 10 + sw, yy + 7);
-        ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(sx + 10, yy + 10, sw, 3);
-        ctx.fillStyle = col; ctx.fillRect(sx + 10, yy + 10, sw * clamp(f, 0, 1), 3);
-      };
-      const crashed = p.crash > 0, ocOn = p.oc > 0;
-      meter(0, 'OVERRIDE', r.pad ? r.pad.hack : 'T', (p.hack || 0) / OVERRIDE.max, crashed ? '#5a5f7a' : '#3fe0ff', crashed ? 'OFFLINE' : `${Math.floor(p.hack || 0)}`);
-      // Overclock spends the same charge: a tick on the override bar marks its cost
-      const tickX = sx + 10 + sw * (OVERCLOCK.cost / OVERRIDE.max);
-      ctx.fillStyle = '#ff3fa4'; ctx.fillRect(tickX - 1, sy + 9 + 8, 2, 7);
-      const ready = (p.hack || 0) >= OVERCLOCK.cost && !crashed;
-      const ocCol = ocOn ? '#ff3fa4' : crashed ? '#ff5a4a' : ready ? '#ff3fa4' : '#7a5a8a';
-      meter(1, 'OVERCLOCK', r.pad ? r.pad.overclock : 'Z', ocOn ? p.oc / OVERCLOCK.time : crashed ? p.crash / OVERCLOCK.crash : 0, ocCol,
-        ocOn ? `ACTIVE ${p.oc.toFixed(1)}` : crashed ? `CRASH ${p.crash.toFixed(1)}` : ready ? `READY (${OVERCLOCK.cost})` : `NEEDS ${OVERCLOCK.cost}`);
-      const load = cargoLoad(s), cap = cargoCap(s);
-      meter(2, 'CARGO', '', load / cap, load > cap ? '#ff5a4a' : '#e8b84a', `${load}/${cap}${load > cap ? ' OVER' : ''}${s.secured?.length ? ` +${s.secured.length} sent` : ''}`);
+      const load = cargoLoad(s), cap = cargoCap(s), col = load > cap ? '#ff5a4a' : '#e8b84a';
+      ctx.font = `700 ${compact ? 9 : 10}px ${FONT_MONO}`; ctx.textAlign = 'left'; ctx.fillStyle = col;
+      ctx.fillText('CARGO', sx + 10, sy + 16);
+      ctx.textAlign = 'right'; ctx.fillStyle = INK; ctx.fillText(`${load}/${cap}${load > cap ? ' OVER' : ''}${s.secured?.length ? ` +${s.secured.length} sent` : ''}`, sx + 10 + sw, sy + 16);
+      ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(sx + 10, sy + 19, sw, 3);
+      ctx.fillStyle = col; ctx.fillRect(sx + 10, sy + 19, sw * clamp(load / cap, 0, 1), 3);
     }
     const W = s.warden;
     if (W && W.level > 0 && W.focus) {
@@ -786,7 +767,7 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
       if (narrow) label(ctx, txt, right, alertY + 40, TONE.warden, `700 10px ${FONT_MONO}`, 'right');
       else label(ctx, txt, w / 2, alertY + 40, TONE.warden, `700 11px ${FONT_MONO}`);
     }
-    // the bracket on whatever Override would hit, with its cost
+    // the bracket on whatever a jack spike would take
     const ov = overridePreview(sim);
     if (ov) {
       const q = r.project(ov.x * U, 1.1, ov.y * U);
@@ -795,11 +776,9 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
         ctx.strokeStyle = c; ctx.lineWidth = 2;
         for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.beginPath(); ctx.moveTo(q.x + dx * k, q.y + dy * (k - 7)); ctx.lineTo(q.x + dx * k, q.y + dy * k); ctx.lineTo(q.x + dx * (k - 7), q.y + dy * k); ctx.stroke(); }
         const what = { turret: 'TAKE TURRET', robot: 'TAKE CONTROL', shield: 'STRIP SHIELD', machine: 'SURGE', terminal: 'JAM REINFORCEMENTS', hatch: 'OPEN HATCH', junction: 'LOCAL BLACKOUT', checkpoint: 'SPOOF CHECKPOINT', beacon: 'KILL BEACON', conduit: 'CUT CONDUIT', node: 'SEVER NODE', shortcut: 'OPEN SHORTCUT' }[ov.type];
-        label(ctx, `${what} ${ov.cost}`, q.x, q.y + k + 14, c, `700 10px ${FONT_MONO}`);
+        label(ctx, ov.ok ? what : `${what} · NO SPIKES`, q.x, q.y + k + 14, c, `700 10px ${FONT_MONO}`);
       }
     }
-    // overclock: a magenta edge while it runs
-    if (p.oc > 0) { ctx.strokeStyle = `rgba(255,63,164,${0.35 + Math.sin(r.time * 14) * 0.15})`; ctx.lineWidth = 6; ctx.strokeRect(3, 3, w - 6, h - 6); }
   }
 
   // the run: pulse charges, coin, and the relics picked up so far
@@ -814,6 +793,18 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     const pk = r.touch ? '' : ` [${r.pad ? r.pad.pulse : 'B'}]`;
     ctx.fillText(`PULSE${r.keyHints ? pk : ''}`, x + 2, y0 + 12);
     x += ctx.measureText(`PULSE${r.keyHints ? pk : ''}`).width + 16;
+    // jack spikes: one thin bar each, and the key
+    const sp = p.spikes | 0;
+    for (let i = 0; i < Math.max(1, sp); i++) {
+      if (i < sp) { ctx.fillStyle = '#bfe8f2'; ctx.fillRect(x + 2, y0 + 2, 4, 12); ctx.fillStyle = '#3fe0ff'; ctx.fillRect(x + 2, y0 + 2, 4, 3); }
+      else { ctx.strokeStyle = 'rgba(191,232,242,0.4)'; ctx.lineWidth = 1; ctx.strokeRect(x + 2.5, y0 + 2.5, 3, 11); }
+      x += 9;
+    }
+    ctx.fillStyle = sp ? '#bfe8f2' : 'rgba(191,232,242,0.5)';
+    const kk = r.touch ? '' : ` [${r.pad ? r.pad.hack : 'T'}]`;
+    const spl = `SPIKE${sp === 1 ? '' : 'S'}${r.keyHints ? kk : ''}`;
+    ctx.fillText(spl, x + 4, y0 + 12);
+    x += ctx.measureText(spl).width + 18;
     ctx.fillStyle = '#e8b84a';
     ctx.fillText(`${s.coin || 0} COIN`, x, y0 + 12);
     const relics = p.relics || [];
@@ -864,10 +855,10 @@ export function drawHUD(r, ctx, sim, dt, ui = {}) {
     const hint = P
       ? (town
         ? `Left stick walk · Right stick look · ${P.sprint} sprint · ${P.use} talk and trade · ${P.journal} journal · ${P.map} map · ${P.menu} menu`
-        : `Left stick move · ${P.fire} fire · ${P.dodge} dodge · ${P.jump} jump · ${P.pulse} pulse · ${P.hack} override · ${P.overclock} overclock · ${P.reload} reload · ${P.next} next gun · ${P.throw} charge · ${P.heal} dressing · ${P.use} use · ${P.camera} camera`)
+        : `Left stick move · ${P.fire} fire · ${P.dodge} dodge · ${P.jump} jump · ${P.pulse} pulse · ${P.hack} jack spike · ${P.reload} reload · ${P.next} next gun · ${P.throw} charge · ${P.heal} dressing · ${P.use} use · ${P.camera} camera`)
       : town
       ? 'WASD walk · Mouse look · Shift sprint · E talk and trade · J journal · M map · Esc menu'
-      : 'WASD move · Space dodge · C jump · B pulse · T override · Z overclock · Click fire · Right-click alt · 1-9 guns · R reload · G charge · Q dressing · E use · V camera';
+      : 'WASD move · Space dodge · C jump · B pulse · T jack spike · Click fire · Right-click alt · 1-9 guns · R reload · G charge · Q dressing · E use · V camera';
     label(ctx, hint, w / 2, bottom - (town ? 6 : 4), INK, `500 11px ${FONT_MONO}`);
     ctx.globalAlpha = 1;
   }

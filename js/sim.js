@@ -5,10 +5,10 @@
 
 import {
   TILE as TS, PX, MACRO, ENEMIES, WEAPONS, GUNS, GUN_ORDER, gunStats, AMMO, CARRY, DYNAMITE, ITEMS, SOLID, OPAQUE, BLOCKS_SHOT, ROCK,
-  RELICS, PULSE, JUMP, START_GUN, SYNERGIES, ELITES, DEALS, WARDEN, CARGO, SYSTEMS, OVERRIDE, OVERCLOCK,
+  RELICS, PULSE, JUMP, START_GUN, SYNERGIES, ELITES, DEALS, WARDEN, CARGO, SYSTEMS, OVERRIDE,
   CONTRABAND, CONTRABAND_DROP,
   TOWER, ALERT, BLACKOUT,
-  RELIC_FX, TRAIT_FX, BOSSES, relicPool,
+  RELIC_FX, TRAITS, PLUGINS, pluginMods, pluginPool, BOSSES, relicPool,
   ECHO_STAGES, ECHO_LINES, FLOOR_SYSTEMS, FLOOR_TERMINALS, CORRUPT_LINES, RECORDS_LINES, RECORDS_RELAY, SECRETS, RUN_EVENTS, EVENT_TONE, MEMORY,
   SHORTCUTS, SHORTCUT_RULES, COMMS, LOADOUT, GUN_DROPS,
 } from './content.js';
@@ -113,9 +113,8 @@ export function createSim(config, level) {
       dynamite: carry ? carry.dynamite : ch.dynamite ?? 0, bandages: carry ? carry.bandages : ch.bandages ?? 0,
       fireCd: 0, fireBuffer: 0, fanQueue: 0, fanT: 0, reloading: false, reloadT: 0, swapT: 0, throwCd: 0,
       healT: 0, hurtT: 0, lastHitBy: null, charmUsed: false, shotT: -9,
-      // the Override meter (Overclock spends it too); `oc` counts down while overclocked, `crash` while paying for it
-      hack: carry ? carry.hack ?? OVERRIDE.start : ch.trait === 'backdoor' ? OVERRIDE.max : OVERRIDE.start,
-      oc: 0, crash: 0,
+      // jack spikes: single-use overrides (T), carried floor to floor; the Backdoor rig forges one more for a trip
+      spikes: carry ? Math.max(0, carry.spikes | 0) : Math.min(spikeCap(ch), Math.max(0, ch.spikes | 0) + pluginMods(fittedOf(ch)).spikes),
     },
     enemies: [], npcs: [], bullets: [], bombs: [], pickups: [], interactables: [], lights: [], corpses: [], respawns: [],
     focusId: 0,
@@ -132,8 +131,8 @@ export function createSim(config, level) {
     jamT: 0, jammed: [],
     // the living tower: this floor's readings (carried down a trip), its alert, and any blackout
     tower: towerStart(config, level), alert: 0, alertStage: 0, blackout: null,
-    // relic and plug-in timers (Relay capacitor, Ghost protocol, Kickback loop, Redline), and the boss's system
-    fx: { relay: 0, ghost: 0, kick: 0, redline: 0 }, bossSys: null,
+    // relic and plug-in timers (Relay capacitor, Ghost protocol, Kickback loop, the Saboteur's count), and the boss's system
+    fx: { relay: 0, ghost: 0, kick: 0, sabotage: 0 }, bossSys: null,
     burned: 0,
     targetKilled: false,
     bountyKilled: false,
@@ -224,9 +223,11 @@ export function createSim(config, level) {
 
 function wrap(state, level) {
   const sim = { state, level, events: [], rng: makeRng(0), cache: buildCache(level) };
+  // what the fitted plug-ins add and take away (pluginMods); runs from before slots have only `trait`
+  sim.cache.plug = pluginMods(fittedOf(state.config.character));
   sim.rng.state = state.rngState;
   state.player.relics = (state.player.relics || []).filter((r) => RELICS[r]);   // a relic id this build no longer knows
-  state.fx ||= { relay: 0, ghost: 0, kick: 0, redline: 0 }; state.bossSys ??= null;
+  state.fx ||= { relay: 0, ghost: 0, kick: 0, sabotage: 0 }; state.bossSys ??= null;
   // runs saved before WARDEN, cargo, the tower systems, Override and Overclock existed
   state.warden ||= { level: 0, focus: null, stats: { close: 0, mid: 0, long: 0, companion: 0, dodges: 0, pulses: 0, fightT: 0 } };
   state.sys ||= {}; state.secured ||= []; state.hazards ||= []; state.jammed ||= []; state.jamT ||= 0;
@@ -236,7 +237,10 @@ function wrap(state, level) {
   // ... and before the echo's stages, the floor's terminals and run events
   state.lore ||= loreStart(); state.echo.stage ??= 1; state.echo.mem ||= [];
   const P = state.player;
-  P.hack ??= OVERRIDE.start; P.oc ??= 0; P.crash ??= 0;
+  // ... and before jack spikes: the Override meter and Overclock are gone, and so are their fields
+  if (P.spikes === undefined) P.spikes = Number.isFinite(P.hack) ? Math.min(spikeCap(state.config.character), Math.floor(P.hack / 35)) : 0;
+  delete P.hack; delete P.oc; delete P.crash;
+  if (state.carried) for (const l of state.carried.loot || []) if (l.plugin && !TRAITS[l.plugin]) delete l.plugin;
   rebuildGuns(sim);
   if (state.rooms) for (const st of state.rooms) if (st.state === 'active') seal(sim, level.rooms[st.id], true);
   return sim;
@@ -262,10 +266,10 @@ export function restoreSim(data, level) {
 
 // ------------------------------------------------------------------ the run: relics, guns, drops
 
-const BASE_MODS = { damage: 1, rate: 1, mag: 1, reload: 1, speed: 1, dodge: 1, armour: 1, coin: 1, luck: 1, robot: 1, berserk: 1, magnet: 0, lifesteal: 0, pierce: 0, bounce: 0, static: 0, pulses: 0, extra: 0, revive: 0, hack: 1, heat: 0, hackTime: 1, alertMul: 1,
+const BASE_MODS = { damage: 1, rate: 1, mag: 1, reload: 1, speed: 1, dodge: 1, armour: 1, coin: 1, luck: 1, robot: 1, berserk: 1, magnet: 0, lifesteal: 0, pierce: 0, bounce: 0, static: 0, pulses: 0, extra: 0, revive: 0, keep: 0, heat: 0, hackTime: 1, alertMul: 1,
   // the relics that change how a run plays (see RELIC_FX), and the synergies of the three builds
-  relayCap: 0, burnout: 0, echoRelay: 0, cargo: 0, chute: 0, ghost: 0, darkSight: 0, severance: 0, sabotage: 0, darkGhost: 0, redline: 0, ocFree: 0, archive: 0, loot: 1 };
-const MULTIPLY = new Set(['damage', 'rate', 'mag', 'reload', 'speed', 'dodge', 'armour', 'coin', 'luck', 'robot', 'berserk', 'hack', 'hackTime', 'alertMul', 'loot']);
+  relayCap: 0, burnout: 0, echoRelay: 0, cargo: 0, chute: 0, ghost: 0, darkSight: 0, severance: 0, sabotage: 0, darkGhost: 0, strip: 0, hotwire: 0, archive: 0, loot: 1 };
+const MULTIPLY = new Set(['damage', 'rate', 'mag', 'reload', 'speed', 'dodge', 'armour', 'coin', 'luck', 'robot', 'berserk', 'hackTime', 'alertMul', 'loot']);
 /** Synergies the relics carried complete. */
 export const synergiesOf = (relics) => Object.keys(SYNERGIES).filter((id) => SYNERGIES[id].needs.every((r) => (relics || []).includes(r)));
 /** What the relics carried add up to, synergies included. */
@@ -574,7 +578,7 @@ export function visionRadius(sim) {
   const s = sim.state;
   const n = darkness(sim);
   const ch = s.config.character;
-  const extra = (ch.gear.includes('lantern') ? VISION.lantern : 0) + (ch.trait === 'nighteyes' ? VISION.nighteyes : 0);
+  const extra = (ch.gear.includes('lantern') ? VISION.lantern : 0) + (fittedOf(ch).includes('nighteyes') ? VISION.nighteyes : 0);
   return (VISION.day + (VISION.night - VISION.day) * n + extra * n) * (inBlackout(s, s.player.x, s.player.y) ? (sim.cache.mods?.darkSight ? RELIC_FX.darkSight.vision : BLACKOUT.vision) : 1);
 }
 
@@ -937,10 +941,9 @@ export function update(sim, dt, input = {}) {
 // ------------------------------------------------------------------ player
 
 function updatePlayer(sim, dt, input) {
-  const s = sim.state, p = s.player, trait = s.config.character.trait;
+  const s = sim.state, p = s.player, pm = sim.cache.plug;
   p.fireCd = Math.max(0, p.fireCd - dt);
   p.bloom = Math.max(0, (p.bloom || 0) - dt * 3);
-  updateOverclock(sim, dt, input);
   if (input.hack && s.mode !== 'town') useOverride(sim);
   p.iframes = Math.max(0, p.iframes - dt);
   p.hurtT = Math.max(0, p.hurtT - dt);
@@ -963,18 +966,18 @@ function updatePlayer(sim, dt, input) {
   const canSprint = input.sprint && moving && p.dodgeT <= 0 && p.healT <= 0 && p.sprintLock <= 0 && !isHeavy(s) && (p.sprinting ? p.stamina > 0 : p.stamina > 12);
   p.sprinting = Boolean(canSprint);
   if (p.sprinting && s.mode !== 'town') {
-    const drain = PLAYER.sprintDrain * (trait === 'fleet' ? 0.6 : 1) * (hasGear(s, 'boots') ? 0.6 : 1);
+    const drain = PLAYER.sprintDrain * pm.stamina * (hasGear(s, 'boots') ? 0.6 : 1);
     p.stamina = Math.max(0, p.stamina - drain * dt);
     p.staminaDelay = 0.35;
     p.stepT -= dt;
     if (p.stepT <= 0) { p.stepT = 0.45; noise(sim, p.x, p.y, PLAYER.sprintNoise, 'player'); }
   } else if (p.staminaDelay > 0) p.staminaDelay -= dt;
-  else p.stamina = Math.min(PLAYER.stamina, p.stamina + PLAYER.staminaRegen * (trait === 'fleet' ? 1.35 : 1) * dt);
+  else p.stamina = Math.min(PLAYER.stamina, p.stamina + PLAYER.staminaRegen * pm.regen * dt);
 
   if (p.healT > 0) {
     p.healT -= dt;
     if (p.healT <= 0) {
-      const amount = hasGear(s, 'field_kit') ? PLAYER.fieldKitHeal : PLAYER.bandageHeal;
+      const amount = Math.round((hasGear(s, 'field_kit') ? PLAYER.fieldKitHeal : PLAYER.bandageHeal) * pm.heal);
       p.hp = Math.min(p.maxHp, p.hp + amount);
       emit(sim, 'healed', { amount, x: p.x, y: p.y });
     }
@@ -982,7 +985,7 @@ function updatePlayer(sim, dt, input) {
 
   if (input.dodge && p.dodgeT <= 0 && p.healT <= 0) {
     const md = sim.cache.mods;
-    const cost = PLAYER.dodgeCost * (trait === 'fleet' ? 0.75 : 1) / (md.dodge > 1 ? 1.4 : 1);
+    const cost = PLAYER.dodgeCost * pm.stamina / (md.dodge > 1 ? 1.4 : 1);
     if (p.stamina >= cost) {
       let dx = mx, dy = my;
       if (Math.hypot(dx, dy) < 0.2) { dx = Math.cos(p.aim); dy = Math.sin(p.aim); }
@@ -1002,14 +1005,12 @@ function updatePlayer(sim, dt, input) {
     p.dodgeT -= dt;
     p.vx = p.dodgeX * PLAYER.dodgeSpeed;
     p.vy = p.dodgeY * PLAYER.dodgeSpeed;
-    if (p.dodgeT <= 0) { p.recoverT = PLAYER.dodgeRecover / (p.oc > 0 ? OVERCLOCK.boost.dodge : 1); p.vx *= 0.35; p.vy *= 0.35; }
+    if (p.dodgeT <= 0) { p.recoverT = PLAYER.dodgeRecover; p.vx *= 0.35; p.vy *= 0.35; }
   } else {
-    let speed = PLAYER.speed * (hasGear(s, 'boots') ? 1.06 : 1) * sim.cache.mods.speed;
+    let speed = PLAYER.speed * (hasGear(s, 'boots') ? 1.06 : 1) * sim.cache.mods.speed * pm.speed;
     if (p.sprinting) speed *= PLAYER.sprintMul;
     if (isHeavy(s)) speed *= PLAYER.heavySlow;
     if (cargoLoad(s) > cargoCap(s)) speed *= CARGO.heavySlow;
-    if (p.oc > 0) speed *= OVERCLOCK.boost.speed;
-    if (p.crash > 0) speed *= OVERCLOCK.crashMod.speed;
     if (p.healT > 0) speed *= 0.5;
     if (p.recoverT > 0) speed *= 0.6;
     const k = Math.min(1, PLAYER.accel * dt);
@@ -1042,7 +1043,7 @@ function updatePlayer(sim, dt, input) {
     else {
       p.pulses -= 1;
       s.warden.stats.pulses += 1;
-      const R = PULSE.radius * (p.oc > 0 ? OVERCLOCK.boost.pulse : 1);
+      const R = PULSE.radius;
       s.bullets = s.bullets.filter((b) => b.owner === 'player' || Math.hypot(b.x - p.x, b.y - p.y) > R);
       s.bombs = s.bombs.filter((b) => b.owner === 'player' || Math.hypot(b.x - p.x, b.y - p.y) > R);
       for (const e of s.enemies) {
@@ -1084,7 +1085,7 @@ export function currentGun(sim) {
 function reloadTime(sim) {
   const s = sim.state;
   const g = currentGun(sim);
-  return Math.max(0.08, g.reloadRound || 0.3) * (s.config.character.trait === 'loader' ? 0.65 : 1) * (hasGear(s, 'bandolier') ? 0.8 : 1) / (s.player.oc > 0 ? OVERCLOCK.boost.reload : 1);
+  return Math.max(0.08, g.reloadRound || 0.3) * sim.cache.plug.reload * (hasGear(s, 'bandolier') ? 0.8 : 1);
 }
 
 function reserveOf(sim) {
@@ -1106,7 +1107,7 @@ function swapTo(sim, id) {
   const p = sim.state.player;
   if (!id || id === p.gun || p.mags[id] === undefined) return;
   p.gun = id;
-  p.swapT = PLAYER.swapTime * (p.oc > 0 ? OVERCLOCK.boost.swap : 1);
+  p.swapT = PLAYER.swapTime;
   p.reloading = false;
   p.fanQueue = 0;
   p.fireBuffer = 0;
@@ -1115,7 +1116,7 @@ function swapTo(sim, id) {
 }
 
 function updateWeapon(sim, dt, input) {
-  const s = sim.state, p = s.player, trait = s.config.character.trait;
+  const s = sim.state, p = s.player;
   const owned = GUN_ORDER.filter((g) => p.mags[g] !== undefined);
   if (input.slot) swapTo(sim, owned[input.slot - 1]);
   else if (input.swap) swapTo(sim, owned[(owned.indexOf(p.gun) + (input.swap > 0 ? 1 : owned.length - 1)) % owned.length]);
@@ -1151,7 +1152,7 @@ function updateWeapon(sim, dt, input) {
     p.fanT -= dt;
     while (p.fanT <= 0 && p.fanQueue > 0) {
       if (p.mags[p.gun] <= 0) { p.fanQueue = 0; break; }
-      const spread = g.fanSpread * (trait === 'coolhead' ? 0.65 : 1);
+      const spread = g.fanSpread * sim.cache.plug.scatter;
       firePlayerShot(sim, g, p.aim + (sim.rng.next() * 2 - 1) * spread, g.fanDamage, 'fan');
       p.mags[p.gun] -= 1;
       p.fanQueue -= 1;
@@ -1174,7 +1175,7 @@ function updateWeapon(sim, dt, input) {
     } else {
       p.reloading = false;
       shoot(sim, g, 1);
-      p.fireCd = g.cooldown / (p.oc > 0 ? OVERCLOCK.boost.rate : 1);
+      p.fireCd = g.cooldown;
       if (p.mags[p.gun] === 0) startReload(sim);
     }
   }
@@ -1217,7 +1218,7 @@ function updateWeapon(sim, dt, input) {
       dx /= d; dy /= d;
       d = clamp(d, 70, DYNAMITE.range);
       d = Math.max(20, Math.min(d, castRay(sim, p.x, p.y, dx, dy, d, BLOCKS_SHOT) - 10));
-      const dmg = DYNAMITE.damage * (trait === 'powder' ? 1.3 : 1);
+      const dmg = DYNAMITE.damage * sim.cache.plug.blast;
       s.bombs.push({ id: s.nextId++, owner: 'player', x0: p.x, y0: p.y, x: p.x + dx * d, y: p.y + dy * d, t: 0, flight: 0.35 + d / 700, fuse: DYNAMITE.fuse, r: DYNAMITE.radius, damage: dmg, landed: false });
       emit(sim, 'throw', { x: p.x, y: p.y });
     }
@@ -1226,15 +1227,15 @@ function updateWeapon(sim, dt, input) {
 
 /** Fire `shells` rounds from the current gun at once (2 for the coach gun's double blast). */
 function shoot(sim, g, shells) {
-  const s = sim.state, p = s.player, trait = s.config.character.trait;
+  const s = sim.state, p = s.player;
   const md = sim.cache.mods;
   const pellets = (g.pellets || 1) * shells + md.extra;
   p.shotCount += 1;
   // every fifth shot throws lightning, with the static field
   if (md.static && p.shotCount % 5 === 0 && !g.chain) g = { ...g, chain: 1, chainRange: 230 };
-  const steady = trait === 'steady' && !g.pellets ? 1.2 : 1;
+  const pm = sim.cache.plug, steady = !g.pellets ? pm.aimed : 1;
   // bloom: keep the trigger down and the shots wander; it settles in about half a second
-  const spread = (g.spread + 0.012) * (shells > 1 ? 1.35 : 1) * (g.pellets && trait === 'coolhead' ? 0.65 : 1) * (p.sprinting ? 2.2 : 1) * (1 + (p.bloom || 0));
+  const spread = (g.spread + 0.012) * (shells > 1 ? 1.35 : 1) * (g.pellets ? pm.scatter : 1) * pm.spread * (p.sprinting ? 2.2 : 1) * (1 + (p.bloom || 0));
   p.bloom = Math.min(1.6, (p.bloom || 0) + (g.cooldown < 0.2 ? 0.1 : 0.35));
   for (let i = 0; i < pellets; i++) {
     const a = p.aim + (g.pellets ? (sim.rng.next() + sim.rng.next() - 1) * spread : (sim.rng.next() * 2 - 1) * spread + (i > 0 ? (i % 2 ? 0.07 : -0.07) * Math.ceil(i / 2) : 0));
@@ -1284,9 +1285,7 @@ function damagePlayer(sim, dmg, src, fromAngle = null) {
     return;
   }
   const md = sim.cache.mods;
-  const crashHurt = p.crash > 0 ? (md.burnout ? RELIC_FX.burnout.hurt : OVERCLOCK.crashMod.hurt) : 1;
-  const amount = Math.max(1, Math.round(dmg * (hasGear(s, 'duster') ? 0.8 : 1) * md.armour * (s.dealHurt || 1) * crashHurt));
-  gainHack(sim, amount * OVERRIDE.gain.hurt);
+  const amount = Math.max(1, Math.round(dmg * (hasGear(s, 'duster') ? 0.8 : 1) * md.armour * (s.dealHurt || 1) * sim.cache.plug.hurt));
   p.hp = Math.max(0, p.hp - amount);
   p.hurtT = 0.3;
   p.lastHitBy = src ? { kind: src.kind, name: src.name ?? null } : null;
@@ -1415,7 +1414,7 @@ function completeInteract(sim, it) {
     return;
   }
   if (it.kind === 'cache') {
-    const mult = (s.config.character.trait === 'scavenger' ? 1.3 : 1) * (s.lootMul || 1) * (s.config.lootBonus || 1) * (sim.cache.mods.loot || 1);
+    const mult = sim.cache.plug.loot * (s.lootMul || 1) * (s.config.lootBonus || 1) * (sim.cache.mods.loot || 1);
     const found = it.loot.map((l) => { const value = Math.round(l.value * mult); return { name: l.name, value, bulk: CARGO.bulkOf(value) }; });
     // contraband: sometimes a cache holds something worth more than creds, in place of its first find
     const C = s.config.contraband;
@@ -1432,6 +1431,15 @@ function completeInteract(sim, it) {
     if (it.cartridges) { const n = addAmmo(sim, 'cartridges', it.cartridges); if (n) bits.push(`${n} cartridges`); }
     if (it.shells) { const n = addAmmo(sim, 'shells', it.shells); if (n) bits.push(`${n} shells`); }
     if (it.bandage && p.bandages < CARRY.bandages) { p.bandages += 1; bits.push('a bandage'); }
+    // now and then a jack spike, more rarely a plug-in (a find: it still has to get home)
+    const tier = Math.min(2, it.tier | 0);
+    if (sim.rng.chance(OVERRIDE.cache[tier]) && gainSpikes(sim, 1)) bits.push('a jack spike');
+    if (sim.rng.chance(PLUGINS.salvage.cache[tier] * (sim.cache.mods.strip ? RELIC_FX.strip.salvage : 1))) {
+      const id = rollPlugin(sim);
+      s.carried.loot.push(pluginFind(id));
+      bits.push(`a plug-in: ${TRAITS[id].name.toLowerCase()}`);
+      emit(sim, 'plugin_drop', { x: it.x, y: it.y, plugin: id });
+    }
     // the better the cache, the better the odds of a gun or a relic beside it
     // finds are rare, and each one makes the next rarer on this level
     const scarce = 1 / (1 + 1.5 * (s.drops || 0));
@@ -1582,6 +1590,18 @@ function updatePickups(sim) {
     if (k.kind === 'pulse') {
       p.pulses += 1;
       emit(sim, 'pickup', { x: k.x, y: k.y, text: '+1 pulse', what: 'pulse' });
+      return false;
+    }
+    if (k.kind === 'spike') {
+      if (!gainSpikes(sim, 1)) return true;     // carrying all Rook can
+      emit(sim, 'pickup', { x: k.x, y: k.y, text: '+1 jack spike', what: 'spike' });
+      return false;
+    }
+    if (k.kind === 'plugin') {
+      if (!TRAITS[k.plugin]) return false;
+      s.carried.loot.push(pluginFind(k.plugin));
+      emit(sim, 'pickup', { x: k.x, y: k.y, text: `Plug-in: ${TRAITS[k.plugin].name}`, what: 'plugin' });
+      emit(sim, 'toast', { text: `${TRAITS[k.plugin].name}, still warm. Bulk ${PLUGINS.bulk}: carry it home or chute it, and Doc can fit it. ${TRAITS[k.plugin].drawback}`, tone: 'story', long: true });
       return false;
     }
     if (k.kind === 'effects') {
@@ -2223,11 +2243,6 @@ export function killEnemy(sim, e, ang) {
   e.hp = 0;
   s.kills += 1;
   if (def.role === 'support') severLinks(sim, e);
-  if (p.oc > 0 && sim.cache.mods.redline && s.fx.redline < RELIC_FX.redline.cap) {   // Redline: kills keep the overclock going
-    const add = Math.min(RELIC_FX.redline.extend, RELIC_FX.redline.cap - s.fx.redline);
-    p.oc += add; s.fx.redline += add;
-  }
-  gainHack(sim, e.elite ? OVERRIDE.gain.elite : OVERRIDE.gain.kill);
   s.corpses.push({ x: e.x, y: e.y, kind: e.kind, a: ang, t: s.t, facing: e.facing });
   if (s.corpses.length > 40) s.corpses.shift();
   emit(sim, 'enemy_killed', { x: e.x, y: e.y, kind: e.kind, angle: ang, name: e.name, id: e.id, boss: Boolean(def.boss) });
@@ -2254,6 +2269,7 @@ export function killEnemy(sim, e, ang) {
     }
   }
   enemyGunDrop(sim, e);
+  salvageMachine(sim, e);
   if (e.elite) {
     const jit = () => sim.rng.range(-14, 14);
     for (let k = 0; k < 3; k++) s.pickups.push({ id: s.nextId++, kind: 'cash', x: e.x + jit(), y: e.y + jit(), amount: sim.rng.int(4, 9) });
@@ -2384,7 +2400,7 @@ function bulletHits(sim, b, x0, y0, x1, y1) {
         if (e.spawnT > 0) continue;
         if (b.explode) { burst(sim, b); return true; }
         const echo = b.owner === 'echo';
-        const dealt = echo ? ECHO.toEnemy * (md.archive ? RELIC_FX.archive.damage : 1) : b.damage * boost * (robot ? b.robotMul * md.robot : 1) * (b.pellet && s.player.oc > 0 ? OVERCLOCK.boost.pellet : 1) * (s.player.oc > 0 && md.burnout ? RELIC_FX.burnout.boost : 1);
+        const dealt = echo ? ECHO.toEnemy * (md.archive ? RELIC_FX.archive.damage : 1) : b.damage * boost * (robot ? b.robotMul * md.robot : 1);
         if (b.owner === 'player') noteHit(sim, b, e, dealt);
         damageEnemy(sim, e, dealt, ang, b.stagger || (echo && md.echoRelay > 0));
         if (echo) echoLanded(sim, e);
@@ -2732,7 +2748,7 @@ function endExpedition(sim, outcome) {
     missionId: s.config.missionId,
     outcome,
     done: objectiveDone(s),
-    carried: { loot: [...goes.map((l) => ({ name: l.name, value: l.value, bulk: l.bulk, ...(l.contraband ? { contraband: l.contraband } : {}) })), ...coin], items: [...s.carried.items], effects: s.carried.effects },
+    carried: { loot: [...goes.map(findCopy), ...coin], items: [...s.carried.items], effects: s.carried.effects },
     cargo: { ...cargo, coin },
     secured: s.secured.map((l) => ({ ...l })),
     aftermath: Object.keys(s.sys).filter((k) => s.sys[k] === true && SYSTEMS[k]?.persist),
@@ -2743,7 +2759,7 @@ function endExpedition(sim, outcome) {
     route: s.config.route || null, floorKind: s.config.floorKind || null, storyChapter: s.config.storyChapter || null, jobId: s.config.jobId || null,
     logFound: Boolean(s.logFound), deals: s.deals || 0,
     carry: { hp: p.hp, mags: { ...p.mags }, gun: p.gun, relics: [...p.relics], pulses: p.pulses, ammo: { ...p.ammo }, bandages: p.bandages, dynamite: p.dynamite, coin: s.coin, kills: s.kills,
-      hack: p.hack, loot: s.carried.loot.map((l) => ({ ...l })), secured: s.secured.map((l) => ({ ...l })), warden: s.warden,
+      spikes: p.spikes, loot: s.carried.loot.map((l) => ({ ...l })), secured: s.secured.map((l) => ({ ...l })), warden: s.warden,
       consequences: Object.fromEntries(Object.keys(s.sys).filter((k) => s.sys[k] === true && SYSTEMS[k]?.persist).map((k) => [k, true])),
       tower: { ...s.tower } },
     relics: [...p.relics], guns: Object.keys(p.mags),
@@ -2751,7 +2767,7 @@ function endExpedition(sim, outcome) {
     targetKilled: s.targetKilled,
     killedBy: outcome === 'died' ? p.lastHitBy : null,
     playerHp: p.hp,
-    consumables: { cartridges: p.ammo.cartridges + inMags('cartridges'), shells: p.ammo.shells + inMags('shells'), bandages: p.bandages, dynamite: p.dynamite },
+    consumables: { cartridges: p.ammo.cartridges + inMags('cartridges'), shells: p.ammo.shells + inMags('shells'), bandages: p.bandages, dynamite: p.dynamite, spikes: p.spikes },
     kills: s.kills,
     time: Math.round(s.t),
     bountyKilled: s.bountyKilled,
@@ -2788,7 +2804,7 @@ export const cargoLoad = (s) => s.carried.loot.reduce((a, l) => a + (l.bulk ?? 1
 function cargoManifest(sim) {
   const s = sim.state, p = s.player, cap = cargoCap(s);
   const reserved = s.carried.items.reduce((a, k) => a + itemBulk(k), 0);
-  const offer = s.carried.loot.map((l) => ({ name: l.name, value: l.value, bulk: l.bulk ?? 1, ...(l.contraband ? { contraband: l.contraband } : {}) }));
+  const offer = s.carried.loot.map((l) => findCopy({ ...l, bulk: l.bulk ?? 1 }));
   for (const g of Object.keys(p.mags)) {
     if (g === START_GUN) continue;
     offer.push({ name: `Salvage: ${GUNS[g].name}`, value: CARGO.salvage.gun[GUNS[g].tier || 1], bulk: CARGO.salvage.gunBulk, salvage: true });
@@ -2800,20 +2816,54 @@ function cargoManifest(sim) {
   return { capacity: cap, reserved, offer };
 }
 
-function gainHack(sim, n) {
-  const p = sim.state.player;
-  if (p.crash > 0) return;     // the implants are rebooting
-  p.hack = Math.min(OVERRIDE.max, p.hack + n * (sim.state.config.character.trait === 'backdoor' ? 1.5 : 1));
+/** The plug-ins fitted on a runner (`traits`), or the one `trait` of a run from before there were slots. */
+export const fittedOf = (ch) => (Array.isArray(ch?.traits) ? ch.traits.filter((t) => TRAITS[t]) : ch?.trait && TRAITS[ch.trait] ? [ch.trait] : []);
+/** How many jack spikes a runner can carry: OVERRIDE.cap, and one more with the Junction tap. */
+export const spikeCap = (ch) => OVERRIDE.cap + pluginMods(fittedOf(ch)).cap;
+/** Give Rook jack spikes, up to the cap. Returns how many were taken. */
+function gainSpikes(sim, n = 1) {
+  const p = sim.state.player, room = Math.max(0, spikeCap(sim.state.config.character) - (p.spikes | 0));
+  const k = Math.min(room, n);
+  p.spikes = (p.spikes | 0) + k;
+  return k;
+}
+/** A find as it travels (a carry, the cargo screen, the report): what it is, and if it is contraband or a plug-in. */
+const findCopy = (l) => ({ name: l.name, value: l.value, bulk: l.bulk, ...(l.contraband ? { contraband: l.contraband } : {}), ...(l.plugin ? { plugin: l.plugin } : {}) });
+/** A salvaged plug-in, as a find: it has to be carried home (or sent up a chute) and fitted by Doc on the deck. */
+export const pluginFind = (id) => ({ name: `Plug-in: ${TRAITS[id].name}`, value: PLUGINS.value, bulk: PLUGINS.bulk, plugin: id });
+function rollPlugin(sim) {
+  const pool = pluginPool();
+  let t = sim.rng.next() * pool.reduce((a, k) => a + TRAITS[k].salvage, 0);
+  for (const k of pool) { t -= TRAITS[k].salvage; if (t <= 0) return k; }
+  return pool[pool.length - 1];
+}
+/**
+ * A dead Meridian machine: now and then a jack spike in its port, and more rarely a plug-in worth pulling
+ * (OVERRIDE.salvage, PLUGINS.salvage: heavy machines, elites and bosses give more; the Scrapper's Strip-down doubles it).
+ */
+function salvageMachine(sim, e) {
+  const s = sim.state, def = ENEMIES[e.kind];
+  if (s.mode === 'town' || !def.robot || def.hollow || e.hackT > 0) return;
+  const heavy = def.rooted || (def.hp || 0) >= 150;
+  const size = def.boss ? 'boss' : e.elite ? 'elite' : heavy ? 'heavy' : 'robot';
+  const mul = sim.cache.mods.strip ? RELIC_FX.strip.salvage : 1;
+  const jit = () => sim.rng.range(-12, 12);
+  if (sim.rng.chance(Math.min(1, OVERRIDE.salvage[size] * mul))) s.pickups.push({ id: s.nextId++, kind: 'spike', x: e.x + jit(), y: e.y + jit() });
+  if (sim.rng.chance(Math.min(1, PLUGINS.salvage[size] * mul))) {
+    const id = rollPlugin(sim);
+    s.pickups.push({ id: s.nextId++, kind: 'plugin', plugin: id, x: e.x + jit(), y: e.y + jit() });
+    emit(sim, 'plugin_drop', { x: e.x, y: e.y, plugin: id });
+    emit(sim, 'toast', { text: `Something still works in the wreck: ${TRAITS[id].name}. Pick it up and get it home to Doc.`, tone: 'good' });
+  }
 }
 
-/** A player shot landed: WARDEN takes notes (range band, or the companion's share), the meters fill. */
+/** A player shot landed: WARDEN takes notes (range band, or the companion's share). */
 function noteHit(sim, b, e, dmg) {
   const s = sim.state, p = s.player, st = s.warden.stats;
   if (b.kind === 'buddy') st.companion += dmg;
   else {
     const d = Math.hypot(e.x - p.x, e.y - p.y);
     st[d < 170 ? 'close' : d < 400 ? 'mid' : 'long'] += dmg;
-    gainHack(sim, OVERRIDE.gain.hit + dmg * 0.04);
   }
 }
 
@@ -2986,8 +3036,13 @@ function useSystem(sim, it) {
       break;
     }
     case 'terminal':
-      it.done = false;
-      toast('A reinforcement terminal. Override it (T) to jam what WARDEN sends.', 'muted', false);
+      // by hand: the routing board comes out, reinforcements jammed a while, and the whole floor heard it
+      s.jamT = Math.max(s.jamT || 0, OVERRIDE.jamHand);
+      shiftTower(sim, TOWER.shifts.terminalOverride);
+      raiseAlert(sim, ALERT.gain.system);
+      noise(sim, it.x, it.y, 560, 'player');
+      toast(`Routing board out. Reinforcements jammed for ${OVERRIDE.jamHand} seconds, and everyone heard it come out.`, 'warn');
+      emit(sim, 'system', { sys: 'terminal', x: it.x, y: it.y });
       break;
     // the floor's own terminals (the section "the echo grows")
     case 'sync': it.done = false; toast(`${FLOOR_SYSTEMS.sync.desc} It needs your echo: the Hollow high, or the shard.`, 'muted'); break;
@@ -3013,7 +3068,7 @@ function openHatch(sim, it) {
 function overrideTarget(sim) {
   const s = sim.state, p = s.player;
   let best = null, score = Infinity;
-  const reach = s.config.character.trait === 'jtap' ? TRAIT_FX.jtap.reach : 1;
+  const reach = sim.cache.plug.reach;     // the Junction tap: further, on tower systems
   const consider = (x, y, what) => {
     const d = Math.hypot(x - p.x, y - p.y);
     if (d > OVERRIDE.range * (what.it ? reach : 1)) return;
@@ -3038,32 +3093,42 @@ function overrideTarget(sim) {
   return best;
 }
 
-/** For the HUD: what Override would hit now, what it costs, and whether Rook can afford it. */
+/** For the HUD: what a jack spike would hit now, and whether Rook has one (`cost` is always one spike). */
 export function overridePreview(sim) {
   const s = sim.state;
   if (s.mode === 'town' || s.phase !== 'playing') return null;
   const t = overrideTarget(sim);
   if (!t) return null;
-  const cost = overrideCost(sim, t.type);
   const at = t.e || t.it;
-  return { type: t.type, x: at.x, y: at.y, cost, ok: s.player.hack >= cost && !(s.player.crash > 0) };
+  return { type: t.type, x: at.x, y: at.y, cost: 1, ok: (s.player.spikes | 0) > 0 };
 }
 
-/** Override (T): turn what is under the crosshair against WARDEN, if there is charge enough. */
+/**
+ * The chance a spent spike pulls back out intact: the network down (TOWER.network.keep), the Skeleton key
+ * (`keep`), and certain inside the Relay capacitor's window. Drawn from sim.rng only when it is not 0 or 1.
+ */
+export function spikeKeep(sim) {
+  const s = sim.state, md = sim.cache.mods;
+  if (md.relayCap && s.fx?.relay > 0) return 1;
+  return 1 - (1 - (networkDown(s) ? TOWER.network.keep : 0)) * (1 - Math.min(0.9, md.keep || 0));
+}
+
+/** Override (T): jam a spike into what is under the crosshair and turn it against WARDEN. One spike, spent. */
 function useOverride(sim) {
   const s = sim.state, p = s.player, md = sim.cache.mods;
   const toast = (text, tone) => emit(sim, 'toast', { text, tone });
-  if (p.crash > 0) { toast('Implants rebooting. No override until the crash clears.', 'bad'); return; }
   const t = overrideTarget(sim);
-  if (!t) { toast('Nothing to override in your sights. Machines, shields, terminals and plant.', 'muted'); emit(sim, 'hack_fail', {}); return; }
-  const cost = overrideCost(sim, t.type);
-  if (p.hack < cost) { toast(`Override needs ${cost} charge. You have ${Math.floor(p.hack)}.`, 'bad'); emit(sim, 'hack_fail', {}); return; }
-  p.hack -= cost;
+  if (!t) { toast('Nothing in your sights takes a spike. Machines, shields, terminals and plant.', 'muted'); emit(sim, 'hack_fail', {}); return; }
+  if (!((p.spikes | 0) > 0)) { toast('No jack spikes left. Do it by hand, or find another way.', 'bad'); emit(sim, 'hack_fail', {}); return; }
+  const keep = spikeKeep(sim);
+  const kept = keep >= 1 || (keep > 0 && sim.rng.chance(keep));
+  if (kept) { if (md.relayCap && s.fx?.relay > 0) s.fx.relay = 0; toast('The spike pulls back out whole. Keep it.', 'good'); }
+  else p.spikes -= 1;
   const at = t.e || t.it;
   switch (t.type) {
     case 'turret': case 'robot': {
       const e = t.e;
-      e.hackT = OVERRIDE.ally[t.type] * md.hackTime; e.stunT = 0; e.atk.phase = 'ready'; e.allyCd = 0.4;
+      e.hackT = OVERRIDE.ally[t.type] * md.hackTime; e.stunT = 0; e.atk.phase = 'ready'; e.allyCd = 0.4; e.hotwired = Boolean(md.hotwire);
       toast(`${ENEMIES[e.kind].name} overridden. It works for you for ${Math.round(e.hackT)} seconds.`, 'good');
       break;
     }
@@ -3101,7 +3166,7 @@ function useOverride(sim) {
     default: break;
   }
   if (t.it) systemDisrupted(sim, t.it.sys);
-  emit(sim, 'hacked', { type: t.type, id: t.e?.id ?? null, x: at.x, y: at.y });
+  emit(sim, 'hacked', { type: t.type, id: t.e?.id ?? null, x: at.x, y: at.y, spikes: p.spikes, kept });
 }
 
 /** A hacked machine fights for Rook until the override wears off, then turns back, dazed. */
@@ -3112,6 +3177,8 @@ function updateHacked(sim, e, def, dt) {
   if (e.hackT <= 0) {
     e.hackT = 0; e.stunT = 1.2;
     emit(sim, 'hack_end', { id: e.id, x: e.x, y: e.y });
+    // Hotwire: the machine burns out with the spike instead of turning back
+    if (e.hotwired) { e.hotwired = false; killEnemy(sim, e, e.facing || 0); }
     return;
   }
   let target = null, best = def.sight || 420;
@@ -3131,34 +3198,6 @@ function updateHacked(sim, e, def, dt) {
     spawnBullet(sim, { x: e.x + Math.cos(ang) * 16, y: e.y + Math.sin(ang) * 16, angle: ang, speed: 1000, damage: Math.max(12, (w.damage || 8) * 1.8), owner: 'player', life: best / 1000 + 0.1, kind: 'buddy' });
     emit(sim, 'buddy_shot', { x: e.x, y: e.y, angle: ang, ally: e.id });
   }
-}
-
-/** Overclock (Z): a few seconds past the limits, then the crash. */
-function updateOverclock(sim, dt, input) {
-  const s = sim.state, p = s.player, md = sim.cache.mods;
-  if (p.oc > 0) {
-    const was = p.oc;
-    p.oc -= dt;
-    if (was > OVERCLOCK.warn && p.oc <= OVERCLOCK.warn && p.oc > 0) emit(sim, 'overclock_warn', { t: p.oc });
-    if (p.oc <= 0) {
-      p.oc = 0;
-      p.crash = OVERCLOCK.crash * (md.heat ? 0.5 : 1) * (md.burnout ? RELIC_FX.burnout.crash : 1) * (s.config.character.trait === 'kickback' ? TRAIT_FX.kickback.crash : 1);
-      emit(sim, 'overclock_end', { x: p.x, y: p.y });
-      emit(sim, 'toast', { text: 'SYSTEM CRASH. Implants rebooting: slow, soft, and no override.', tone: 'bad' });
-    }
-  } else if (p.crash > 0) {
-    p.crash -= dt;
-    if (p.crash <= 0) { p.crash = 0; emit(sim, 'toast', { text: 'Systems back.', tone: 'good' }); }
-  }
-  if (!input.overclock || s.mode === 'town') return;
-  if (p.oc > 0 || p.crash > 0) return;
-  if (p.hack < OVERCLOCK.cost) { emit(sim, 'toast', { text: `Overclocking takes ${OVERCLOCK.cost} override charge. You have ${Math.floor(p.hack)}.`, tone: 'muted' }); emit(sim, 'hack_fail', {}); return; }
-  p.hack -= OVERCLOCK.cost;
-  p.oc = OVERCLOCK.time + (md.heat ? 2 : 0) + (md.burnout ? RELIC_FX.burnout.time : 0);
-  s.fx.redline = 0;
-  p.stamina = PLAYER.stamina;
-  emit(sim, 'overclock', { x: p.x, y: p.y });
-  emit(sim, 'toast', { text: 'OVERCLOCK. Faster hands, faster feet, harder hits. It will cost you.', tone: 'story' });
 }
 
 // ------------------------------------------------------------------ HUD helpers
@@ -3315,7 +3354,7 @@ export function raiseAlert(sim, n) {
 function alertGain(sim) {
   const s = sim.state, md = sim.cache.mods || {};
   if (md.darkGhost && inBlackout(s, s.player.x, s.player.y)) return 0;
-  return (md.alertMul ?? 1) * (md.ghost && s.fx?.ghost > 0 ? RELIC_FX.ghost.mul : 1);
+  return (md.alertMul ?? 1) * (sim.cache.plug?.alertMul ?? 1) * (md.ghost && s.fx?.ghost > 0 ? RELIC_FX.ghost.mul : 1);
 }
 /** The hook for anything that calms the tower down. */
 export function lowerAlert(sim, n) {
@@ -3514,17 +3553,6 @@ function updateTower(sim, dt) {
 
 const OVERRIDE_TYPE = { terminal: 'terminal', generator: 'machine', fabricator: 'machine', hatch: 'hatch', junction: 'junction', checkpoint: 'checkpoint', beacon: 'beacon', conduit: 'conduit', node: 'node' };
 const overrideType = (it) => (it.sys === 'shortcut' ? shortcutOverride(it) : OVERRIDE_TYPE[it.sys] || null);
-/** What an override costs: the relics' `hack`, and a third off with the network down. */
-function overrideCost(sim, type) {
-  const s = sim.state, md = sim.cache.mods;
-  if (md.ocFree && s.player.oc > 0) return 0;   // Short circuit: free while overclocked
-  const infra = INFRA_TYPES.has(type);
-  return Math.round((type === 'shortcut' ? SHORTCUT_RULES.override : OVERRIDE.cost[type]) * md.hack * (networkDown(s) ? TOWER.network.discount : 1)
-    * (md.relayCap && s.fx?.relay > 0 ? RELIC_FX.relayCap.cost : 1)
-    * (infra && s.config.character.trait === 'jtap' ? TRAIT_FX.jtap.cost : 1));
-}
-/** Override types that are tower systems (as opposed to machines and shields): the junction tap's business. */
-const INFRA_TYPES = new Set(['terminal', 'machine', 'hatch', 'junction', 'checkpoint', 'beacon', 'conduit', 'node', 'shortcut']);
 
 const POWERED = new Set(['relay', 'terminal', 'junction', 'checkpoint', 'chute', 'fabricator', 'conduit']);
 const NETWORKED = new Set(['relay', 'terminal', 'junction', 'conduit']);
@@ -3551,15 +3579,15 @@ export function towerCard(sim) {
   const t = overrideTarget(sim);
   const focus = s.interactables.find((i) => i.id === s.focusId && i.kind === 'infra' && !i.done);
   const it = t?.it || (!t ? focus : null), e = t?.e || null;
-  const afford = (cost) => cost !== null && p.hack >= cost && !(p.crash > 0);
+  const afford = (cost) => cost !== null && (p.spikes | 0) > 0;
   if (it) {
     const S = sysDef(it.sys) || {}, st = infraStatus(sim, it), type = !it.surged && !it.done ? overrideType(it) : null;
-    const cost = type ? overrideCost(sim, type) : null;
+    const cost = type ? 1 : null;
     const sc = it.sys === 'shortcut' ? shortcutCard(s, it) : null;
-    return { name: sc?.name || S.label || 'System', status: st.name, colour: st.colour, cost, ok: afford(cost), line: sc?.line || S.desc || '', use: !S.overrideOnly && !it.done, hold: it.duration > 0, x: it.x, y: it.y, aimed: Boolean(t) };
+    return { name: sc?.name || S.label || 'System', status: st.name, colour: st.colour, cost, ok: afford(cost), line: sc?.line || S.desc || '', use: !it.done, hold: it.duration > 0, x: it.x, y: it.y, aimed: Boolean(t) };
   }
   if (e) {
-    const def = ENEMIES[e.kind], cost = overrideCost(sim, t.type), up = !networkDown(s);
+    const def = ENEMIES[e.kind], cost = 1, up = !networkDown(s);
     const k = def.hollow ? 'corrupted' : (e.link || def.robot || def.role === 'support') && up ? 'connected' : 'restricted';
     const line = def.role === 'support' && up ? `Support: links up to ${TOWER.link.max} allies; they take ${Math.round((1 - TOWER.link.armour) * 100)}% less.` : OVERRIDE.lines?.[t.type] || '';
     return { name: def.name.replace(/^./, (c) => c.toUpperCase()), status: TOWER.status[k].name, colour: TOWER.status[k].colour, cost, ok: afford(cost), line, use: false, hold: false, x: e.x, y: e.y, aimed: true };
@@ -3586,7 +3614,7 @@ export function towerState(sim) {
 }
 
 // ------------------------------------------------------------------ relics that change the play, and the stratum bosses' systems
-// See RELIC_FX, TRAIT_FX and BOSSES in content.js. `echoRelay` is a mod flag the echo can read.
+// See RELIC_FX, TRAITS (plug-ins) and BOSSES in content.js. `echoRelay` is a mod flag the echo can read.
 
 /** Systems whose use counts as disrupting the tower (Relay capacitor, Ghost protocol, the Saboteur). */
 const DISRUPT = new Set(['relay', 'generator', 'fabricator', 'hatch', 'junction', 'checkpoint', 'terminal', 'beacon', 'conduit', 'node']);
@@ -3595,16 +3623,19 @@ function systemDisrupted(sim, sys) {
   const s = sim.state, md = sim.cache.mods;
   if (md.relayCap) s.fx.relay = RELIC_FX.relayCap.time;
   if (md.ghost) s.fx.ghost = RELIC_FX.ghost.time;
-  if (md.sabotage) { gainHack(sim, RELIC_FX.sabotage.charge); lowerAlert(sim, RELIC_FX.sabotage.lower); }
+  if (md.sabotage) {
+    lowerAlert(sim, RELIC_FX.sabotage.lower);
+    s.fx.sabotage = (s.fx.sabotage || 0) + 1;
+    if (s.fx.sabotage % RELIC_FX.sabotage.every === 0 && gainSpikes(sim, 1)) emit(sim, 'toast', { text: 'Saboteur: a spike, pulled out of the panel on the way past.', tone: 'good' });
+  }
   if (md.relayCap || md.ghost || md.sabotage) emit(sim, 'relic_fx', { what: 'disrupt', sys });
 }
-/** Kickback loop: a hit dodged gives the stamina back and some override charge (not more than twice a second). */
+/** Kickback loop: a hit dodged gives the stamina back (not more than twice a second). */
 function kickback(sim) {
   const s = sim.state, p = s.player;
-  if (s.config.character.trait !== 'kickback' || s.mode === 'town' || s.fx.kick > 0) return;
-  s.fx.kick = TRAIT_FX.kickback.every;
+  if (!fittedOf(s.config.character).includes('kickback') || s.mode === 'town' || s.fx.kick > 0) return;
+  s.fx.kick = TRAITS.kickback.fx.every;
   p.stamina = Math.min(PLAYER.stamina, p.stamina + PLAYER.dodgeCost);
-  gainHack(sim, TRAIT_FX.kickback.charge);
   emit(sim, 'kickback', { x: p.x, y: p.y });
 }
 /** A support unit died: its links drop, and with the Severance hook the linked units seize up. */
@@ -3616,14 +3647,13 @@ function severLinks(sim, sup) {
     if (!ENEMIES[o.kind].boss) o.stunT = Math.max(o.stunT || 0, RELIC_FX.severance.stun);
     emit(sim, 'arc', { x0: sup.x, y0: sup.y, x1: o.x, y1: o.y });
   }
-  gainHack(sim, RELIC_FX.severance.charge);
+  gainSpikes(sim, RELIC_FX.severance.spikes);
   emit(sim, 'severed', { x: sup.x, y: sup.y, count: linked.length });
 }
-/** One of the echo's replayed shots landed: the Echo relay staggers, the Archivist banks charge. */
+/** One of the echo's replayed shots landed: the Echo relay staggers, the Archivist makes it stick. */
 function echoLanded(sim, e) {
   const md = sim.cache.mods;
-  if (md.echoRelay && !e.dead && !ENEMIES[e.kind].boss) e.stunT = Math.max(e.stunT || 0, RELIC_FX.echoRelay.stun);
-  if (md.archive) gainHack(sim, RELIC_FX.archive.charge);
+  if (md.echoRelay && !e.dead && !ENEMIES[e.kind].boss) e.stunT = Math.max(e.stunT || 0, RELIC_FX.echoRelay.stun + (md.archive ? RELIC_FX.archive.stun : 0));
 }
 /** The echo's shots cut the Warden's Hollow nodes (Rook's own do not). */
 function echoHitsNode(sim, b, x0, y0, x1, y1) {
@@ -4051,8 +4081,8 @@ function useCorrupt(sim, it) {
       emit(sim, 'beam_in', { x: e.x, y: e.y, id: e.id });
       k++;
     }
-    gainHack(sim, C.hack);
-    text = 'Something answered from the lines, and climbed up them. Your implants drink what it left behind.';
+    gainSpikes(sim, C.spikes);
+    text = 'Something answered from the lines, and climbed up them. It left a spike in the port, still warm.';
   } else text = `It draws you the floor in the wrong colours: ${revealFloor(sim)} things marked on your map.`;
   emit(sim, 'corrupt', { x: it.x, y: it.y, effect });
   emit(sim, 'toast', { text, tone: effect === 'summon' ? 'bad' : 'good', long: true });
@@ -4176,7 +4206,7 @@ function applyEvent(sim, id) {
   if (D.blackout) startBlackout(sim, D.blackout, p.x, p.y);
   if (D.contact) spawnContact(sim, D.contact);
   if (D.echo) s.echo.forcedT = s.t + D.echo;
-  if (D.hack) gainHack(sim, D.hack);
+  if (D.spikes) gainSpikes(sim, D.spikes);
   if (D.supply) { p.bandages = Math.min(CARRY.bandages, p.bandages + 1); addAmmo(sim, 'cartridges', 24); }
   if (D.reveal) revealFloor(sim, false);
   if (D.map) s.explored.fill(1);
@@ -4251,7 +4281,7 @@ function placeShortcut(sim) {
   const at = clearSpot(sim, flood, 320, 1, 160);
   if (!at) return;
   const survey = Boolean(def.survey && !lead);
-  const it = addFloorSystem(sim, 'shortcut', at, { short: id, lock: def.lock, survey, duration: survey ? 1.2 : R.hold });
+  const it = addFloorSystem(sim, 'shortcut', at, { short: id, lock: def.lock, survey, duration: survey ? 1.2 : def.lock === 'override' ? R.pry.hold : R.hold });
   // a power seal needs something on the floor that can cut the power
   if (def.lock === 'power' && !survey && !s.interactables.some((i) => i.kind === 'infra' && (i.sys === 'junction' || i.sys === 'relay'))) {
     const j = clearSpot(sim, flood, 200, 1, 160);
@@ -4267,9 +4297,9 @@ export function shortcutLocked(s, it) {
   if (it.survey) return null;
   if (it.lock === 'lockdown') return s.warned?.night || alertStage(s.alert || 0) >= R.lockdownStage ? null : R.locked.lockdown;
   if (it.lock === 'power') return powerOut(s) || inBlackout(s, it.x, it.y) ? null : R.locked.power;
-  return R.locked.override;
+  return null;    // an override seal: a spike opens it quietly, or it can be pried by hand (slow, loud)
 }
-/** Override opens only an override seal, and never one Rook is seeing for the first time on a survey. */
+/** A spike opens only an override seal, and never one Rook is seeing for the first time on a survey. */
 const shortcutOverride = (it) => (it.lock === 'override' && !it.survey ? 'shortcut' : null);
 
 /** Worked by hand: a survey, a locked seal, or the shortcut opening. */
@@ -4283,6 +4313,7 @@ function useShortcut(sim, it) {
   }
   const lock = shortcutLocked(s, it);
   if (lock) { it.done = false; emit(sim, 'toast', { text: lock, tone: 'bad' }); emit(sim, 'locked', { x: it.x, y: it.y, id: it.id }); return; }
+  if (it.lock === 'override') raiseAlert(sim, SHORTCUT_RULES.pry.alert);    // pried by hand: everyone heard the seal go
   openShortcut(sim, it, 'hand');
 }
 function openShortcut(sim, it, how) {
@@ -4327,5 +4358,6 @@ function shortcutReport(s) {
 /** The tower card's name and line for a sealed shortcut. */
 function shortcutCard(s, it) {
   const def = SHORTCUTS[it.short];
-  return { name: def?.name || SHORTCUT_RULES.sys.label, line: it.survey ? `${def?.sealed} Survey it now; open it on a later trip.` : `${def?.sealed} ${shortcutLocked(s, it) || 'The seal will give now.'}` };
+  const how = it.lock === 'override' ? SHORTCUT_RULES.locked.override : shortcutLocked(s, it) || 'The seal will give now.';
+  return { name: def?.name || SHORTCUT_RULES.sys.label, line: it.survey ? `${def?.sealed} Survey it now; open it on a later trip.` : `${def?.sealed} ${how}` };
 }

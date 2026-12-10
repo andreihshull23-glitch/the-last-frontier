@@ -14,7 +14,7 @@ import {
   FIRST_NAMES, LAST_NAMES, BIOS, OUTLAW_FIRST, OUTLAW_NICK, OUTLAW_LAST, ENEMIES, DRIFTER_LOOKS, DESCENT, START_GUN, GUN_ORDER, HERO, LOGS, COMMS, SYSTEMS, WARDEN, ROUTE, RELICS, ATM,
   CONTRABAND, CONTRABAND_DROP, SECTIONS, WORKSHOP, NETWORK, INVESTIGATIONS, RUN_LINES, relicPool,
   ECHO_STAGES, MEMORY, RUN_EVENTS,
-  SHORTCUTS, SHORTCUT_RULES,
+  SHORTCUTS, SHORTCUT_RULES, OVERRIDE, PLUGINS, pluginMods,
 } from './content.js';
 import { DECK_AREAS } from './content.js';
 import { makeRng, mixSeed } from './rng.js';
@@ -87,14 +87,40 @@ export function telegrams(c, limit = 30) {
 // ---------------------------------------------------------------- drifters
 
 export function maxHp(ch) {
-  return 100 + (ch?.trait === 'leather' ? 25 : 0);
+  return 100 + pluginMods(fittedPlugins(ch)).maxHp;
 }
+
+// ---------------------------------------------------------------- plug-ins: scavenged, jury-rigged, fitted by Doc
+// `c.plugins` is every plug-in Rook owns (fitted or on Doc's tray); `ch.traits` the fitted ones, at most
+// `pluginSlots(c)`; `ch.trait` is kept as the first of them for code and saves from before there were slots.
+
+/** The plug-ins fitted on the runner (old saves and configs: the one `trait`). */
+export const fittedPlugins = (ch) => (Array.isArray(ch?.traits) ? ch.traits.filter((t) => TRAITS[t]) : ch?.trait && TRAITS[ch.trait] ? [ch.trait] : []);
+function setFitted(ch, list) {
+  const before = maxHp(ch);
+  ch.traits = [...list];
+  ch.trait = ch.traits[0] ?? null;
+  ch.hp = clamp(Math.round(ch.hp * (maxHp(ch) / before)), 1, maxHp(ch));
+}
+function condHolds(c, o) {
+  if (o.invest !== undefined && !(c.investments || []).includes(o.invest)) return false;
+  if (o.chapter !== undefined && (c.chapter || 0) < o.chapter) return false;
+  if (o.mod !== undefined && !(c.mods || []).includes(o.mod)) return false;
+  return true;
+}
+/** How many plug-ins Rook can have fitted: one, and one more for each PLUGINS.slots.extra that holds. */
+export const pluginSlots = (c) => PLUGINS.slots.base + PLUGINS.slots.extra.filter((o) => condHolds(c, o)).length;
+/** Owned and not fitted: on Doc's tray, waiting. */
+export const trayPlugins = (c) => (c.plugins || []).filter((id) => TRAITS[id] && !fittedPlugins(c.character).includes(id));
+/** How many jack spikes Rook can carry (the Junction tap adds one). */
+export const spikeCap = (ch) => OVERRIDE.cap + pluginMods(fittedPlugins(ch)).cap;
 
 export function rollCandidates(c, n = 3) {
   c.rolls += 1;
   const rng = makeRng(mixSeed(c.seed, c.rolls * 7919));
   const taken = new Set([...c.fallen.map((f) => f.name), c.character?.name].filter(Boolean));
-  const traits = rng.shuffle(Object.keys(TRAITS));
+  // the first plug-in is whatever Doc has lying about: the cheap, weak ones
+  const traits = rng.shuffle(Object.keys(TRAITS).filter((k) => TRAITS[k].starter));
   const looks = rng.shuffle(DRIFTER_LOOKS.map((_, i) => i)).filter((i) => i !== c.character?.look);
   const out = [];
   for (let i = 0; i < n; i++) {
@@ -118,7 +144,7 @@ export function hireDrifter(c, index) {
   // One runner for the whole campaign. The pick is their first plug-in.
   c.plugins = [...new Set([...(c.plugins || []), pick.trait])];
   c.character = {
-    name: HERO.name, trait: pick.trait, bio: HERO.bio, look: 0, alive: true, hp: 0, gear: [],
+    name: HERO.name, trait: pick.trait, traits: [pick.trait], bio: HERO.bio, look: 0, alive: true, hp: 0, gear: [], spikes: first ? OVERRIDE.start : 0,
     cartridges: first ? AMMO.cartridges.start : 60,
     shells: c.armory.guns.includes('shotgun') ? 12 : 0,
     bandages: first ? 2 : 1,
@@ -264,6 +290,7 @@ export function ammoCap(c, field) {
   if (field === 'shells') return band ? AMMO.shells.maxBandolier : AMMO.shells.max;
   if (field === 'bandages') return CARRY.bandages;
   if (field === 'dynamite') return band ? CARRY.dynamiteBandolier : CARRY.dynamite;
+  if (field === 'spikes') return spikeCap(c.character);
   return 0;
 }
 
@@ -291,7 +318,7 @@ export function canBuy(c, id) {
   const lock = locked(c, def);
   if (lock) return fail(lock, def.cost);
   if (gear && ch.gear.includes(id)) return fail('Already carried');
-  if (supply && ch[supply.field] >= ammoCap(c, supply.field)) return fail(`Carrying all you can (${ammoCap(c, supply.field)})`);
+  if (supply && (ch[supply.field] || 0) >= ammoCap(c, supply.field)) return fail(`Carrying all you can (${ammoCap(c, supply.field)})`);
   if (c.cash < def.cost) return short(c, def.cost);
   return { ok: true, price: def.cost };
 }
@@ -303,7 +330,7 @@ export function buy(c, id) {
   if (GEAR[id]) c.character.gear.push(id);
   else {
     const s = SUPPLIES[id];
-    c.character[s.field] = Math.min(ammoCap(c, s.field), c.character[s.field] + s.qty);
+    c.character[s.field] = Math.min(ammoCap(c, s.field), (c.character[s.field] || 0) + s.qty);
   }
   return { ok: true };
 }
@@ -327,13 +354,15 @@ export function buyGun(c, id) {
   c.armory.guns.push(id);
   return { ok: true };
 }
-/** Plug-ins the runner owns; one is fitted at a time. */
+/** Plug-ins the runner owns, fitted or not. */
 export const ownedPlugins = (c) => [...(c.plugins || [])];
+/** Opal's rig shop: only the cheap, weak ones (`shop`). Everything good is salvage. */
 export function canBuyPlugin(c, id) {
   const open = shopOpen(c);
   if (!open.ok) return open;
   const t = TRAITS[id];
   if (!t) return fail('No such plug-in');
+  if (!t.shop) return fail('Salvage only');
   if ((c.plugins || []).includes(id)) return fail('Owned');
   if (c.cash < t.cost) return short(c, t.cost);
   return { ok: true, price: t.cost };
@@ -345,15 +374,38 @@ export function buyPlugin(c, id) {
   c.plugins = [...(c.plugins || []), id];
   return { ok: true };
 }
-/** Fit a plug-in the runner owns. Health is kept in proportion when plating goes in or out. */
-export function fitPlugin(c, id) {
+/** Doc fits a plug-in from the tray, for PLUGINS.fit, if there is a free socket. */
+export function canFitPlugin(c, id) {
+  const open = shopOpen(c);
+  if (!open.ok) return open;
   const ch = c.character;
-  if (!ch?.alive) return fail('No runner');
-  if (!(c.plugins || []).includes(id)) return fail('Not owned');
-  if (ch.trait === id) return fail('Fitted');
-  const before = maxHp(ch);
-  ch.trait = id;
-  ch.hp = clamp(Math.round(ch.hp * (maxHp(ch) / before)), 1, maxHp(ch));
+  if (!(c.plugins || []).includes(id) || !TRAITS[id]) return fail('Not owned');
+  const fitted = fittedPlugins(ch);
+  if (fitted.includes(id)) return fail('Fitted');
+  if (fitted.length >= pluginSlots(c)) return fail(pluginSlots(c) === 1 ? 'Your one socket is taken: pull it first' : 'Every socket is taken: pull one first', PLUGINS.fit);
+  if (c.cash < PLUGINS.fit) return short(c, PLUGINS.fit);
+  return { ok: true, price: PLUGINS.fit };
+}
+export function fitPlugin(c, id) {
+  const check = canFitPlugin(c, id);
+  if (!check.ok) return check;
+  c.cash -= check.price;
+  setFitted(c.character, [...fittedPlugins(c.character), id]);
+  return { ok: true };
+}
+/** Pull a fitted plug-in out (Opal, or Doc): it goes back on the tray, to refit later. */
+export function canPullPlugin(c, id) {
+  const open = shopOpen(c);
+  if (!open.ok) return open;
+  if (!fittedPlugins(c.character).includes(id)) return fail('Not fitted');
+  if (c.cash < PLUGINS.pull) return short(c, PLUGINS.pull);
+  return { ok: true, price: PLUGINS.pull };
+}
+export function pullPlugin(c, id) {
+  const check = canPullPlugin(c, id);
+  if (!check.ok) return check;
+  c.cash -= check.price;
+  setFitted(c.character, fittedPlugins(c.character).filter((t) => t !== id));
   return { ok: true };
 }
 
@@ -383,6 +435,7 @@ export function canInvest(c, id) {
   if (c.investments.includes(id)) return fail('Done');
   if (inv.needsProsperity && c.prosperity < inv.needsProsperity) return fail(`Needs deck standing ${inv.needsProsperity}`, inv.cost);
   if (inv.needsJob && !(c.jobsOnce || []).includes(inv.needsJob)) return fail(`Needs: ${JOBS[inv.needsJob]?.title ?? 'a job first'}`, inv.cost);
+  if (inv.needsInvestment && !c.investments.includes(inv.needsInvestment)) return fail(`Needs: ${INVESTMENTS[inv.needsInvestment].name.toLowerCase()}`, inv.cost);
   if (c.cash < inv.cost) return short(c, inv.cost);
   return { ok: true, price: inv.cost };
 }
@@ -432,8 +485,8 @@ export function chooseLedger(c, choice) {
 function characterConfig(c, extra = {}) {
   const ch = c.character;
   return {
-    name: ch.name, trait: ch.trait, look: ch.look ?? 0, hp: ch.hp, maxHp: maxHp(ch), gear: [...ch.gear],
-    cartridges: ch.cartridges, shells: ch.shells, bandages: ch.bandages, dynamite: ch.dynamite, ...extra,
+    name: ch.name, trait: fittedPlugins(ch)[0] ?? null, traits: fittedPlugins(ch), look: ch.look ?? 0, hp: ch.hp, maxHp: maxHp(ch), gear: [...ch.gear],
+    cartridges: ch.cartridges, shells: ch.shells, bandages: ch.bandages, dynamite: ch.dynamite, spikes: Math.min(spikeCap(ch), ch.spikes | 0), ...extra,
   };
 }
 
@@ -449,7 +502,7 @@ export function townConfig(c, arrive = 'trail') {
       fallen: c.fallen.slice(-9).map((f) => ({ name: f.name, epitaph: `Killed by ${f.killedBy}. ${f.expeditions} run${f.expeditions === 1 ? '' : 's'}.` })),
     },
     objective: null,
-    character: ch?.alive ? characterConfig(c) : { name: 'Nobody', trait: 'steady', look: 0, hp: 100, maxHp: 100, gear: [], cartridges: 0, shells: 0, bandages: 0, dynamite: 0 },
+    character: ch?.alive ? characterConfig(c) : { name: 'Nobody', trait: null, traits: [], look: 0, hp: 100, maxHp: 100, gear: [], cartridges: 0, shells: 0, bandages: 0, dynamite: 0, spikes: 0 },
     armory: { guns: [...c.armory.guns], upgrades: [...c.armory.upgrades] },
     pool: gunPool(c),
     giver: chapter && !c.pendingChoice ? chapter.giver : null,
@@ -495,7 +548,7 @@ function runConfig(c, kind, def, title, tier, id, missionId, seed) {
     objective,
     character: characterConfig(c, {
       bandages: Math.min(CARRY.bandages, ch.bandages + (p.includes('rider_cache') ? 1 : 0) + (c.investments.includes('clinic') ? 1 : 0)),
-      dynamite: Math.min(ammoCap(c, 'dynamite'), ch.dynamite + (p.includes('rider_cache') ? 1 : 0) + (ch.trait === 'powder' ? 1 : 0)),
+      dynamite: Math.min(ammoCap(c, 'dynamite'), ch.dynamite + (p.includes('rider_cache') ? 1 : 0) + (fittedPlugins(ch).includes('powder') ? 1 : 0)),
     }),
     armory: { guns: [...c.armory.guns], upgrades: [...c.armory.upgrades] },
     pool: gunPool(c),
@@ -810,6 +863,20 @@ function addIntel(c, n) {
   if (c.intel >= NETWORK_MIN) openSection(c, 'network');
 }
 
+/** Settlement: salvaged plug-ins that reached the deck go on Doc's tray (spares sell to Doc). */
+function trayPlugs(c, ids, summary) {
+  for (const id of ids) {
+    if ((c.plugins || []).includes(id)) {
+      c.cash += PLUGINS.value;
+      summary.lines.push({ label: `A spare ${TRAITS[id].name.toLowerCase()}`, value: `Doc buys it for parts: +¢${PLUGINS.value}`, tone: 'good' });
+      continue;
+    }
+    c.plugins = [...(c.plugins || []), id];
+    summary.lines.push({ label: `Plug-in salvaged: ${TRAITS[id].name}`, value: 'On Doc\'s tray, to fit', tone: 'good' });
+    record(c, 'PLUGIN_SALVAGED', { name: TRAITS[id].name });
+  }
+}
+
 /** Settlement: contraband that reached the deck goes in the stash; the first opens the Trading Post. */
 function stashContraband(c, ids, summary) {
   for (const id of ids) {
@@ -1023,14 +1090,17 @@ export function resolveExpedition(c, report) {
   const carried = report.carried ?? {};
   // contraband is not sold at the lift: it goes to the stash. Everything else is a find, sold on the deck.
   const isGoods = (l) => Boolean(l.contraband && CONTRABAND[l.contraband]);
+  // a salvaged plug-in is not sold either: it goes on Doc's tray (a spare sells to Doc)
+  const isPlug = (l) => Boolean(!isGoods(l) && l.plugin && TRAITS[l.plugin]);
   const allLoot = carried.loot ?? [];
-  const loot = allLoot.filter((l) => !isGoods(l)), goods = allLoot.filter(isGoods);
-  const lostName = (l) => (isGoods(l) ? `${l.name} (contraband)` : `${l.name} (¢${l.value})`);
-  const stashed = [];
+  const loot = allLoot.filter((l) => !isGoods(l) && !isPlug(l)), goods = allLoot.filter(isGoods), plugs = allLoot.filter(isPlug);
+  const lostName = (l) => (isGoods(l) ? `${l.name} (contraband)` : isPlug(l) ? l.name : `${l.name} (¢${l.value})`);
+  const stashed = [], salvaged = [];
   // finds sent home by cargo chute are paid whatever became of the runner
   const securedAll = report.secured ?? [];
-  const secured = securedAll.filter((l) => !isGoods(l));
+  const secured = securedAll.filter((l) => !isGoods(l) && !isPlug(l));
   stashed.push(...securedAll.filter(isGoods).map((l) => l.contraband));
+  salvaged.push(...securedAll.filter(isPlug).map((l) => l.plugin));
   if (secured.length) {
     const v = secured.reduce((a, l) => a + (l.value | 0), 0);
     c.cash += v;
@@ -1124,7 +1194,7 @@ export function resolveExpedition(c, report) {
 
   if (report.outcome === 'extracted' || report.outcome === 'fled') {
     const kept = report.outcome === 'extracted';
-    if (kept) stashed.push(...goods.map((l) => l.contraband));
+    if (kept) { stashed.push(...goods.map((l) => l.contraband)); salvaged.push(...plugs.map((l) => l.plugin)); }
     // an intake record found and carried home goes in the journal: the next one in the story
     if (kept && report.logFound && (c.logs || []).length < LOGS.length) {
       c.logs = [...(c.logs || []), c.logs?.length ?? 0];
@@ -1187,6 +1257,7 @@ export function resolveExpedition(c, report) {
     ch.shells = clamp(cons.shells ?? ch.shells, 0, ammoCap(c, 'shells'));
     ch.bandages = clamp(cons.bandages ?? ch.bandages, 0, CARRY.bandages);
     ch.dynamite = clamp(cons.dynamite ?? ch.dynamite, 0, ammoCap(c, 'dynamite'));
+    ch.spikes = clamp(cons.spikes ?? ch.spikes ?? 0, 0, ammoCap(c, 'spikes'));
     ch.expeditions += 1;
     ch.kills += report.kills ?? 0;
   } else if (report.outcome === 'died') {
@@ -1223,7 +1294,7 @@ export function resolveExpedition(c, report) {
     } else if (report.hollow) record(c, 'LOST_TO_HOLLOW', { name: ch.name });
     ch.hp = maxHp({ ...ch, gear: [] });
     ch.gear = [];
-    ch.cartridges = 60; ch.shells = 0; ch.bandages = 1; ch.dynamite = 0;
+    ch.cartridges = 60; ch.shells = 0; ch.bandages = 1; ch.dynamite = 0; ch.spikes = 0;
     ch.kills += report.kills ?? 0;
     ch.expeditions += 1;
   } else {
@@ -1232,18 +1303,20 @@ export function resolveExpedition(c, report) {
     summary.lost = allLoot.map(lostName);
     summary.lines.push({ label: 'Supplies carried', value: 'Lost', tone: 'bad' });
     ch.hp = Math.max(1, Math.round(maxHp(ch) / 2));
-    ch.cartridges = Math.min(ch.cartridges, 24); ch.shells = Math.min(ch.shells, 6); ch.bandages = 0; ch.dynamite = 0;
+    ch.cartridges = Math.min(ch.cartridges, 24); ch.shells = Math.min(ch.shells, 6); ch.bandages = 0; ch.dynamite = 0; ch.spikes = 0;
     record(c, 'DRIFTER_FLED', { name: ch.name });
   }
 
   // contraband that made it home (carried up, or sent by chute) goes in the stash
   if (stashed.length) stashContraband(c, stashed, summary);
+  // plug-ins that made it home go on Doc's tray; a spare (one Rook already owns) Doc buys for parts
+  if (salvaged.length) trayPlugs(c, salvaged, summary);
   // the Run Archive at the Wall: every trip, whatever became of it
   const entry = {
     n: c.expeditionCount, outcome: report.outcome, st: trip ? trip.st : -1, where: trip ? ROUTE.strata[trip.st].name : summary.title,
     cleared: trip ? trip.cleared : summary.floors ?? (summary.done ? 1 : 0), boss: Boolean(trip?.boss), chapters: chaptersDone,
     systems: [...new Set([...(trip?.systems || []), ...(report.systems || [])])].filter((k) => SYSTEMS[k]),
-    contraband: stashed.map((id) => CONTRABAND[id].name), lost: report.outcome === 'extracted' ? 0 : goods.length,
+    contraband: [...stashed.map((id) => CONTRABAND[id].name), ...salvaged.map((id) => TRAITS[id].name)], lost: report.outcome === 'extracted' ? 0 : goods.length + plugs.length,
     killedBy: summary.down?.killedBy ?? null,
     events: (trip?.events || []).filter((k) => RUN_EVENTS[k]), synced: trip?.synced || 0,
     shortcuts: opened,
@@ -1372,24 +1445,30 @@ export function fromSavePayload(payload) {
     };
   }
   const ch = raw.character;
-  if (ch && typeof ch.name === 'string' && TRAITS[ch.trait]) {
+  if (ch && typeof ch.name === 'string' && (TRAITS[ch.trait] || Array.isArray(ch.traits) || ch.trait === null)) {
     c.character = {
-      name: ch.name, trait: ch.trait, bio: typeof ch.bio === 'string' ? ch.bio : '',
+      name: ch.name, trait: null, traits: [], bio: typeof ch.bio === 'string' ? ch.bio : '',
       look: clamp(Math.round(num(ch.look, Math.abs(c.seed) % DRIFTER_LOOKS.length)), 0, DRIFTER_LOOKS.length - 1),
       alive: ch.alive !== false, hp: 0,
       gear: Array.isArray(ch.gear) ? [...new Set(ch.gear.filter((g) => GEAR[g]))] : [],
-      cartridges: 0, shells: 0, bandages: 0, dynamite: 0,
+      cartridges: 0, shells: 0, bandages: 0, dynamite: 0, spikes: 0,
       expeditions: Math.max(0, Math.round(num(ch.expeditions, 0))),
       kills: Math.max(0, Math.round(num(ch.kills, 0))),
       hiredAt: num(ch.hiredAt, 0),
     };
     const cc = c.character;
+    // plug-ins: saves from before slots fitted one (`trait`); fit what fits, the rest wait on Doc's tray (c.plugins)
+    const want = [...new Set(Array.isArray(ch.traits) ? ch.traits.filter((t) => TRAITS[t]) : TRAITS[ch.trait] ? [ch.trait] : [])];
+    cc.traits = want.slice(0, pluginSlots(c)); cc.trait = cc.traits[0] ?? null;
+    for (const t of want) if (!c.plugins.includes(t)) c.plugins.push(t);
     cc.hp = cc.alive ? clamp(Math.round(num(ch.hp, maxHp(cc))), 1, maxHp(cc)) : 0;
     if (cc.alive) {
       cc.cartridges = clamp(Math.round(num(ch.cartridges, 0)), old ? 48 : 0, ammoCap(c, 'cartridges'));
       cc.shells = clamp(Math.round(num(ch.shells, 0)), 0, ammoCap(c, 'shells'));
       cc.bandages = clamp(Math.round(num(ch.bandages, 0)), 0, CARRY.bandages);
       cc.dynamite = clamp(Math.round(num(ch.dynamite, 0)), 0, ammoCap(c, 'dynamite'));
+      // jack spikes: saves from the Override meter's day have none; they start with one
+      cc.spikes = clamp(Math.round(num(ch.spikes, 1)), 0, ammoCap(c, 'spikes'));
     }
   }
   if (Array.isArray(raw.candidates)) {
@@ -1402,7 +1481,7 @@ export function fromSavePayload(payload) {
     c.activeExpedition = { id: ax.id, missionId: ax.missionId, seed: num(ax.seed, 0) >>> 0, startedAt: num(ax.startedAt, Date.now()) };
   }
   if (needsSuccessor(c) && !c.candidates) rollCandidates(c);
-  if (c.character?.alive && c.character.trait && !c.plugins.includes(c.character.trait)) c.plugins.push(c.character.trait);
+  for (const t of fittedPlugins(c.character)) if (!c.plugins.includes(t)) c.plugins.push(t);
   return { ok: true, campaign: c, savedAt: num(payload.savedAt, 0), migrated: old };
 }
 

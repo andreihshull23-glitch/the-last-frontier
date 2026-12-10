@@ -418,7 +418,7 @@ function cargoDone(take) {
   const used = rep.cargo.offer.reduce((a, o, i) => a + (take[i] ? o.bulk : 0), 0);
   if (used > room) return { ok: false, reason: `That is ${used} of ${room}. Leave something.` };
   rep.cargo.offer.forEach((o, i) => { o.take = Boolean(take[i]); });
-  rep.carried.loot = [...rep.cargo.offer.filter((o) => o.take).map((o) => ({ name: o.name, value: o.value, bulk: o.bulk, ...(o.contraband ? { contraband: o.contraband } : {}) })), ...(rep.cargo.coin || [])];
+  rep.carried.loot = [...rep.cargo.offer.filter((o) => o.take).map((o) => ({ name: o.name, value: o.value, bulk: o.bulk, ...(o.contraband ? { contraband: o.contraband } : {}), ...(o.plugin ? { plugin: o.plugin } : {}) })), ...(rep.cargo.coin || [])];
   settleRide();
   return { ok: true };
 }
@@ -617,9 +617,7 @@ function dispatch(events) {
       case 'hack_fail': audio.play('dry'); audio.play('denied'); break;
       case 'hack_end': audio.play('zap', 0.4); break;
       case 'surge': audio.play('explosion', 0.7); audio.play('zap'); break;
-      case 'overclock': audio.play('overcharge', 0.6); audio.play('ocRise'); vibrate(40); break;
-      case 'overclock_warn': audio.play('ocWarn'); break;
-      case 'overclock_end': audio.play('ocCrash'); audio.play('hurt', 0.6); break;
+      case 'plugin_drop': audio.play('salvage'); break;
       case 'system': audio.play(e.sys === 'chute' ? 'loot' : e.sys === 'fabricator' ? 'explosion' : 'clang'); if (e.sys !== 'chute') audio.play('disrupt', vol); break;
       case 'warden': audio.play('alarm', 0.6); break;
       // WARDEN and the tower
@@ -653,7 +651,7 @@ function stepSim(sim, input) {
   }
 }
 
-const EDGES = ['fire', 'alt', 'dodge', 'reload', 'heal', 'throw', 'interactPressed', 'pulse', 'jump', 'hack', 'overclock'];
+const EDGES = ['fire', 'alt', 'dodge', 'reload', 'heal', 'throw', 'interactPressed', 'pulse', 'jump', 'hack'];
 
 /** Look, aim through the crosshair, then step the sim with camera-relative movement. */
 function advance(sim, dt) {
@@ -741,7 +739,7 @@ function showProblem(err) {
 /** Controller button names for the on-screen prompts. */
 function padNames() {
   const n = controls.pad.name;
-  return { hack: n('hack'), overclock: n('overclock'), pulse: n('pulse'), jump: n('jump'), camera: n('camera'), use: n('interact'), reload: n('reload'), heal: n('heal'), map: n('map'), fire: n('fire'), alt: n('alt'), dodge: n('dodge'), throw: n('throw'), next: n('next'), journal: n('journal'), menu: n('pause'), sprint: n('sprint') };
+  return { hack: n('hack'), pulse: n('pulse'), jump: n('jump'), camera: n('camera'), use: n('interact'), reload: n('reload'), heal: n('heal'), map: n('map'), fire: n('fire'), alt: n('alt'), dodge: n('dodge'), throw: n('throw'), next: n('next'), journal: n('journal'), menu: n('pause'), sprint: n('sprint') };
 }
 
 /** The controller's menu cursor: the left stick moves it, A clicks what is under it. */
