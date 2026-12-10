@@ -619,10 +619,11 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
   function ensurePlayer(sim) {
     const W = r.world, s = sim.state;
     const ch = s.config.character;
-    const key = `${ch.look}|${ch.gear.join(',')}|${ch.trait || ''}`;
+    const plugs = Array.isArray(ch.traits) ? ch.traits : ch.trait ? [ch.trait] : [];
+    const key = `${ch.look}|${ch.gear.join(',')}|${plugs.join(',')}`;
     if (!W.player || W.player.key !== key) {
       if (W.player) actors.dispose(W.player);
-      W.player = actors.make(drifterLook(ch.look ?? 0, ch.gear, ch.trait || null), { player: true });
+      W.player = actors.make(drifterLook(ch.look ?? 0, ch.gear, plugs.length ? plugs : null), { player: true });
       W.player.key = key;
       W.group.add(W.player.root);
     }
@@ -1185,13 +1186,9 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
           for (let i = 0; i < 70; i++) { const an = Math.random() * TAU, sp = 3 + Math.random() * 9; emit(sparks, { x: X, y: 1 + Math.random(), z: Z, vx: Math.cos(an) * sp, vy: 1 + Math.random() * 4, vz: Math.sin(an) * sp, grav: 8, life: 0.5 + Math.random() * 0.3, size: 0.08, color: i % 3 ? '#9fdcff' : '#ffffff', drag: 1.2 }); }
           break;
         }
-        case 'overclock':
-          r.shake = Math.max(r.shake, 4);
-          flashAt(X, 1.2, Z, 6, '#ff3fa4', 0.25);
-          for (let i = 0; i < 40; i++) { const an = (i / 40) * TAU; emit(sparks, { x: X, y: 0.2, z: Z, vx: Math.cos(an) * 6, vy: 2, vz: Math.sin(an) * 6, life: 0.5, size: 0.12, color: '#ff3fa4' }); }
-          break;
-        case 'overclock_end':
-          for (let i = 0; i < 24; i++) emit(dust, { x: X, y: 1.4, z: Z, vx: (Math.random() - 0.5) * 2, vy: 1 + Math.random(), vz: (Math.random() - 0.5) * 2, life: 1.2, size: 0.3, grow: 2, a: 0.5, color: '#3a3a48', drag: 1 });
+        case 'plugin_drop':
+          flashAt(X, 1, Z, 4, '#ffb43f', 0.2);
+          for (let i = 0; i < 18; i++) { const an = Math.random() * TAU, sp = 1 + Math.random() * 3; emit(sparks, { x: X, y: 0.8, z: Z, vx: Math.cos(an) * sp, vy: 1.5 + Math.random() * 2, vz: Math.sin(an) * sp, grav: 9, life: 0.5, size: 0.07, color: '#ffb43f', drag: 1 }); }
           break;
         case 'system': {
           r.shake = Math.max(r.shake, e.sys === 'fabricator' ? 8 : 3);
@@ -1878,6 +1875,9 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
         if (k.kind === 'cash') m = new THREE.Mesh(G.coin, new THREE.MeshLambertMaterial({ color: col('#e8b84a'), emissive: col('#5a3a08') }));
         else if (k.kind === 'heart') { m = new THREE.Mesh(G.crystal, new THREE.MeshBasicMaterial({ color: col('#ff5a6a'), toneMapped: false })); m.scale.set(0.3, 0.3, 0.3); }
         else if (k.kind === 'pulse') { m = new THREE.Mesh(G.crystal, new THREE.MeshBasicMaterial({ color: col('#6fd6ff'), toneMapped: false })); m.scale.set(0.3, 0.42, 0.3); }
+        // a jack spike: a thin steel plug with a lit tip; a salvaged plug-in: a scorched module with an amber lamp
+        else if (k.kind === 'spike') { m = new THREE.Mesh(G.box, new THREE.MeshLambertMaterial({ color: col('#9aa3ad'), emissive: col('#1f6a7a') })); m.scale.set(0.06, 0.32, 0.06); }
+        else if (k.kind === 'plugin') { m = new THREE.Mesh(G.box, new THREE.MeshLambertMaterial({ color: col('#3a3631'), emissive: col('#7a4a10') })); m.scale.set(0.3, 0.1, 0.22); }
         else if (k.kind === 'ammo') { m = new THREE.Mesh(G.box, new THREE.MeshLambertMaterial({ color: col(k.ammo === 'shells' ? '#b5483a' : '#c9a05a'), emissive: col('#3a2408') })); m.scale.set(0.26, 0.16, 0.18); }
         else { m = new THREE.Mesh(G.box, new THREE.MeshLambertMaterial({ color: col('#8a5a36'), emissive: col('#3a2408') })); m.scale.set(0.4, 0.28, 0.2); }
         m.castShadow = true;
@@ -2173,8 +2173,6 @@ export function createRenderer(glCanvas, hudCanvas, assets) {
     r.blood = Math.max(0, (r.blood || 0) - dt * 0.45);
     {
       const P = sim.state.player;
-      if (P.oc > 0 && Math.random() < 0.7) emit(sparks, { x: P.x * U + (Math.random() - 0.5) * 0.4, y: 0.3 + Math.random() * 1.4, z: P.y * U + (Math.random() - 0.5) * 0.4, vy: 0.4, life: 0.35, size: 0.08, color: '#ff3fa4' });
-      if (P.crash > 0 && Math.random() < 0.25) emit(sparks, { x: P.x * U, y: 1.5, z: P.y * U, vx: (Math.random() - 0.5) * 2, vy: Math.random() * 2, vz: (Math.random() - 0.5) * 2, life: 0.2, size: 0.06, color: '#ff5a4a' });
       // smoke hanging in the rooms that have it (L.haze), lit in the place's air colour
       for (const h of W.haze) if (Math.random() < h.density * 0.3 && (h.x - P.x * U) ** 2 + (h.z - P.y * U) ** 2 < 500) { const an = Math.random() * TAU, rr = Math.sqrt(Math.random()) * h.r * 0.5; emit(dust, { x: h.x + Math.cos(an) * rr, y: 1.1 + Math.random() * 1.6, z: h.z + Math.sin(an) * rr, vx: (Math.random() - 0.5) * 0.12, vy: 0.04, vz: (Math.random() - 0.5) * 0.12, life: 7, size: 0.9, grow: 2.2, a: 0.045 + h.density * 0.04, color: r.hazeHex || '#c8a080', drag: 0.1 }); }
       // steam from the vents near Rook

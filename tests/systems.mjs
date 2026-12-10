@@ -1,5 +1,6 @@
-// Screenshots of the run's new systems: the meters, WARDEN's read, a tower system, the Override bracket,
-// a hacked machine, an overclock, and the cargo screen. node tests/systems.mjs <three.min.js> <outDir>
+// Screenshots of the run's systems: the HUD (jack spikes beside the pulse and dressings), WARDEN's read, a
+// tower system, the spike bracket, a spiked machine, a plug-in salvaged off a dead machine, and the cargo
+// screen with the plug-in in it. node tests/systems.mjs <three.min.js> <outDir>
 import path from 'node:path';
 import { serve, launch } from './harness.mjs';
 const [,, three, out] = process.argv;
@@ -21,7 +22,7 @@ await page.waitForFunction(() => window.LF_DEBUG.app.mode === 'ride', null, { ti
 await D(() => {
   const L = window.LF_DEBUG, s = L.state(), p = s.player;
   L.quality(1);
-  p.hp = p.maxHp = 99999; p.hack = 85;
+  p.hp = p.maxHp = 99999; p.spikes = 2;
   s.warden.level = 2; s.warden.focus = 'close';
   for (let i = 0; i < 7; i++) s.carried.loot.push({ name: `Corporate find ${i}`, value: 10 + i * 9, bulk: i % 3 + 1 });
   // a machine and a generator in front of Rook
@@ -39,12 +40,28 @@ await page.screenshot({ path: path.join(out, 'sys-1-hud.png') });
 await page.keyboard.press('KeyT');
 await wait(0.8);
 await page.screenshot({ path: path.join(out, 'sys-2-hacked.png') });
-await page.keyboard.press('KeyZ');
-await wait(0.5);
-await page.screenshot({ path: path.join(out, 'sys-3-overclock.png') });
-await D(() => { const p = window.LF_DEBUG.state().player; p.oc = 0.05; });
-await wait(0.5);
-await page.screenshot({ path: path.join(out, 'sys-4-crash.png') });
+// a machine killed: a plug-in comes loose (made certain here)
+await D(() => {
+  const L = window.LF_DEBUG, s = L.state(), p = s.player;
+  const live = s.enemies.filter((e) => !e.dead && ['scout', 'guard', 'enforcer', 'turret'].includes(e.kind) && !(e.hackT > 0));
+  const m = live[0] || s.enemies.find((e) => !e.dead);
+  m.x = p.x + Math.cos(p.aim) * 110; m.y = p.y + Math.sin(p.aim) * 110; m.hp = 1;
+  window.__m = m;
+});
+await page.evaluate(async () => {
+  const C = await import('/js/content.js'), S = await import('/js/sim.js');
+  const was = { ...C.PLUGINS.salvage };
+  for (const k of ['robot', 'heavy', 'elite']) C.PLUGINS.salvage[k] = 1;
+  const sim = window.LF_DEBUG.sim();
+  if (!window.__m.robot && !C.ENEMIES[window.__m.kind].robot) window.__m.kind = 'guard';
+  S.killEnemy(sim, window.__m, 0);
+  Object.assign(C.PLUGINS.salvage, was);
+});
+await wait(0.6);
+await page.screenshot({ path: path.join(out, 'sys-3-plugin-drop.png') });
+await D(() => { const s = window.LF_DEBUG.state(), p = s.player, k = s.pickups.find((x) => x.kind === 'plugin'); if (k) { k.x = p.x; k.y = p.y; } });
+await wait(0.8);
+await page.screenshot({ path: path.join(out, 'sys-4-plugin-picked.png') });
 // extract with too much: the cargo screen
 await D(() => {
   const s = window.LF_DEBUG.state(), p = s.player;

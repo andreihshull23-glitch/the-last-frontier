@@ -186,7 +186,8 @@ if (want('town')) {
   await waitSim(page, t5 + 1.2);
   await page.keyboard.up('KeyE');
   await shot(page, '16-cache');
-  await D(page, () => { window.LF_DEBUG.teleportTo('exit', 'horse'); });
+  // a wave at HIGH alert can seal the nearest exit (it.sealT); the smoke presses E once, so clear it first
+  await D(page, () => { const s = window.LF_DEBUG.state(); s.alert = 0; for (const i of s.interactables) if (i.kind === 'exit') i.sealT = 0; window.LF_DEBUG.teleportTo('exit', 'horse'); });
   const t6 = await simT(page);
   await waitSim(page, t6 + 0.3);
   await page.keyboard.press('KeyM');

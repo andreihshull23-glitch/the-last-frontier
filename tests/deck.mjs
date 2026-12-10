@@ -87,6 +87,21 @@ for (const [name, n] of [['trade', 3], ['workshop', 4], ['archive', 5], ['networ
   await shot(`deck-${n}-${name}`);
   await D(() => window.LF_DEBUG.ui.closePanel());
 }
+// plug-ins: two salvaged ones on Doc's tray, then the clinic's fitting rack and Opal's rig shop
+await D(() => { const c = window.LF_DEBUG.app.campaign; c.plugins = [...new Set([...c.plugins, 'jtap', 'leather'])]; c.cash = 420; });
+await D(() => window.LF_DEBUG.open('clinic'));
+await page.waitForSelector('.sheet.clinic');
+await shot('deck-11-clinic-tray');
+check(await D(() => document.querySelector('[data-p="plugfit"][data-id="jtap"]')?.disabled === true), 'one socket, taken: Doc cannot fit a second');
+await page.click(`[data-p="plugpull"]`);
+await page.click('[data-p="plugfit"][data-id="jtap"]');
+check(await D(() => window.LF_DEBUG.app.campaign.character.traits.includes('jtap')), 'Doc fitted the junction tap');
+await shot('deck-12-clinic-fitted');
+await D(() => window.LF_DEBUG.ui.closePanel());
+await D(() => window.LF_DEBUG.open('outfitter'));
+await page.waitForSelector('.sheet.outfitter');
+await shot('deck-13-rig-shop');
+await D(() => window.LF_DEBUG.ui.closePanel());
 // sell and research from the Trading Post
 await D(() => window.LF_DEBUG.open('trade'));
 await page.click('[data-p="contra"][data-id="security"][data-use="sell"]');

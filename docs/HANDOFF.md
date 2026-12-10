@@ -40,7 +40,7 @@ because both are paid services with their own accounts and credits.
 - Compact Mercy Deck with customers and gesturing keepers; shield recharge; punchy hits (flash, sound,
   sparks, knockback, shake, hit-stop); gun kick, muzzle flash, spread bloom; blood, oil and ichor (`gore.js`).
 - Five run systems from the owner's design brief: WARDEN adaptation, cargo capacity and chutes, tower
-  systems with consequences, Override (T) and Overclock (Z). See the conventions in `CLAUDE.md`.
+  systems with consequences, Override (T, now a one-shot jack spike; the meter and Overclock are gone). See the conventions in `CLAUDE.md`.
 - A real freight-lift ride between levels, and a scrolling story backdrop on the title screen.
 
 ## Next steps, in order

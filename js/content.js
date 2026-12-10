@@ -128,32 +128,33 @@ export const RELICS = {
   core_shard: { name: 'Core shard', desc: '+60% damage to machines.', mod: { robot: 1.6 }, tier: 2 },
   berserk: { name: 'Red mist', desc: 'Below half health you deal 50% more damage.', mod: { berserk: 1.5 }, tier: 3 },
   twin_link: { name: 'Twin link', desc: 'Every gun fires one extra projectile.', mod: { extra: 1 }, tier: 3 },
-  skeleton_key: { name: 'Skeleton key', desc: 'Overrides cost 30% less charge.', mod: { hack: 0.7 }, tier: 2 },
+  skeleton_key: { name: 'Skeleton key', desc: 'A jack spike pulls back out of the port intact three times in ten.', mod: { keep: 0.3 }, tier: 2 },
   heat_sink: { name: 'Heat sink', desc: 'Overclock lasts 2 seconds longer and the crash is half as long.', mod: { heat: 1 }, tier: 2, retired: true },
   second_wind: { name: 'Second wind', desc: 'Once per floor, a killing blow leaves you at 30 health instead.', mod: { revive: 1 }, tier: 3 },
   // relics that change how a run is played, not just its numbers (see RELIC_FX for their timings)
-  relay_cap: { name: 'Relay capacitor', desc: 'Disrupt a tower system and your overrides cost 40% less for 12 seconds.', mod: { relayCap: 1 }, tier: 2 },
-  burnout: { name: 'Burnout protocol', desc: 'Overclock runs 3 seconds longer and hits harder. The crash lasts twice as long, and hurts more.', mod: { burnout: 1 }, tier: 2 },
+  relay_cap: { name: 'Relay capacitor', desc: 'Disrupt a tower system and the next override in 12 seconds does not use up its spike.', mod: { relayCap: 1 }, tier: 2 },
+  // retired with Overclock: a run that holds it keeps it, and it does nothing now
+  burnout: { name: 'Burnout protocol', desc: 'Built for implants that could be overclocked. Yours cannot. It still hums.', mod: { burnout: 1 }, tier: 2, retired: true },
   echo_relay: { name: 'Echo relay', desc: 'Your echo\'s replayed shots stagger what they hit.', mod: { echoRelay: 1 }, tier: 2 },
   cargo_stab: { name: 'Cargo stabilizer', desc: '+4 cargo capacity, and every chute takes 3 more bulk.', mod: { cargo: 4, chute: 3 }, tier: 1 },
   ghost_proto: { name: 'Ghost protocol', desc: 'After you work or override a tower system, the alert rises half as fast for 15 seconds.', mod: { ghost: 1 }, tier: 2 },
   dark_adapt: { name: 'Dark-adapted optics', desc: 'A blackout no longer cuts your sight, and everything inside one shows on your map.', mod: { darkSight: 1 }, tier: 1 },
-  severance: { name: 'Severance hook', desc: 'Kill a support unit with links up: the linked units seize, and you get 25 override charge back.', mod: { severance: 1 }, tier: 2 },
+  severance: { name: 'Severance hook', desc: 'Kill a support unit with links up: the linked units seize, and you pull a jack spike out of its uplink.', mod: { severance: 1 }, tier: 2 },
 };
 /** The relics a run can still find (retired ones only live on in runs that already hold them). */
 export const relicPool = () => Object.keys(RELICS).filter((k) => !RELICS[k].retired);
 /** Timings and sizes for the relics that change how a run plays. */
 export const RELIC_FX = {
-  relayCap: { time: 12, cost: 0.6 },
-  burnout: { time: 3, boost: 1.12, crash: 2, hurt: 1.3 },
+  relayCap: { time: 12 },
   echoRelay: { stun: 0.35 },
   ghost: { time: 15, mul: 0.5 },
   darkSight: { vision: 1.05 },
-  severance: { charge: 25, stun: 1.6 },
+  severance: { spikes: 1, stun: 1.6 },
   // synergies
-  sabotage: { charge: 20, lower: 8 },
-  redline: { extend: 0.6, cap: 4 },
-  archive: { charge: 4, damage: 1.5 },
+  sabotage: { every: 3, lower: 8 },      // every third system disrupted gives a spike back
+  strip: { salvage: 2 },                  // the Scrapper: machines give up spikes and plug-ins this many times as often
+  hotwire: { stun: 0 },
+  archive: { damage: 1.5, stun: 0.5 },
 };
 
 /** Two relics that work together give a third effect on top. */
@@ -168,12 +169,15 @@ export const SYNERGIES = {
   last_stand: { name: 'Last stand', needs: ['second_wind', 'scrap_plating'], desc: 'Take a further 15% less damage.', mod: { armour: 0.85 } },
   ghost_in_the_wire: { name: 'Ghost in the wire', needs: ['skeleton_key', 'static_field'], desc: 'Hacked machines fight for twice as long.', mod: { hackTime: 2 } },
   glass_cannon: { name: 'Glass cannon', needs: ['hollow_point', 'berserk'], desc: '+20% damage.', mod: { damage: 1.2 } },
-  // the three builds: the Saboteur (systems), the Overclocker (the implants), the Archivist (the echo, the cargo)
-  saboteur: { name: 'Saboteur', build: 'saboteur', needs: ['relay_cap', 'ghost_proto'], desc: 'Every system you disrupt pays 20 override charge back and takes 8 off the alert.', mod: { sabotage: 1 } },
+  // the three builds: the Saboteur (systems), the Scrapper (machines are parts), the Archivist (the echo, the cargo)
+  saboteur: { name: 'Saboteur', build: 'saboteur', needs: ['relay_cap', 'ghost_proto'], desc: 'Every system you disrupt takes 8 off the alert, and every third one leaves a jack spike in your hand.', mod: { sabotage: 1 } },
   lights_out: { name: 'Lights out', build: 'saboteur', needs: ['dark_adapt', 'ghost_proto'], desc: 'The alert does not rise at all while you stand in a blackout.', mod: { darkGhost: 1 } },
-  redline: { name: 'Redline', build: 'overclocker', needs: ['burnout', 'severance'], desc: 'Kills while overclocked keep it running: 0.6 seconds each, up to 4.', mod: { redline: 1 } },
-  short_circuit: { name: 'Short circuit', build: 'overclocker', needs: ['burnout', 'skeleton_key'], desc: 'Overrides are free while you are overclocked.', mod: { ocFree: 1 } },
-  archivist: { name: 'Archivist', build: 'archivist', needs: ['echo_relay', 'cargo_stab'], desc: 'Your echo hits 50% harder, and every hit it lands gives you 4 override charge.', mod: { archive: 1 } },
+  // retired with Overclock (they need the retired Burnout protocol, and do nothing now)
+  redline: { name: 'Redline', needs: ['burnout', 'severance'], desc: 'Retired.', mod: {}, retired: true },
+  short_circuit: { name: 'Short circuit', needs: ['burnout', 'skeleton_key'], desc: 'Retired.', mod: {}, retired: true },
+  strip_down: { name: 'Strip-down', build: 'scrapper', needs: ['core_shard', 'scrap_plating'], desc: 'Dead machines give up jack spikes and plug-ins twice as often.', mod: { strip: 1 } },
+  hotwire: { name: 'Hotwire', build: 'scrapper', needs: ['skeleton_key', 'severance'], desc: 'A machine you override does not turn back when the spike burns out. It burns out with it.', mod: { hotwire: 1 } },
+  archivist: { name: 'Archivist', build: 'archivist', needs: ['echo_relay', 'cargo_stab'], desc: 'Your echo hits 50% harder, and what it hits stays staggered longer.', mod: { archive: 1 } },
   clean_manifest: { name: 'Clean manifest', build: 'archivist', needs: ['cargo_stab', 'magnet_coil'], desc: 'Finds from caches are worth 20% more.', mod: { loot: 1.2 } },
 };
 
@@ -183,7 +187,7 @@ export const ELITES = {
   swift: { name: 'Swift', colour: '#ffd23f', desc: 'Moves and fires faster.' },
   volatile: { name: 'Volatile', colour: '#ff5a3a', desc: 'Explodes when it dies. Step away.' },
   // WARDEN's countermeasures: only sent once it has learned how you fight (see WARDEN below)
-  hardened: { name: 'Hardened', colour: '#c0c8d8', desc: 'Shielded against disruption: pulses, lightning and overrides barely touch it.', learned: true },
+  hardened: { name: 'Hardened', colour: '#c0c8d8', desc: 'Shielded against disruption: pulses, lightning and jack spikes barely touch it.', learned: true },
   hunter: { name: 'Hunter', colour: '#ff8a3a', desc: 'Programmed to take your companion apart first.', learned: true },
 };
 
@@ -229,10 +233,10 @@ export const SYSTEMS = {
   generator: { label: 'Emergency generator', verb: 'Start the emergency generator', duration: 1.5, desc: 'Lights the whole floor plan up for you. Also for them.' },
   fabricator: { label: 'Unit fabricator', verb: 'Wreck the fabricator', duration: 2.4, desc: 'No more machines from this one. It burns for a while.', persist: { runs: 2, note: 'The fabricator you wrecked has not been replaced. Fewer machines.' } },
   hatch: { label: 'Maintenance hatch', verb: 'Force the maintenance hatch', duration: 2.0, desc: 'Another way out. Loud.' },
-  terminal: { label: 'Reinforcement terminal', verb: 'Override it to jam reinforcements', duration: 0, desc: 'Routes WARDEN\'s reinforcements. Override it to jam them.', overrideOnly: true },
+  terminal: { label: 'Reinforcement terminal', verb: 'Rip out the routing board', duration: 2.2, desc: 'Routes WARDEN\'s reinforcements. By hand: jammed a while, and loud. A spike: jammed longer, quietly.' },
   chute: { label: 'Cargo chute', verb: 'Send cargo home by chute', duration: 1.4, desc: 'Sends your most valuable finds home. Once per floor.' },
   // the living tower's own switches (see TOWER and BLACKOUT below)
-  junction: { label: 'Power junction', verb: 'Overload the power junction', duration: 1.6, desc: 'By hand: the whole floor goes dark. Override it: only the blocks around it.' },
+  junction: { label: 'Power junction', verb: 'Overload the power junction', duration: 1.6, desc: 'By hand: the whole floor goes dark. A spike: only the blocks around it.' },
   checkpoint: { label: 'Security checkpoint', verb: 'Breach the checkpoint', duration: 2.0, desc: 'By hand: its records show every cache, and it opens a service exit. Security tightens. Override it to spoof it quietly.' },
   // the stratum bosses' own systems, placed in their rooms (see BOSSES)
   beacon: { label: 'Saint flare beacon', verb: 'Smash the flare beacon', duration: 1.2, desc: 'While it burns the Saint calls more Saints, and the alert climbs. Smash it or override it.', boss: true },
@@ -241,16 +245,21 @@ export const SYSTEMS = {
 };
 
 /**
- * Override: Rook is not on any list, so the tower's machines cannot tell Rook from staff. Charge builds in a
- * fight and is spent on whatever compatible thing is under the crosshair (T, or the controller's D-pad left).
+ * Override, with a jack spike: a single-use intrusion plug jammed into a machine's service port. Rook is not on
+ * any list, so for as long as the spike holds the tower's machines take Rook for staff. Press T (or the
+ * controller's D-pad left) on whatever compatible thing is under the crosshair and in reach: one spike, spent.
+ * Spikes are rare: one in a cache now and then (`cache`), off dead Meridian machines (`salvage`, by how big the
+ * machine was), and Hattie sells them on the deck (SUPPLIES.spike). Rook carries at most `cap` (`ammoCap`).
+ * Everything a spike does can also be done another way: by hand, with the power, or in a lockdown.
+ * `keep`: what can make a spike pull back out intact (the network down; the Skeleton key; the Relay capacitor).
  */
 export const OVERRIDE = {
-  max: 100, start: 25,
-  gain: { hit: 0.5, kill: 9, elite: 20, hurt: 0.35 },   // hurt: per point of damage taken
+  cap: 3, start: 2,                  // carried at most; what a new campaign starts with
   range: 360, cone: 0.32,           // sim units, radians either side of the aim
-  cost: { turret: 55, robot: 35, shield: 25, machine: 40, terminal: 45, hatch: 30, junction: 40, checkpoint: 35, beacon: 30, conduit: 30, node: 35 },
-  ally: { turret: 14, robot: 8 },    // seconds a hacked machine fights for you
-  jam: 30,                           // seconds a jammed terminal holds reinforcements back
+  cache: [0.08, 0.14, 0.3],          // by cache tier: the chance a spike lies in it
+  salvage: { robot: 0.06, heavy: 0.2, elite: 0.25, boss: 1 },   // off a dead Meridian machine (heavy: rooted, or 150+ health)
+  ally: { turret: 14, robot: 8 },    // seconds a spiked machine fights for you
+  jam: 30, jamHand: 15,              // seconds a terminal holds reinforcements back: spiked, or ripped out by hand
   // what each override does, one line, for the tower card in the HUD
   lines: { turret: 'Take the turret: it fires for you.', robot: 'Take control: it fights for you a while.', shield: 'Strip its shield.', machine: 'Surge: shocks everything close to it.',
     terminal: 'Jam reinforcements, cut the network, lower the alert.', hatch: 'Open the hatch: another way out.', junction: 'Local blackout: lights, turrets and eyes out around it.', checkpoint: 'Spoof it: caches marked, security and alert down.',
@@ -259,22 +268,11 @@ export const OVERRIDE = {
 };
 
 /**
- * Overclock: Override turned on Rook's own implants (Z, or D-pad right). It spends `cost` of the same
- * Override charge, runs them past their limits for a few seconds, then they crash.
- */
-export const OVERCLOCK = {
-  cost: 70,
-  time: 6, crash: 4, warn: 1.5,      // warn: seconds left when the implants start to complain
-  boost: { rate: 1.35, speed: 1.18, dodge: 1.6, pellet: 1.25, pulse: 1.5, swap: 0.25, reload: 1.4 },
-  crashMod: { speed: 0.75, hurt: 1.15 },
-};
-
-/**
  * THE LIVING TOWER. Every floor has five readings, 0 to 100, that carry from floor to floor within a trip
  * (`carry.tower`). Each stratum starts from its own (`ROUTE.strata[].tower`); runs off the route start from
  * `base` (plus `themes` for the level's theme). A few simple rules read them (see `towerRules` in sim.js):
  *   power < low:       turrets and other rooted machines go offline, the floor dims
- *   network < low:     Override costs `network.discount` as much, WARDEN cannot adapt, support links fail
+ *   network < low:     a spent jack spike pulls back out intact `network.keep` of the time, WARDEN cannot adapt, support links fail
  *   security >= high:  more elites (`security.elite`) and one more unit in every wave
  *   production < low:  every other machine stays out of the waves, caches hold scrap
  *   production >= high: one more machine in every wave
@@ -286,7 +284,7 @@ export const TOWER = {
   base: { power: 70, network: 65, security: 50, production: 55, hollow: 10 },
   themes: { hollow: { power: 45, network: 35, hollow: 75 }, mine: { power: 50, network: 40, hollow: 35 } },
   low: 40, high: 65,
-  network: { discount: 0.7 },
+  network: { keep: 0.35 },
   security: { elite: 0.08 },
   production: { scrap: { name: 'Salvaged scrap', value: 5 } },
   hollow: { high: 60, walkers: [1, 2] },
@@ -313,7 +311,7 @@ export const TOWER = {
   // shown in the HUD when a reading crosses a threshold
   notes: {
     power: { low: 'POWER LOW. Turrets offline, the lights failing.', ok: 'Power back above emergency level.' },
-    network: { low: 'NETWORK DOWN. WARDEN is blind here; overrides come cheap.', ok: 'The network is back. WARDEN can see again.' },
+    network: { low: 'NETWORK DOWN. WARDEN is blind here; a spike might come back out whole.', ok: 'The network is back. WARDEN can see again.' },
     security: { high: 'SECURITY HIGH. More of them, and better.', ok: 'Security eased.' },
     production: { low: 'PRODUCTION LOW. Fewer machines; scrap in the caches.', high: 'PRODUCTION HIGH. The lines are sending more machines.', ok: 'Production back to normal.' },
     hollow: { high: 'THE HOLLOW IS RISING. Walkers in the waves.', ok: 'The Hollow recedes.' },
@@ -740,6 +738,7 @@ export const INVESTMENTS = {
   deputy: { name: 'Rebuild TIN', cost: 480, prosperity: 1, needsJob: 'tin_voice', effect: 'A salvaged Meridian security unit, rewired by Tess. It comes on every run, covers you in a fight, and cannot be destroyed, only knocked offline for a while.' },
   watchtower: { name: 'Lookouts on the gantries', cost: 150, prosperity: 1, needsProsperity: 3, effect: 'Spotters buy you an extra minute and a half before lockdown.' },
   coachline: { name: 'Reopen the freight tram', cost: 180, prosperity: 2, needsProsperity: 4, effect: 'Loot you bring home sells for 20% more.' },
+  splice: { name: "Doc's splice bench", cost: 240, prosperity: 1, needsInvestment: 'clinic', effect: 'Doc can wire a second plug-in socket into you. Two plug-ins fitted at once.' },
 };
 
 /** Kit is worn by the runner and is lost when a run goes wrong. */
@@ -758,6 +757,7 @@ export const SUPPLIES = {
   shells: { name: 'Box of shells', cost: 8, qty: 12, field: 'shells', desc: '12 shells for the breacher and the Thumper.' },
   bandage: { name: 'Dressing', cost: 10, qty: 1, field: 'bandages', desc: 'Heals 45 health over two seconds.' },
   dynamite: { name: 'Breaching charge', cost: 12, qty: 1, field: 'dynamite', desc: 'Throw it, then be somewhere else.' },
+  spike: { name: 'Jack spike', cost: 28, qty: 1, field: 'spikes', desc: 'A single-use intrusion plug. Jam it in a machine\'s port (T) and it takes you for staff. Once.' },
 };
 
 export const CLINIC_PRICE = 20;
@@ -766,24 +766,48 @@ export const CLINIC_PRICE = 20;
 export const HERO = { name: 'Rook', bio: 'Deleted from the registry four years ago. Still here.' };
 
 /**
- * Plug-ins: modules for the runner's rig. One is fitted at a time; the first is free, the rest are bought
- * at the rig shop and can be swapped on the deck between runs. (Kept under the old name TRAITS in code.)
+ * Plug-ins: second-hand modules for the runner's rig, scavenged and jury-rigged. Most are salvage: pulled off a
+ * dead machine (PLUGINS.salvage) or found in a cache, carried home as a cargo find (`PLUGINS.bulk`; lost if Rook
+ * goes down with it), and fitted by Doc Merritt at the clinic for a fee. Opal's rig shop sells only the `shop` ones
+ * (cheap, weak), and pulls plug-ins out. Every plug-in has a drawback (`minus`, said in `drawback`): these are not made for
+ * people. `fx` are the numbers the sim reads (see pluginMods). `salvage`: weight in the salvage pool (0: never).
+ * (Kept under the old name TRAITS in code; `ch.traits` is the fitted list, `ch.trait` the first of it.)
  */
 export const TRAITS = {
-  steady: { name: 'Targeting assist', cost: 160, desc: 'Aimed shots deal 20% more damage.' },
-  fleet: { name: 'Servo boost', cost: 140, desc: 'Dodging and sprinting cost less stamina.' },
-  leather: { name: 'Subdermal plating', cost: 180, desc: '+25 maximum health.' },
-  scavenger: { name: 'Salvage scanner', cost: 150, desc: 'Loot is worth 30% more.' },
-  loader: { name: 'Reflex loader', cost: 170, desc: 'Reload 35% faster.' },
-  nighteyes: { name: 'Low-light optics', cost: 120, desc: 'See farther in the dark.' },
-  coolhead: { name: 'Recoil damper', cost: 150, desc: 'Fanned and scattered shots spread 35% less.' },
-  powder: { name: 'Demolition suite', cost: 160, desc: 'Explosives hit 30% harder and you start each run with one charge.' },
-  backdoor: { name: 'Backdoor rig', cost: 170, desc: 'Override charge builds 50% faster and every run starts with a full meter.' },
-  jtap: { name: 'Junction tap', cost: 160, desc: 'Overrides on tower systems cost 35% less, and you can reach them from half as far again.' },
-  kickback: { name: 'Kickback loop', cost: 150, desc: 'Dodge through a hit: the stamina comes back and you gain 6 override charge. The Overclock crash is 40% shorter.' },
+  steady: { name: 'Targeting assist', cost: 160, salvage: 3, desc: 'Aimed shots deal 12% more damage.', drawback: 'It hums when it locks on. The alert rises 10% faster.', fx: { aimed: 1.12 }, minus: { alertMul: 1.1 } },
+  fleet: { name: 'Servo boost', cost: 70, shop: true, starter: true, salvage: 2, desc: 'Dodging and sprinting cost a fifth less stamina.', drawback: 'It draws on you to run: 10 less maximum health.', fx: { stamina: 0.8, regen: 1.15 }, minus: { maxHp: -10 } },
+  leather: { name: 'Subdermal plating', cost: 180, salvage: 3, desc: '+20 maximum health.', drawback: 'Heavy under the skin: you move 6% slower.', fx: { maxHp: 20 }, minus: { speed: 0.94 } },
+  scavenger: { name: 'Salvage scanner', cost: 150, salvage: 3, desc: 'Finds are worth 20% more.', drawback: 'It pings everything it reads. The alert rises 15% faster.', fx: { loot: 1.2 }, minus: { alertMul: 1.15 } },
+  loader: { name: 'Reflex loader', cost: 170, salvage: 3, desc: 'Reload 25% faster.', drawback: 'It twitches: your aim spreads 15% wider.', fx: { reload: 0.75 }, minus: { spread: 1.15 } },
+  nighteyes: { name: 'Low-light optics', cost: 60, shop: true, starter: true, salvage: 2, desc: 'See farther in the dark.', drawback: 'It runs hot behind the eyes. Stamina comes back 10% slower.', fx: {}, minus: { regen: 0.9 } },
+  coolhead: { name: 'Recoil damper', cost: 70, starter: true, salvage: 2, desc: 'Fanned and scattered shots spread 25% less.', drawback: 'It fights the gun as you load it. Reloads are 10% slower.', fx: { scatter: 0.75 }, minus: { reload: 1.1 } },
+  powder: { name: 'Demolition suite', cost: 160, salvage: 2, desc: 'Explosives hit 20% harder, and every trip starts with one more breaching charge.', drawback: 'It shares a bus with your blood pressure: 10 less maximum health.', fx: { blast: 1.2 }, minus: { maxHp: -10 } },
+  backdoor: { name: 'Backdoor rig', cost: 170, salvage: 2, desc: 'A crude spike forge. Every trip starts with one more jack spike, up to the cap.', drawback: 'WARDEN can smell it. The alert rises 15% faster.', fx: { spikes: 1 }, minus: { alertMul: 1.15 } },
+  jtap: { name: 'Junction tap', cost: 160, salvage: 2, desc: 'Reach tower systems with a spike from half as far again, and carry one more spike.', drawback: 'It grounds through you. Hits hurt 8% more.', fx: { reach: 1.5, cap: 1 }, minus: { hurt: 1.08 } },
+  kickback: { name: 'Kickback loop', cost: 150, salvage: 2, desc: 'Dodge through a hit and the stamina comes back.', drawback: 'It eats what your dressings give. They heal 15% less.', fx: { every: 0.5 }, minus: { heal: 0.85 } },
 };
-/** What the two tower plug-ins do, in numbers. */
-export const TRAIT_FX = { jtap: { cost: 0.65, reach: 1.5 }, kickback: { charge: 6, crash: 0.6, every: 0.5 } };
+/** The plug-in rules: slots, salvage, fitting. */
+export const PLUGINS = {
+  // one socket to start; each entry in `extra` that holds adds one (`invest`: a deck investment)
+  slots: { base: 1, extra: [{ invest: 'splice' }] },
+  fit: 40, pull: 10,        // Doc's fee to fit one; Opal's to pull one out
+  bulk: 2, value: 70,       // as a cargo find; a spare (one Rook already owns) sells to Doc for `value`
+  // off a dead Meridian machine, by size (heavy: rooted, or 150+ health); `elite` and `boss` replace the base chance
+  salvage: { robot: 0.035, heavy: 0.1, elite: 0.15, boss: 1, cache: [0, 0.03, 0.08] },
+};
+/** The salvage pool: every plug-in that can turn up on a machine or in a cache, by weight. */
+export const pluginPool = () => Object.keys(TRAITS).filter((k) => TRAITS[k].salvage > 0);
+/** What fitted plug-ins add up to: the good (`fx`) and the bad (`minus`). Multipliers multiply, `maxHp`, `spikes`, `cap` add. */
+export function pluginMods(ids) {
+  const m = { aimed: 1, stamina: 1, regen: 1, maxHp: 0, speed: 1, loot: 1, reload: 1, spread: 1, scatter: 1, blast: 1, spikes: 0, cap: 0, reach: 1, hurt: 1, heal: 1, alertMul: 1, every: 0 };
+  const ADD = new Set(['maxHp', 'spikes', 'cap', 'every']);
+  for (const id of ids || []) {
+    const T = TRAITS[id];
+    if (!T) continue;
+    for (const part of [T.fx, T.minus]) for (const [k, v] of Object.entries(part || {})) { if (ADD.has(k)) m[k] += v; else m[k] *= v; }
+  }
+  return m;
+}
 
 export const FIRST_NAMES = ['Rook'];
 export const LAST_NAMES = [''];
@@ -896,6 +920,7 @@ export const TALK = {
 export const TELEGRAMS = {
   CAMPAIGN_STARTED: () => 'MERCY DECK NEEDS RUNNERS // MERIDIAN FREIGHT MISSING IN THE SLUMP // SEE THE MARSHAL',
   DRIFTER_ARRIVED: (d) => `${String(d.name).toUpperCase()} IS BACK ON THE DECK`,
+  PLUGIN_SALVAGED: (d) => `DOC MERRITT HAS A NEW PART ON THE TRAY // ${String(d.name).toUpperCase()} // SECOND-HAND, AS ALWAYS`,
   SHIPMENT_DELIVERED: () => 'MERIDIAN CASE RECOVERED // CONTENTS WERE NOT CARGO // ROUTING TAG READS SITE 9',
   SATCHEL_DELIVERED: () => 'FLOOR PLAN RECOVERED // A SEALED LAB LEVEL MARKED SITE 9 // SHAFT RUNS BELOW THE FOUNDATIONS',
   EVIDENCE_SECURED: () => 'YOU HOLD THE SITE 9 LEDGER // SOMETHING OLDER THAN THE TOWER IS UNDER IT // DECIDE WHO READS THIS',
@@ -963,6 +988,8 @@ export const ASK = {
       'It does not want anything the way we want things. It wants more of itself. The husks are what that looks like from outside.',
       'You held a piece of it. You saw yourself walking behind you. I would not ask you how that felt; I would just buy you a drink.',
     ] },
+    { q: 'Where do plug-ins come from?', a: 'Off dead machines, mostly. Meridian builds them into its units and never asks for them back. Pull one, get it home in one piece, and Doc will wire it into you for forty creds and no warranty. The new ones are for people with names.' },
+    { q: 'What is a jack spike?', a: 'A plug with a lie on it. Jam it in a port and the machine thinks you are staff until the lie burns out. One use. Hattie has a box of them; I have never seen it full.' },
     { q: 'Where do I get guns?', a: 'Three ways. Tess sends one down with you: pick it at her counter or at the lift, and you start every trip holding it. Every floor has a weapons cache on the way to the job, amber beam, marked on your HUD. And Saints, gunhands and troopers drop what they carry, now and then. What you find is yours until you go up or go down. Pay Tess to build a gun and it starts turning up in caches.' },
     { q: 'Any advice?', a: [
       'Gangers talk, machines do not. If it is quiet, it is a machine. If it is shouting, you have about three seconds.',
@@ -986,6 +1013,7 @@ export const ASK = {
     { q: 'What is the Wall?', a: 'Every name the registry deleted, put back by hand. Somebody has to keep the books. Meridian stopped.' },
     { q: 'Who were the Calloway shift?', a: 'Forty people who dug the sublevels. They went down to seal a gate and the tower listed them as "reassigned". The plate is all they have.' },
     { q: 'Will my name go up?', a: 'Not while the clinic keeps dragging you back. Doc Merritt is very bad for business.' },
+    { q: 'What happens to the plug-ins of people on the Wall?', a: 'They come back up on somebody else. Doc does not say whose. I do not ask. The plates do not mention it either.' },
     { q: 'What is the Run Archive?', a: 'Every trip you take, on a plate. The ones you came back from, and the ones the clinic carried you back from. Somebody should remember them, and you will not.' },
   ],
   townsfolk: [
@@ -996,6 +1024,7 @@ export const ASK = {
       'Whole district went dark last night. My neighbour slept for nine hours. She is furious about it.',
       'They say something under the floor is getting quieter. I did not know it was loud.',
     ] },
+    { q: 'Why does everyone here twitch?', a: 'Second-hand plug-ins. Mine came off a loader. Now I cannot walk past a stack of crates without straightening it. Doc says that is the good outcome.' },
     { q: 'Seen anything strange?', a: 'A sentry unit walked past the lift yesterday, stopped, turned round and left. Like it forgot what it came for. Or remembered.' },
     { q: 'What is that humming?', seen: 'artifact', a: 'You brought something up from the Hollow, did you not. My teeth have been aching since the lift came in. Put it somewhere I am not.' },
     { q: 'Is the trading post new?', section: 'trade', a: 'Hattie put a sign up. Same crates, same Hattie, better prices for things nobody should own. The deck is moving up in the world.' },
@@ -1271,7 +1300,7 @@ export const FLOOR_SYSTEMS = {
 };
 export const FLOOR_TERMINALS = {
   sync: { r: 34, gap: 150, hold: 0.35, rewards: ['archive', 'exit', 'cache', 'sealed'] },
-  corrupt: { hollow: 8, effects: ['reveal', 'code', 'bonus', 'summon'], walkers: [2, 3], hack: 30 },
+  corrupt: { hollow: 8, effects: ['reveal', 'code', 'bonus', 'summon'], walkers: [2, 3], spikes: 1 },
   records: { reveal: 2 },
 };
 
@@ -1358,13 +1387,13 @@ export const RUN_EVENTS = {
   wrong_voice: { cat: 'mystery', name: 'A signal in the wrong voice', when: 'mid', if: { hollow: 30 },
     do: { tower: { hollow: 12 }, line: true }, say: ['Eli', 'A broadcast on a dead band, in Quill\'s voice. Quill is on the deck, eating noodles.'] },
   dead_channel: { cat: 'mystery', name: 'A dead channel, still live', when: 'start', if: { network: false },
-    do: { hack: 30, reveal: true }, say: ['Eli', 'Somebody else\'s override is still open in these lines. They are not coming back for it. Help yourself.'] },
+    do: { spikes: 1, reveal: true }, say: ['Eli', 'Somebody left a spike in a port down here and never came back for it. Help yourself.'] },
   stash: { cat: 'reward', name: 'A smuggler\'s stash', when: 'start', if: { contraband: true, cache: true },
     do: { cache: { tier: 2, contraband: true } }, say: ['Nell', 'The Saints hide their best stock on floors like this. One of the caches is not what it looks like. Marked.'] },
   drop: { cat: 'reward', name: 'A Network drop', when: 'start', if: {}, weight: 0.6,
     do: { supply: true }, say: ['Quill', 'There is a locker by the lift with your name on it. Not your real name. A dressing and some rounds.'] },
-  spare_charge: { cat: 'reward', name: 'Spare charge', when: 'mid', if: { network: true },
-    do: { hack: 35 }, say: ['Eli', 'I skimmed some charge off a WARDEN process that will not miss it. Sent to your implants.'] },
+  spare_charge: { cat: 'reward', name: 'A spare spike', when: 'mid', if: { network: true },
+    do: { spikes: 1 }, say: ['Eli', 'A maintenance locker on this floor still has a jack spike in it. Staff issue. Staff will not miss it.'] },
   hunters: { cat: 'pressure', name: 'A hunter team', when: 'mid', if: { st: [1, 2], alert: 1, boss: false },
     do: { wave: { n: 3, elite: 1 } }, say: ['Eli', 'Three units just left a staging bay with your face on their schedule. Elite, of course.'] },
   early_lockdown: { cat: 'pressure', name: 'Lockdown moved up', when: 'start', if: { clock: true, network: true },
@@ -1416,7 +1445,7 @@ export const MEMORY = {
  * Shortcuts: sealed ways through a stratum (a maintenance shaft, a freight bypass, a service lift). Rarely, a
  * route floor that is not the boss's has one, sealed (`SHORTCUT_RULES.chance`; a lead makes it likelier). How it
  * opens (`lock`):
- *   override: Override it (T) for `SHORTCUT_RULES.override` charge.
+ *   override: a jack spike (T) opens it quietly; or it can be pried by hand (`pry`: a long hold, loud, the alert up).
  *   lockdown: worked by hand, only while the floor is locked down (or the alert is HIGH or worse).
  *   power: worked by hand, only with its power cut (a full blackout, or a partial one over it). The floor gets a
  *     junction if it has nothing that can cut the power.
@@ -1470,14 +1499,15 @@ export const SHORTCUTS = {
 };
 /** The numbers. `find` is what a cache stop's find is worth, by stratum. */
 export const SHORTCUT_RULES = {
-  chance: 0.14, lead: 0.7, override: 60, alert: 12, hold: 2.5, lockdownStage: 2,
+  chance: 0.14, lead: 0.7, alert: 12, hold: 2.5, lockdownStage: 2,
+  pry: { hold: 7, alert: 18 },   // an override seal worked by hand: slow, and everyone hears it
   // the sealed door as a tower object (`sysDef('shortcut')`); the tower card names the shortcut itself
   sys: { label: 'Sealed shortcut', verb: 'Work the seal', duration: 2.5, desc: 'A way through the stratum that is on no plan. Open it and it stays open for every trip after.' },
   boss: { alert: 40 },
   cache: { find: [40, 65, 95], bulk: 2, cartridges: 24, shells: 6, bandages: 1 },
   // what a shortcut's sealed door says to Rook, by lock
   locked: {
-    override: 'Sealed on the network. Override it (T).',
+    override: 'Sealed on the network. Jam a spike in it (T), or pry it by hand: slow, and loud.',
     lockdown: 'The seals only cycle when the tower locks down (or the alert is HIGH).',
     power: 'Mag-sealed on the floor\'s power. Cut the power to it first.',
   },

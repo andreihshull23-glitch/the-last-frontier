@@ -7,7 +7,7 @@ import * as R from './rules.js';
 import { PAD_ACTIONS } from './gamepad.js';
 import { SHORTCUTS } from './content.js';
 import { DECK_TALK, DECK_ASK } from './content.js';
-import { GEAR, SUPPLIES, INVESTMENTS, TRAITS, FACTIONS, GUNS, GUN_ORDER, UPGRADES, gunStats, SHOPS, TALK, ASK, CRAWL, LOGS, CHAPTERS, AMMO, PROLOGUE, HERO, WARDEN, ELITES, ROUTE, ATM,
+import { PLUGINS, GEAR, SUPPLIES, INVESTMENTS, TRAITS, FACTIONS, GUNS, GUN_ORDER, UPGRADES, gunStats, SHOPS, TALK, ASK, CRAWL, LOGS, CHAPTERS, AMMO, PROLOGUE, HERO, WARDEN, ELITES, ROUTE, ATM,
   CONTRABAND, SECTIONS, NETWORK, INVESTIGATIONS, REGISTRY, SYSTEMS, RELICS, RUN_EVENTS, MEMORY } from './content.js';
 
 const RUNS_SHOWN = R.RUNS_CAP;
@@ -147,7 +147,9 @@ export function createUI(root, panelEl, api) {
           <div><h3>Lift stops</h3><p>At every stop you pick a door: the story's next chapter (when it is in this stratum), a fight, an elite floor (harder, pays a relic), or a safehouse. The last floor is the stratum's boss. Beat it and the lift opens the next stratum down.</p></div>
           <div><h3>A floor</h3><p>Do what the floor needs, then reach the lift and hold still in the circle. Then go deeper, or ride back up with what you carry. Finds only count once they are up on the deck.</p></div>
           <div><h3>Going down</h3><p>If you drop, the recovery crews drag you back up. Lost: the trip's finds, the kit you wore, the creds on you. Kept: what is in the ATM, plug-ins, unlocked guns, the strata you have opened, and every chapter you finished on the way. If a person put you down, they keep your kit and your creds and become a bounty.</p></div>
-          <div><h3>WARDEN</h3><p>It watches how you fight, sends what counters it, and remembers between trips. The customs clerk can scrub its file. Override (T) turns its machines against it; Overclock (Z) burns the same charge on your own implants.</p></div>
+          <div><h3>WARDEN</h3><p>It watches how you fight, sends what counters it, and remembers between trips. The customs clerk can scrub its file.</p></div>
+          <div><h3>Jack spikes</h3><p>A single-use plug: jam one into a machine, a turret or a tower system in your sights (T) and it takes you for staff. One spike, gone. You carry three at most. Hattie sells them, caches hold one now and then, dead Meridian machines sometimes still have one in the port. Anything a spike does can be done by hand, with the power, or in a lockdown: slower, louder.</p></div>
+          <div><h3>Plug-ins</h3><p>Second-hand, off dead machines. Carry one home (or chute it) and Doc Merritt fits it at the clinic. You have one socket; Doc's splice bench adds a second. Every plug-in costs you something: read the drawback before you let him near you.</p></div>
           <div><h3>Fighting</h3><p>Every enemy shows where its attack will land before it lands: a cone, a line or a circle on the ground. Step out, or roll through with Space. An aimed shot staggers most enemies out of a wind-up.</p></div>
           <div><h3>Machines</h3><p>Meridian's robots take more punishment than people. Energy weapons hit them much harder, and the arc caster locks them up for a moment.</p></div>
           <div><h3>Guns</h3><p>You go down with the sidearm and your loadout: one unlocked gun, picked at Tess's gun counter or at the first lift stop. Every floor has a weapons cache on the way to the job (amber beam, marked on the HUD) with a gun in it, and gunhands and troopers sometimes drop theirs. Found guns last the trip. Unlocking a gun at the counter puts it in the caches.</p></div>
@@ -161,7 +163,7 @@ export function createUI(root, panelEl, api) {
           <tr><th>Journal</th><td>J: the story so far and what to do next</td><th></th><td></td></tr>
           <tr><th>Charge</th><td>G (lands where you aim)</td><th>Dressing</th><td>Q</td></tr>
           <tr><th>Use / talk</th><td>E (hold for caches)</td><th>Map</th><td>M or Tab</td></tr>
-          <tr><th>Menu</th><td>Esc or P</td><th></th><td></td></tr>
+          <tr><th>Menu</th><td>Esc or P</td><th>Jack spike</th><td>T: override what is in your sights</td></tr>
         </table>
         <button class="btn" data-act="back">Back</button>
       </section>`;
@@ -174,13 +176,14 @@ export function createUI(root, panelEl, api) {
         <p class="eyebrow">Mercy Deck, level 12</p>
         <h1 class="h-screen">Choose your first plug-in</h1>
         ${first
-    ? `<p class="lede">You are ${esc(HERO.name)}. ${esc(HERO.bio)} The rig shop fits every new runner with one plug-in on the house. You can buy the others later and swap between runs.</p>`
+    ? `<p class="lede">You are ${esc(HERO.name)}. ${esc(HERO.bio)} Doc Merritt has three plug-ins in a drawer, none of them new, and one socket in the back of your neck. Pick one. The good ones come off dead machines, if you can get them home.</p>`
     : `<div class="memory"><p><strong>${esc(last.name)}</strong> was killed by ${esc(last.killedBy)}.</p>
        <p class="muted">Kept: ¢${camp.cash} in the bank, ${camp.armory.guns.length ? camp.armory.guns.map((g) => GUNS[g].name.toLowerCase()).join(' and ') + ', ' : ''}the deck and the story so far. Lost: their kit and everything they carried.${camp.bounty ? ` ${esc(camp.bounty.name)} is wearing that kit now. There is a bounty on the board.` : ''}</p></div>`}
         <div class="candidates">${(camp.candidates ?? []).map((k, i) => `<article class="candidate">
           <p class="eyebrow">Plug-in</p>
           <h3>${esc(TRAITS[k.trait].name)}</h3>
           <p class="trait-desc">${esc(TRAITS[k.trait].desc)}</p>
+          <p class="trait-desc muted">Drawback: ${esc(TRAITS[k.trait].drawback)}</p>
           <button class="btn" data-act="hire" data-i="${i}">Fit this one</button>
         </article>`).join('')}</div>
         ${first ? `<div class="prologue"><p class="eyebrow">The story so far</p>${PROLOGUE.map((p) => `<p><strong>${esc(p.title)}.</strong> ${esc(p.text)}</p>`).join('')}</div>` : ''}
@@ -216,7 +219,7 @@ export function createUI(root, panelEl, api) {
         <p class="lede">The lift takes ${room} of cargo${C.reserved ? ` (the job's own load already takes ${C.reserved})` : ''}. Pick what goes up; the rest stays here.</p>
         <p class="cargo-total ${used > room ? 'bad' : 'good'}">${used}/${room} cargo · ¢${value}</p>
         <div class="cargo-list">${C.offer.map((o, i) => `<button class="cargo-item ${data.take[i] ? 'on' : ''} ${o.contraband ? 'contra' : ''}" data-act="cargo-toggle" data-i="${i}">
-          <span class="tick">${data.take[i] ? '■' : '□'}</span><span class="name">${esc(o.name)}${o.contraband ? '<span class="contra-tag">contraband</span>' : ''}</span><span class="bulk">${'▮'.repeat(o.bulk)}</span><span class="val">¢${o.value}</span></button>`).join('')}</div>
+          <span class="tick">${data.take[i] ? '■' : '□'}</span><span class="name">${esc(o.name)}${o.contraband ? '<span class="contra-tag">contraband</span>' : o.plugin ? '<span class="contra-tag">plug-in</span>' : ''}</span><span class="bulk">${'▮'.repeat(o.bulk)}</span><span class="val">¢${o.value}</span></button>`).join('')}</div>
         <button class="btn" data-act="cargo-done">Send it up</button>
       </section>`;
     },
@@ -341,7 +344,8 @@ export function createUI(root, panelEl, api) {
     return `<dl class="kit">
       <div><dt>Health</dt><dd><span class="hp"><span style="width:${(ch.hp / R.maxHp(ch)) * 100}%"></span></span><span class="num">${ch.hp}/${R.maxHp(ch)}</span></dd></div>
       <div><dt>Guns</dt><dd>${esc(guns.join(', '))}</dd></div>
-      <div><dt>Carried</dt><dd class="num">${ch.cartridges} slugs${camp.armory.guns.includes('shotgun') ? `, ${ch.shells} shells` : ''}, ${plural(ch.bandages, 'dressing')}, ${ch.dynamite} dynamite</dd></div>
+      <div><dt>Carried</dt><dd class="num">${ch.cartridges} slugs${camp.armory.guns.includes('shotgun') ? `, ${ch.shells} shells` : ''}, ${plural(ch.bandages, 'dressing')}, ${ch.dynamite} dynamite, ${plural(ch.spikes || 0, 'jack spike')}</dd></div>
+      <div><dt>Plug-ins</dt><dd>${R.fittedPlugins(ch).length ? esc(R.fittedPlugins(ch).map((t) => TRAITS[t].name).join(', ')) : 'None fitted'}${R.trayPlugins(camp).length ? ` · ${R.trayPlugins(camp).length} on Doc's tray` : ''}</dd></div>
       <div><dt>Kit</dt><dd>${ch.gear.length ? esc(ch.gear.map((g) => GEAR[g].name).join(', ')) : 'None'}</dd></div>
     </dl>${warn.map((w) => `<p class="warn">${esc(w)}</p>`).join('')}`;
   }
@@ -358,6 +362,19 @@ export function createUI(root, panelEl, api) {
       <p class="muted">It forgets a little each run. Fight differently and it rewrites the file.</p>
       ${offer ? `<div class="row"><button class="btn" data-p="scrub" ${ok.ok ? '' : 'disabled'}>Have Winslow scrub the file<span class="btn-sub">¢${WARDEN.scrub}${ok.ok ? '' : ' · ' + esc(ok.reason)}</span></button></div>` : ''}
     </div>`;
+  }
+
+  /** The plug-in rack: sockets (fitted, with a pull button) and Doc's tray (owned, with a fit button). */
+  function plugRack(camp, who) {
+    const ch = camp.character, fitted = R.fittedPlugins(ch), slots = R.pluginSlots(camp), tray = R.trayPlugins(camp);
+    const row = (id, btn) => `<div class="item built"><div><h3>${esc(TRAITS[id].name)}</h3><p>${esc(TRAITS[id].desc)}</p><p class="bad">Drawback: ${esc(TRAITS[id].drawback)}</p></div>${btn}</div>`;
+    const pull = (id) => { const ok = R.canPullPlugin(camp, id); return `<button class="btn ghost" data-p="plugpull" data-id="${id}" ${ok.ok ? '' : 'disabled'}>Pull it<span class="btn-sub">¢${PLUGINS.pull}${ok.ok ? '' : ' · ' + esc(ok.reason)}</span></button>`; };
+    const fit = (id) => { const ok = R.canFitPlugin(camp, id); return `<button class="btn" data-p="plugfit" data-id="${id}" ${ok.ok ? '' : 'disabled'}>Fit it<span class="btn-sub">¢${PLUGINS.fit}${ok.ok ? '' : ' · ' + esc(ok.reason)}</span></button>`; };
+    const empty = Array.from({ length: Math.max(0, slots - fitted.length) }, () => '<div class="item locked"><div><h3>Empty socket</h3><p>Nothing in it. Doc can fit something from the tray.</p></div></div>').join('');
+    const more = slots < 1 + PLUGINS.slots.extra.length ? `<p class="muted">Sockets: ${slots}. ${esc(INVESTMENTS.splice?.name ?? 'A splice bench')} (customs hall) would give you another.</p>` : `<p class="muted">Sockets: ${slots}.</p>`;
+    return `<h3 class="section">Fitted</h3>${more}<div class="items">${fitted.map((id) => row(id, pull(id))).join('')}${empty}</div>
+      <h3 class="section">${who === 'Doc' ? 'On the tray' : 'On Doc\'s tray'}</h3>
+      ${tray.length ? `<div class="items">${tray.map((id) => row(id, who === 'Doc' ? fit(id) : '<span class="have">Doc fits these</span>')).join('')}</div>` : '<p class="muted">Nothing waiting. Plug-ins come off dead machines, now and then out of a cache. Get one home and it lands here.</p>'}`;
   }
 
   const PANELS = {
@@ -397,20 +414,21 @@ export function createUI(root, panelEl, api) {
       return `${head(SHOPS.gunsmith.keeper, 'Gun counter')}
         <p class="lede">“You go down with the sidearm and one gun of your choice: that is your loadout. Every floor has a weapons cache on the way to the job, amber beam, marked on your HUD, with a gun in it. Gunhands and troopers drop theirs now and then. Pay me to build a gun and it can turn up in the caches, and you can take it down.”</p>
         <p class="muted">What you find stays with you floor to floor until the trip ends. Try any gun at the range behind the counter.</p>
+        <p class="muted">“And do not bring me plug-ins. I build guns. A gun does not decide it would rather be a forklift halfway through a fight. Take them to Doc.”</p>
         ${loadoutBlock(camp, 'data-p')}
         <h3 class="section">Guns</h3><div class="items">${guns}</div>
         <h3 class="section">Workshop</h3><div class="items">${work}</div>${foot()}`;
     },
     outfitter() {
       const camp = c(), ch = camp.character;
-      const owned = R.ownedPlugins(camp);
-      const plugs = Object.entries(TRAITS).map(([id, t]) => (owned.includes(id)
-        ? `<div class="item built"><div><h3>${esc(t.name)}</h3><p>${esc(t.desc)}</p></div>${ch.trait === id ? '<span class="have">Fitted</span>' : `<button class="btn" data-p="plugfit" data-id="${id}">Fit<span class="btn-sub">owned</span></button>`}</div>`
-        : buyRow(t.name, t.desc, '', R.canBuyPlugin(camp, id), 'Buy', `data-p="plugbuy" data-id="${id}"`))).join('');
+      const stock = Object.entries(TRAITS).filter(([, t]) => t.shop).map(([id, t]) => ((camp.plugins || []).includes(id)
+        ? `<div class="item built"><div><h3>${esc(t.name)}</h3><p>${esc(t.desc)}</p><p class="muted">Drawback: ${esc(t.drawback)}</p></div><span class="have">Owned</span></div>`
+        : buyRow(t.name, `${t.desc} Drawback: ${t.drawback}`, '', R.canBuyPlugin(camp, id), 'Buy', `data-p="plugbuy" data-id="${id}"`))).join('');
       return `${head(SHOPS.outfitter.keeper, 'Rig shop')}
         <h3 class="section">Plug-ins</h3>
-        <p class="muted">One plug-in is fitted at a time. Swap whenever you are on the deck. They stay with you when a run goes wrong.</p>
-        <div class="items">${plugs}</div>
+        <p class="muted">“I sell two kinds of plug-in: cheap, and the ones I have. They are the same two. The good stuff comes off dead machines, and Doc fits it, because I do not do necks. I will pull one out for you, though. That I enjoy.”</p>
+        <div class="items">${stock}</div>
+        ${plugRack(camp, 'Opal')}
         <h3 class="section">Kit</h3>
         <p class="muted">Kit is worn. If you go down, whoever put you there wears it next.</p>
         <div class="items">${Object.entries(GEAR).map(([id, g]) => (ch.gear.includes(id)
@@ -437,6 +455,9 @@ export function createUI(root, panelEl, api) {
         <p class="muted">${hurt ? '“Sit. Hold still. This is going to sting.”' : '“Nothing wrong with you that a week of sleep would not fix.”'}</p>
         <dl class="kit"><div><dt>Health</dt><dd><span class="hp"><span style="width:${(ch.hp / max) * 100}%"></span></span><span class="num">${ch.hp}/${max}</span></dd></div></dl>
         <div class="row"><button class="btn" data-p="treat" ${hurt && camp.cash >= price ? '' : 'disabled'}>Get patched up<span class="btn-sub">${!hurt ? 'In good health' : price ? `¢${price}` : 'Free: the clinic is stocked'}</span></button></div>
+        <h3 class="section">Plug-ins</h3>
+        <p class="muted">“Bring me what you pull off the machines and I will wire it in, in the back room, for ¢${PLUGINS.fit}. Do not ask where the last owner is. It was a forklift.”</p>
+        ${plugRack(camp, 'Doc')}
         ${foot()}`;
     },
     hall() {
@@ -620,7 +641,12 @@ export function createUI(root, panelEl, api) {
         : `<p class="muted">Intake records turn up once a run, on a terminal somewhere on the map. Carry one home and it goes here.</p>`;
       const inv = (camp.investigations || []).filter((k) => INVESTIGATIONS[k]);
       const found = inv.length ? `<h3 class="section">Investigations (${inv.length} of ${Object.keys(INVESTIGATIONS).length})</h3><ol class="journal">${inv.map((k) => `<li><strong>${esc(INVESTIGATIONS[k].title)}.</strong> ${esc(INVESTIGATIONS[k].text)}</li>`).join('')}</ol>` : '';
-      return `<div class="bar"><div><p class="eyebrow">Journal</p><h2 id="panel-title">What is going on</h2></div></div>${next}${wardenFile(camp, false)}${past}${logs}${found}${shortcutJournal(camp)}${ahead}${foot('Close')}`;
+      // the rig: what is fitted, what is waiting, how many spikes; in the deck's dry voice
+      const ch = camp.character, fit = ch ? R.fittedPlugins(ch) : [], tray = R.trayPlugins(camp);
+      const rig = ch ? `<h3 class="section">Your rig</h3><p>${fit.length ? `Fitted: ${fit.map((t) => `<strong>${esc(TRAITS[t].name)}</strong> (${esc(TRAITS[t].drawback.toLowerCase())})`).join('; ')}.` : 'Nothing fitted. Your socket is empty, which Doc says is the healthiest thing about you.'}
+        ${tray.length ? ` On Doc's tray: ${esc(tray.map((t) => TRAITS[t].name).join(', '))}.` : ''} Sockets: ${R.pluginSlots(camp)}. Jack spikes: ${ch.spikes || 0} of ${R.ammoCap(camp, 'spikes')}.</p>
+        <p class="muted">Plug-ins come off dead machines and out of caches. They only count once they are up on the deck; Doc fits them at the clinic. Spikes are one use each: Hattie sells them.</p>` : '';
+      return `<div class="bar"><div><p class="eyebrow">Journal</p><h2 id="panel-title">What is going on</h2></div></div>${next}${rig}${wardenFile(camp, false)}${past}${logs}${found}${shortcutJournal(camp)}${ahead}${foot('Close')}`;
     },
     pause() {
       const ride = api.inRide();
@@ -714,7 +740,8 @@ export function createUI(root, panelEl, api) {
     else if (act === 'loadout') { const r = R.setLoadout(camp, id); if (r.ok) { notice = `Loadout: the ${GUNS[id].name.toLowerCase()} goes down with you.`; api.persist(); } else notice = r.reason; renderPanel(); }
     else if (act === 'upgrade') done(R.buyUpgrade(camp, id));
     else if (act === 'plugbuy') done(R.buyPlugin(camp, id));
-    else if (act === 'plugfit') done(R.fitPlugin(camp, id), 'ui');
+    else if (act === 'plugfit') done(R.fitPlugin(camp, id), 'heal');
+    else if (act === 'plugpull') done(R.pullPlugin(camp, id), 'ui');
     else if (act === 'invest') done(R.invest(camp, id));
     else if (act === 'treat') done(R.treat(camp), 'heal');
     else if (act === 'scrub') done(R.scrubWarden(camp));
