@@ -8,6 +8,8 @@ import { generateLevel } from './gen/index.js';
 import { createSim, update, snapshot, restoreSim, nightFactor, haunted, focusPrompt, objectiveList, abandon } from './sim.js';
 import { createAssets } from './gfx/assets.js';
 import { createRenderer, webglAvailable } from './gfx/renderer.js';
+import { createRenderer2D } from './pix/renderer2d.js';
+import { loadSprites } from './pix/sprites.js';
 import { toast } from './hud.js';
 import { createControls } from './controls.js';
 import { createAudio } from './audio.js';
@@ -35,6 +37,8 @@ const uiRoot = document.getElementById('ui');
 const panelEl = document.getElementById('panel');
 const insetProbe = document.getElementById('inset-probe');
 const debug = new URLSearchParams(location.search).has('debug');
+// the pixel game is the game; ?3d keeps the old shoulder-camera renderer for comparison
+const pixel = !new URLSearchParams(location.search).has('3d');
 
 const app = {
   campaign: null, sim: null, mode: 'boot', acc: 0, last: 0, endT: 0, resolved: false, runSaveT: 0, ambienceT: 0, stepT: 0,
@@ -657,6 +661,7 @@ const EDGES = ['fire', 'alt', 'dodge', 'reload', 'heal', 'throw', 'interactPress
 function advance(sim, dt) {
   const inp = controls.sample();
   const active = !ui.panel && !renderer.mapOpen;
+  if (active && renderer.input) renderer.input(inp);
   if (active) renderer.look(inp.lookX + inp.turn * TURN_SPEED * dt, inp.lookY - inp.pitch * PITCH_SPEED * dt);
   // this frame's look direction for the aim ray; nothing eases yet (dt 0): that happens once Rook is placed below
   renderer.updateCamera(sim, 0);
@@ -885,20 +890,21 @@ function restoreRun(json) {
 const CANVAS_FONTS = ['700 20px "Chakra Petch"', '600 20px "Chakra Petch"', '800 20px "Big Shoulders Display"', '500 12px "IBM Plex Mono"', '700 12px "IBM Plex Mono"'];
 async function boot(hotData = {}) {
   ui.show('loading', { progress: 0 });
-  if (!webglAvailable() || !window.THREE) {
+  if (!pixel && (!webglAvailable() || !window.THREE)) {
     ui.setLoading(0, 'This game needs WebGL, and this browser or device does not offer it here. Try another browser, or turn hardware acceleration on.');
     return;
   }
   let loaded = null;
   try {
     const [, save] = await Promise.all([
-      assets.load('assets/', (p) => ui.setLoading(p * 0.9)),
+      pixel ? loadSprites('assets/', (p) => ui.setLoading(p * 0.9)).then((sp) => { app.sprites = sp; }) : assets.load('assets/', (p) => ui.setLoading(p * 0.9)),
       saves.load().catch((err) => { console.error('Could not load the save', err); return null; }),
       // the HUD and the title's painted pan draw text on canvases, so their faces are asked for by name
       document.fonts?.ready ? Promise.race([Promise.all([document.fonts.ready, ...CANVAS_FONTS.map((f) => document.fonts.load(f).catch(() => null))]), sleep(1500)]) : null,
     ]);
     loaded = save;
-    renderer = createRenderer(canvas3d, hudCanvas, assets);
+    renderer = pixel ? createRenderer2D(canvas3d, hudCanvas, app.sprites) : createRenderer(canvas3d, hudCanvas, assets);
+    if (pixel) controls.setFreeAim(true);
   } catch (err) {
     console.error(err);
     ui.setLoading(0, 'The game could not load its models. Check your connection and reload the page.');

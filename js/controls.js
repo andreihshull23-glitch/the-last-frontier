@@ -39,6 +39,7 @@ export function createControls(stage, hooks) {
   let lockFailedAt = 0;
   let lockFailed = !stage.requestPointerLock;
   let lockTimer = 0;
+  let freeAim = false;       // the pixel game: the cursor is the aim, the mouse is never captured
 
   function layout(w, h, insets) {
     size = { w, h, insets };
@@ -82,7 +83,7 @@ export function createControls(stage, hooks) {
 
   // ---------------------------------------------------------------- pointer lock
   function requestLock() {
-    if (lockFailed) return;
+    if (lockFailed || freeAim) return;
     const fail = () => { lockFailed = true; lockFailedAt = performance.now(); hooks.onLockFailed?.(); };
     try {
       // Raw movement (no OS pointer acceleration) where the browser offers it.
@@ -190,7 +191,7 @@ export function createControls(stage, hooks) {
     try { window.focus(); } catch { /* not allowed here */ }
     // A capture that failed once (for example right after Esc) is worth another try on a later click.
     if (!locked && lockFailed && performance.now() - lockFailedAt > 1500) { lockFailed = false; lockAsked = false; }
-    if (!locked && !lockFailed && !lockAsked) {
+    if (!locked && !lockFailed && !lockAsked && !freeAim) {
       // The first click only takes hold of the mouse. Clicks while that is pending count as shots.
       lockAsked = true;
       requestLock();
@@ -284,7 +285,7 @@ export function createControls(stage, hooks) {
     for (const k of arrows) { turn += ARROWS[k][0]; pitch -= ARROWS[k][1]; }
     const free = mode === 'keyboard' && !locked && mouse.seen;
     // Edge turning only while the cursor is really over the game; a cursor that has left must not spin the camera.
-    if (free && mouse.inside) {
+    if (free && mouse.inside && !freeAim) {
       // Edge turning for a free cursor: the outer fifth of the screen turns the camera.
       const nx = (mouse.x - size.w / 2) / (size.w / 2);
       turn += Math.sign(nx) * Math.max(0, Math.min(1, (Math.abs(nx) - 0.82) / 0.16)) * 1.3;
@@ -319,6 +320,7 @@ export function createControls(stage, hooks) {
       fwd: Math.max(-1, Math.min(1, fwd)), right: Math.max(-1, Math.min(1, right)),
       lookX: look.x, lookY: look.y, turn, pitch,
       freeCursor: free ? { x: mouse.x, y: mouse.y } : null,
+      aimStick: g ? { x: g.rx, y: g.ry } : null,
       fire: edge.fire, alt: edge.alt, dodge: edge.dodge, reload: edge.reload, heal: edge.heal, throw: edge.throw, pulse: edge.pulse, jump: edge.jump, hack: edge.hack,
       interactPressed: edge.interact, interactHeld: interactKey || touch.act !== null || padUse,
       fireHeld: mouse.down || touch.fire !== null || padFire, sprint, slot, swap,
@@ -342,7 +344,8 @@ export function createControls(stage, hooks) {
     /** Stick positions this frame, for the menu cursor. */
     padSticks() { return padState && !padState.capturing ? { lx: padState.lx, ly: padState.ly, rx: padState.rx, ry: padState.ry } : null; },
     /** True when a click would take hold of the mouse for looking around. */
-    lockHint() { return mode === 'keyboard' && !locked && !lockFailed; },
+    lockHint() { return mode === 'keyboard' && !locked && !lockFailed && !freeAim; },
+    setFreeAim(on) { freeAim = Boolean(on); },
     releaseLock() {
       clearTimeout(lockTimer);
       if (document.pointerLockElement === stage) document.exitPointerLock?.();
