@@ -212,7 +212,7 @@ function grab(cell, cam, a = null, dir = 0) {
       if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < PIX.crease) { crease[y * W + x] = 1; break; }
     }
   }
-  const depthAt = (i) => NEAR + (db[i + 3] + db[i + 2] / 256 + db[i + 1] / 65536) / 255 * (FAR - NEAR);
+  const depthAt = (i) => NEAR + (db[i + 3] + db[i + 2] / 256 + db[i + 1] / 65536) / 256 * (FAR - NEAR);
   const out = new Float32Array(cell.w * cell.h * CH);
   const votes = new Map();
   for (let y = 0; y < cell.h; y++) for (let x = 0; x < cell.w; x++) {
@@ -292,6 +292,8 @@ function posture(a) {
   if (P.head) P.head.position.copy(P.head.userData.p0).multiplyScalar(PIX.neck);
   for (const s of [P.sl, P.sr]) if (s) { s.position.copy(s.userData.p0); s.position.y -= PIX.shoulderDrop; }
 }
+/** What framesOf takes from each pose: a baked frame, or (for puppets) where the bones are. */
+let capture = (cell, cam, a, dir) => grab(cell, cam, a, dir);
 const strideOf = (a) => (a.scale || 1) * (a.stride ? a.stride[0] : 1);
 
 /** Frames of one animation at one facing, as float images. */
@@ -311,7 +313,7 @@ function framesOf(look, anim, dir, cell, cam) {
       const t0 = 0.6;
       for (let i = 0; i < spec.frames; i++) {
         // sample on the clip's own clock (a.t), one cycle across the frames
-        out.push(grab(cell, cam, a, dir));
+        out.push(capture(cell, cam, a, dir));
         step(D / spec.frames);
       }
       void t0;
@@ -320,26 +322,26 @@ function framesOf(look, anim, dir, cell, cam) {
       st.speed = 3;
       step(0.3);
       a.roll = 1;
-      for (let i = 0; i < spec.frames; i++) { step(0.3 / spec.frames * (i === 0 ? 0.5 : 1)); out.push(grab(cell, cam, a, dir)); }
+      for (let i = 0; i < spec.frames; i++) { step(0.3 / spec.frames * (i === 0 ? 0.5 : 1)); out.push(capture(cell, cam, a, dir)); }
     } else if (anim === 'hit') {
       step(0.4);
       if (a.map.hit) { a.oneShot = 'hit'; a.oneT = 0; }
       a.flash = 1;
       step(0.12);
-      out.push(grab(cell, cam, a, dir));
+      out.push(capture(cell, cam, a, dir));
     } else if (anim === 'attack') {
       step(0.4);
       if (a.cr) { st.state = 'engage'; st.armed = true; st.windup = 'shot'; st.aimX = Math.cos(dir) * 5; st.aimZ = Math.sin(dir) * 5; }
       else if (a.map.punch) a.meleeT = 0;
       else return null;
       const D = Math.max(0.3, (actors.clipDur(a, 'punch') || 0.6) * 0.8 / 1.3);
-      for (let i = 0; i < spec.frames; i++) { step(D / spec.frames); out.push(grab(cell, cam, a, dir)); }
+      for (let i = 0; i < spec.frames; i++) { step(D / spec.frames); out.push(capture(cell, cam, a, dir)); }
     } else if (anim === 'dead') {
       step(0.4);
       a.dead = true;
       const D = Math.max(0.5, a.deathDur || actors.clipDur(a, 'death') || 1.2);
-      for (let i = 0; i < spec.frames; i++) { step(D / (spec.frames - 1) * (i === 0 ? 0.05 : 1)); out.push(grab(cell, cam, a, dir)); }
-      step(0.6); out[out.length - 1] = grab(cell, cam, a, dir);
+      for (let i = 0; i < spec.frames; i++) { step(D / (spec.frames - 1) * (i === 0 ? 0.05 : 1)); out.push(capture(cell, cam, a, dir)); }
+      step(0.6); out[out.length - 1] = capture(cell, cam, a, dir);
     }
   } finally { actors.dispose(a); }
   return out;
@@ -478,7 +480,7 @@ function nearestIdx(C, p) { let bi = 0, bd = 1e9; for (let j = 0; j < C.length; 
 
 // ---- reference art: a figure drawn by hand, cut from its plain background
 const REFS = {};
-const REF_KEYS = ['rook', 'trooper', 'heavy', 'deputy', 'foreman', 'guard', 'scout', 'enforcer', 'crusher', 'overseer', 'keeper_stable', 'bandit', 'gunman', 'dynamiter', 'brute', 'keeper_telegraph', 'agent', 'warden', 'marshal', 'keeper_saloon', 'rider', 'keeper_gunsmith', 'keeper_clinic', 'keeper_store', 'clerk', 'undertaker'];
+const REF_KEYS = ['rook', 'trooper', 'heavy', 'deputy', 'foreman', 'guard', 'scout', 'enforcer', 'crusher', 'overseer', 'keeper_stable', 'bandit', 'gunman', 'dynamiter', 'brute', 'keeper_telegraph', 'agent', 'warden', 'marshal', 'keeper_saloon', 'rider', 'keeper_gunsmith', 'keeper_clinic', 'keeper_store', 'clerk', 'undertaker', 'turret', 'husk', 'walker'];
 async function refOf(key) {
   if (key in REFS) return REFS[key];
   const im = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = `ref/${key}.png`; });
@@ -530,37 +532,47 @@ function matcher(raw, target, strength, pre) {
 }
 let grade = punch;
 
-/** Which way the figure faces in its reference art (the scout is drawn side-on, facing west). */
+// ---- puppets: the reference art itself, cut into body parts and moved by the 3D animation
+//
+// The art is shrunk to the sprite's scale (each pixel the most typical colour of its block), the model is posed
+// to stand as the art stands (arms and legs turned until the silhouettes agree best), and every pixel of the
+// art takes the body part the posed model has there. Each frame of each animation, every part's bone is
+// projected, and the part's pixels follow it: turned and stretched along the bone, from the art's pose to the
+// idle pose (facing the art), then from the idle pose to the frame (facing the way that moves best on screen:
+// side-on for east and west, for rolls and deaths, else toward the camera). Parts are drawn near to far, so
+// an arm swings in front of the body or behind it. Every pixel on screen is a pixel of the art.
+
+/** Which way the figure faces in its reference art (sim angle). The scout is drawn side-on, facing west. */
 const REF_VIEW = { scout: Math.PI };
-const sRGBtoLin = (c) => 255 * Math.pow(c / 255, 2.2);
 const boneNamed = (a, n) => { const i = a.rig.findIndex((b) => b.name === n); return i >= 0 ? a.bones[i] : null; };
-/** Turn a bone about a world axis through its own pivot. */
 function rotWorld(bone, axis, ang) {
   const pq = new THREE.Quaternion(); bone.parent.getWorldQuaternion(pq);
   const qw = new THREE.Quaternion().setFromAxisAngle(axis, ang);
   bone.quaternion.copy(pq.clone().invert().multiply(qw).multiply(pq).multiply(bone.quaternion));
 }
 const silMat = new THREE.MeshBasicMaterial({ color: 0xffffff, skinning: true });
-/**
- * Project the reference art onto the model, as a slide projector would: pose the model as it stands in the
- * art (arms and legs turned until the silhouettes agree best), then every vertex the camera sees takes the
- * art's colour at its spot, and the vertices it cannot see (the back, under an arm) take the colour of their
- * nearest seen neighbours across the mesh. The model then carries the art's face, straps, stripes and logos
- * to every facing and every frame. Returns a function that puts the model's own colours back.
- */
-function projectRef(look, ref, view) {
-  const cell = cellOf(look), cam = camFor(cell), dir = view ?? Math.PI / 2;
-  const a = fresh(look, dir);
+const settle = (a, dir) => {
   const st = { speed: 0, armed: false, state: 'patrol', parts: 0, facing: dir };
   for (let i = 0; i < 36; i++) actors.update(a, 1 / 60, st);
   chibi(a); a.root.updateMatrixWorld(true);
-  // the art's silhouette, on a grid by height
-  const B = ref.box, GH = 96, sc = B.h / GH, GW = Math.ceil(B.w / sc) + 1;
-  const refGrid = new Uint8Array(GW * GH);
+};
+
+/** The art's mask on a grid by height, for comparing silhouettes. */
+function refGridOf(ref, GH) {
+  const B = ref.box, sc = B.h / GH, GW = Math.ceil(B.w / sc) + 1, g = new Uint8Array(GW * GH);
   for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
-    const X = Math.min(ref.W - 1, Math.floor(B.x0 + (gx + 0.5) * sc)), Y = Math.min(ref.H - 1, Math.floor(B.y0 + (gy + 0.5) * sc));
-    refGrid[gy * GW + gx] = ref.bg[Y * ref.W + X] ? 0 : 1;
+    let X = Math.min(ref.W - 1, Math.floor(B.x0 + (gx + 0.5) * sc)); if (ref.flip) X = ref.W - 1 - X;
+    const Y = Math.min(ref.H - 1, Math.floor(B.y0 + (gy + 0.5) * sc));
+    g[gy * GW + gx] = ref.bg[Y * ref.W + X] ? 0 : 1;
   }
+  return { g, GW, GH };
+}
+
+/** Pose the model as the art stands. Returns the posed actor (still in the scene) and its silhouette box. */
+function fitRef(look, ref, dir, cell, cam) {
+  const a = fresh(look, dir);
+  settle(a, dir);
+  const { g: refGrid, GW, GH } = refGridOf(ref, 96);
   const W2 = cell.w * 2, H2 = cell.h * 2;
   const sil = () => {
     const buf = pass(cam, silMat, W2, H2, () => renderer.setSize(W2, H2, false));
@@ -570,121 +582,361 @@ function projectRef(look, ref, view) {
   };
   const iou = () => {
     const S2 = sil(); if (S2.x1 < 0) return { v: 0, S2 };
-    const h = S2.y1 - S2.y0 + 1, k = h / GH, cx = (S2.x0 + S2.x1) / 2;
+    const k = (S2.y1 - S2.y0 + 1) / GH, cx = (S2.x0 + S2.x1) / 2;
     let inter = 0, uni = 0;
     for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
-      // grid cell -> render pixel: bottoms and centres together, scaled by height
-      const x = Math.round(cx + (gx + 0.5 - GW / 2) * k), y = Math.round(S2.y0 + (GH - gy - 0.5) * k);   // y up (readPixels): feet at y0
+      const x = Math.round(cx + (gx + 0.5 - GW / 2) * k), y = Math.round(S2.y0 + (GH - gy - 0.5) * k);
       const r = x >= 0 && y >= 0 && x < W2 && y < H2 && S2.buf[(y * W2 + x) * 4 + 3] > 100 ? 1 : 0;
       const t = refGrid[gy * GW + gx];
       if (r && t) inter++; if (r || t) uni++;
     }
     return { v: inter / Math.max(1, uni), S2 };
   };
-  // pose search (people only: the machines on their own rigs are drawn as they stand)
-  const Z = new THREE.Vector3(0, 0, 1);
+  const fwd = new THREE.Vector3(Math.cos(dir), 0, Math.sin(dir));
   const limbs = [['UpperArm.L', 1, 'arm'], ['UpperArm.R', -1, 'arm'], ['UpperLeg.L', 1, 'leg'], ['UpperLeg.R', -1, 'leg']]
     .map(([n, sgn, kind]) => ({ b: boneNamed(a, n), sgn, kind })).filter((l) => l.b);
   limbs.forEach((l) => { l.q0 = l.b.quaternion.clone(); });
   const pose = (arm, leg) => {
-    for (const l of limbs) { l.b.quaternion.copy(l.q0); }
+    for (const l of limbs) l.b.quaternion.copy(l.q0);
     a.root.updateMatrixWorld(true);
-    for (const l of limbs) { rotWorld(l.b, Z, l.sgn * (l.kind === 'arm' ? arm : leg) * Math.PI / 180); l.b.updateMatrixWorld(true); }
+    for (const l of limbs) { rotWorld(l.b, fwd, l.sgn * (l.kind === 'arm' ? arm : leg) * Math.PI / 180); l.b.updateMatrixWorld(true); }
     a.root.updateMatrixWorld(true);
   };
   let best = { arm: 0, leg: 0, v: -1 };
   if (!a.cr && limbs.length) {
-    for (let arm = -45; arm <= 60; arm += 5) { pose(arm, 0); const r = iou(); if (r.v > best.v) best = { arm, leg: 0, v: r.v }; }
+    for (let arm = -45; arm <= 70; arm += 5) { pose(arm, 0); const r = iou(); if (r.v > best.v) best = { arm, leg: 0, v: r.v }; }
     for (let leg = -15; leg <= 25; leg += 5) { pose(best.arm, leg); const r = iou(); if (r.v > best.v) best = { arm: best.arm, leg, v: r.v }; }
     pose(best.arm, best.leg);
   }
-  const { S2 } = iou();
-  console.log('projection pose', JSON.stringify(best));
-  // depth at the chosen pose, to know which vertices the camera sees
+  const { S2, v } = iou();
+  return { a, S2, fit: { ...best, v } };
+}
+
+/**
+ * The art at the sprite's scale: each pixel the medoid (the most typical sample) of its block, so edges stay
+ * hard and no colour is invented. f is sprite pixels per art pixel.
+ */
+function shrinkArt(ref, f) {
+  const B = ref.box, w = Math.ceil(B.w * f) + 2, h = Math.ceil(B.h * f) + 2;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  const n = 5;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const smp = [];
+    for (let sy = 0; sy < n; sy++) for (let sx = 0; sx < n; sx++) {
+      let X = Math.floor(B.x0 + (i - 1 + (sx + 0.5) / n) / f), Y = Math.floor(B.y0 + (j - 1 + (sy + 0.5) / n) / f);
+      if (X < B.x0 || Y < B.y0 || X >= B.x0 + B.w || Y >= B.y0 + B.h) continue;
+      if (ref.flip) X = ref.W - 1 - X;
+      if (ref.bg[Y * ref.W + X]) continue;
+      const q = (Y * ref.W + X) * 4; smp.push([ref.d[q], ref.d[q + 1], ref.d[q + 2]]);
+    }
+    if (smp.length < n * n * 0.45) continue;
+    let bi = 0, bd = Infinity;
+    for (let p = 0; p < smp.length; p++) {
+      let t = 0; for (let q = 0; q < smp.length; q++) t += Math.abs(smp[p][0] - smp[q][0]) + Math.abs(smp[p][1] - smp[q][1]) + Math.abs(smp[p][2] - smp[q][2]);
+      if (t < bd) { bd = t; bi = p; }
+    }
+    const o = (j * w + i) * 4; rgba[o] = smp[bi][0]; rgba[o + 1] = smp[bi][1]; rgba[o + 2] = smp[bi][2]; rgba[o + 3] = 255;
+  }
+  return { w, h, rgba };
+}
+
+/** Part groups of a figure and the bone that moves each: the part's first bone, or a named favourite. */
+const REP = { 1: 'Head', 2: 'Neck', 3: 'Chest', 4: 'Hips', 7: 'Wrist', 10: 'Wrist', 13: 'Foot', 16: 'Foot' };
+function groupsOf(a) {
+  const reps = new Map();
+  a.rig.forEach((b, i) => {
+    const g = partOfBone(a.rig, i);
+    const want = REP[g];
+    if (!reps.has(g) || (want && b.name.startsWith(want) && !a.rig[reps.get(g)].name.startsWith(want))) reps.set(g, i);
+  });
+  return reps;
+}
+/**
+ * The art painted onto the model: each vertex carries where it fell on the art in the fitted pose (artUV: art
+ * pixel x, y, and 1 when the art could not see it: the back, or behind an arm). This pass writes that, per pixel,
+ * for whatever pose and facing is on stage: u and v in 1/32 pixel steps, 16 bits each, plus 8192 on v when hidden.
+ */
+const uvMat = new THREE.ShaderMaterial({
+  skinning: true,
+  vertexShader: `
+    #include <common>
+    #include <skinning_pars_vertex>
+    attribute vec3 artUV;
+    varying vec3 vUV;
+    void main() {
+      vUV = artUV;
+      #include <skinbase_vertex>
+      #include <begin_vertex>
+      #include <skinning_vertex>
+      #include <project_vertex>
+    }`,
+  fragmentShader: `
+    precision highp float;
+    varying vec3 vUV;
+    void main() {
+      float U = floor(clamp(vUV.x + 16.0, 0.0, 255.0) * 32.0);
+      float V = floor(clamp(vUV.y + 16.0, 0.0, 255.0) * 32.0) + (vUV.z > 0.5 ? 8192.0 : 0.0);
+      gl_FragColor = vec4(floor(U / 256.0) / 255.0, mod(U, 256.0) / 255.0, floor(V / 256.0) / 255.0, mod(V, 256.0) / 255.0);
+    }`,
+});
+
+async function bakePuppet(key, look, ref) {
+  const cell = cellOf(look), cam = camFor(cell), PPM_ = PIX.ppm;
+  const base = REF_VIEW[key] ?? Math.PI / 2;
+  if (base === Math.PI) { ref = { ...ref, flip: true }; }               // drawn facing west: flipped to face east
+  const fitDir = base === Math.PI ? 0 : base;
+  const { a, S2, fit } = fitRef(look, ref, fitDir, cell, cam);
+  // part ids under the posed model, at the baker's full size
   const WD = cell.w * S, HD = cell.h * S;
   renderer.setSize(WD, HD, false);
+  const pb = pass(cam, partMat, WD, HD, () => swapColours(a, true), () => swapColours(a, false));
+  const reps = groupsOf(a);
   const db = pass(cam, depthMat, WD, HD);
-  const depthAt = (x, y) => { const i = (y * WD + x) * 4; return db[i + 3] === 0 && db[i + 2] === 0 ? Infinity : NEAR + (db[i + 3] + db[i + 2] / 256 + db[i + 1] / 65536) / 255 * (FAR - NEAR); };
-  const h = S2.y1 - S2.y0 + 1, k = B.h / h, cx = (S2.x0 + S2.x1) / 2;      // render px (2x) -> art px
-  const block = Math.max(1, k / 2);
-  const artAt = (x2, y2up) => {
-    // render pixel (2x grid, y up) -> art pixel; a few art pixels round it, skipping background
-    const X = Math.round(B.x0 + B.w / 2 + (x2 - cx) * k), Y = Math.round(B.y0 + B.h - (y2up - S2.y0) * k);
-    for (let r = 0; r <= block * 4; r += Math.max(1, block / 2)) {
-      let n = 0, R = 0, G = 0, Bl = 0;
-      for (const [dx, dy] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
-        const xx = Math.round(X + dx), yy = Math.round(Y + dy);
-        if (xx < 0 || yy < 0 || xx >= ref.W || yy >= ref.H || ref.bg[yy * ref.W + xx]) continue;
-        const j = (yy * ref.W + xx) * 4; n++; R += ref.d[j]; G += ref.d[j + 1]; Bl += ref.d[j + 2];
-        if (r === 0) break;
-      }
-      if (n) return [R / n, G / n, Bl / n];
+  const fitA = a;
+  // the art at sprite scale, lined up on the posed model: bottoms and centres together
+  const left = -cell.w / 2 / PPM_, bottom = -cell.foot / PPM_;
+  const mH = (S2.y1 - S2.y0 + 1) / 2 / PPM_, mcx = ((S2.x0 + S2.x1) / 2 + 0.5) / 2 / PPM_ + left, mbot = S2.y0 / 2 / PPM_ + bottom;
+  const art = shrinkArt(ref, mH * PPM_ / ref.box.h);
+  const aw = art.w, ah = art.h;
+  const artToM = (i, j) => [mcx + (i + 0.5 - aw / 2) / PPM_, mbot + (ah - 1 - (j + 0.5)) / PPM_];
+  const mToArt0 = (x, y) => [(x - mcx) * PPM_ + aw / 2 - 0.5, ah - 1 - 0.5 - (y - mbot) * PPM_];
+  // row by row, the model's outer edges are stretched onto the art's (smoothed over nine rows): the drawing
+  // and the model never have quite the same build, and a plate a pixel off takes the wrong colour
+  const W2 = cell.w * 2, A = new Float32Array(ah).fill(1), B = new Float32Array(ah);
+  {
+    const rawA = [], rawB = [];
+    for (let j = 0; j < ah; j++) {
+      let aL = -1, aR = -1;
+      for (let i = 0; i < aw; i++) if (art.rgba[(j * aw + i) * 4 + 3]) { if (aL < 0) aL = i; aR = i; }
+      const ym = mbot + (ah - 1 - (j + 0.5)) / PPM_, r = Math.floor((ym - bottom) * PPM_ * 2);
+      let mL = -1, mR = -1;
+      if (r >= 0 && r < cell.h * 2) for (let x = 0; x < W2; x++) if (S2.buf[(r * W2 + x) * 4 + 3] > 100) { if (mL < 0) mL = x; mR = x; }
+      if (aL < 0 || mL < 0 || aR - aL < 2) { rawA.push(null); rawB.push(null); continue; }
+      const gL = mToArt0(mL / 2 / PPM_ + left, ym)[0], gR = mToArt0((mR + 1) / 2 / PPM_ + left, ym)[0];
+      const a = Math.max(0.6, Math.min(1.6, (aR + 1 - aL) / Math.max(1, gR - gL)));
+      rawA.push(a); rawB.push(aL - 0.5 - a * gL);
     }
-    return null;
-  };
-  const restore = [];
-  const V = new THREE.Vector3(), VC = new THREE.Vector3();
-  a.root.traverse((o) => {
-    if (!o.isSkinnedMesh) return;
-    const g = o.geometry, col = g.attributes.color;
-    if (!col || !col.data) return;
-    const bytes = col.data.array, stride = col.data.stride, off = col.offset;
-    restore.push([bytes, bytes.slice()]);
-    const n = g.attributes.position.count, known = new Uint8Array(n), rgb = new Float32Array(n * 3);
-    for (let v = 0; v < n; v++) {
-      o.boneTransform(v, V); V.applyMatrix4(o.matrixWorld);
-      VC.copy(V).project(cam);
-      const xd = (VC.x + 1) / 2 * WD, yd = (VC.y + 1) / 2 * HD;              // y up
-      const xi = Math.floor(xd), yi = Math.floor(yd);
-      if (xi < 0 || yi < 0 || xi >= WD || yi >= HD) continue;
-      const vd = -V.clone().applyMatrix4(cam.matrixWorldInverse).z;
-      let seen = false;
-      for (let oy = -1; oy <= 1 && !seen; oy++) for (let ox = -1; ox <= 1 && !seen; ox++) {
-        const X = Math.min(WD - 1, Math.max(0, xi + ox)), Y = Math.min(HD - 1, Math.max(0, yi + oy));
-        if (vd <= depthAt(X, Y) + 0.035) seen = true;
-      }
-      if (!seen) continue;
-      const c = artAt(xd * 2 / S, yd * 2 / S);
-      if (!c) continue;
-      known[v] = 1; rgb[v * 3] = c[0]; rgb[v * 3 + 1] = c[1]; rgb[v * 3 + 2] = c[2];
+    for (let j = 0; j < ah; j++) {
+      const as = [], bs = [];
+      for (let d = -4; d <= 4; d++) { const k = j + d; if (k >= 0 && k < ah && rawA[k] !== null) { as.push(rawA[k]); bs.push(rawB[k]); } }
+      if (!as.length) continue;
+      const mid = (v) => v.slice().sort((x, y) => x - y)[v.length >> 1];
+      A[j] = mid(as); B[j] = mid(bs);
     }
-    // the unseen take their seen neighbours' colour, ring by ring across the mesh
-    const idx = g.index ? g.index.array : null;
-    if (idx) {
-      const nb = Array.from({ length: n }, () => []);
-      for (let t = 0; t < idx.length; t += 3) { const [p, q, r] = [idx[t], idx[t + 1], idx[t + 2]]; nb[p].push(q, r); nb[q].push(p, r); nb[r].push(p, q); }
-      let front = [];
-      for (let v = 0; v < n; v++) if (!known[v] && nb[v].some((u) => known[u])) front.push(v);
-      for (let ring = 0; front.length && ring < 400; ring++) {
-        const set = [];
-        for (const v of front) {
-          let c = 0, R = 0, G = 0, Bl = 0;
-          for (const u of nb[v]) if (known[u] === 1) { c++; R += rgb[u * 3]; G += rgb[u * 3 + 1]; Bl += rgb[u * 3 + 2]; }
-          if (c) set.push([v, R / c, G / c, Bl / c]);
+  }
+  const rowOf = (y) => Math.max(0, Math.min(ah - 1, Math.round(y)));
+  const mToArt = (x, y) => { const [gi, gj] = mToArt0(x, y), r = rowOf(gj); return [A[r] * gi + B[r], gj]; };
+  // every art pixel takes the part under it; those off the model take the nearest part
+  const lab = new Int16Array(aw * ah).fill(-1);
+  const queue = [];
+  for (let j = 0; j < ah; j++) for (let i = 0; i < aw; i++) {
+    if (!art.rgba[(j * aw + i) * 4 + 3]) continue;
+    const [x, y] = artToM((i - B[j]) / A[j], j);
+    const px = Math.floor((x - left) * PPM_ * S), py = Math.floor((y - bottom) * PPM_ * S);
+    if (px >= 0 && py >= 0 && px < WD && py < HD) { const q = (py * WD + px) * 4; if (pb[q + 3] > 100 && reps.has(pb[q])) { lab[j * aw + i] = pb[q]; queue.push(j * aw + i); } }
+  }
+  for (let h = 0; h < queue.length; h++) {
+    const k = queue[h], i = k % aw, j = (k / aw) | 0;
+    for (const [I, J] of [[i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1]]) {
+      if (I < 0 || J < 0 || I >= aw || J >= ah) continue;
+      const kk = J * aw + I;
+      if (lab[kk] < 0 && art.rgba[kk * 4 + 3]) { lab[kk] = lab[k]; queue.push(kk); }
+    }
+  }
+  // under the arms: the body is painted on behind them (the colour beside them on the row), so an arm that
+  // swings away shows cloth, not a hole
+  const under = new Int16Array(aw * ah).fill(-1), underCol = new Uint8ClampedArray(aw * ah * 4);
+  const body = (g) => g === 3 || g === 4;
+  for (let j = 0; j < ah; j++) {
+    for (let i = 0; i < aw; i++) {
+      const g = lab[j * aw + i]; if (!(g >= 5 && g <= 10)) continue;
+      let l = -1, r = -1;
+      for (let d = 1; d < aw; d++) { if (l < 0 && i - d >= 0 && body(lab[j * aw + i - d])) l = i - d; if (r < 0 && i + d < aw && body(lab[j * aw + i + d])) r = i + d; if (l >= 0 && r >= 0) break; }
+      if (l < 0 || r < 0) continue;
+      const src = (i - l <= r - i) ? l : r;
+      under[j * aw + i] = lab[j * aw + src];
+      for (let c = 0; c < 4; c++) underCol[(j * aw + i) * 4 + c] = art.rgba[(j * aw + src) * 4 + c];
+    }
+  }
+  // where every vertex of the fitted model falls on the art, and whether the art can see it there
+  {
+    const depthAt = (q) => NEAR + (db[q + 3] + db[q + 2] / 256 + db[q + 1] / 65536) / 256 * (FAR - NEAR);
+    const vp = new THREE.Vector3(); cam.updateMatrixWorld();
+    fitA.root.traverse((o) => {
+      if (!o.isMesh || !o.geometry) return;
+      if (o.isSkinnedMesh) o.skeleton.update();
+      const g = o.geometry, n = g.attributes.position.count, uv = new Float32Array(n * 3);
+      for (let v = 0; v < n; v++) {
+        vp.fromBufferAttribute(g.attributes.position, v);
+        if (o.isSkinnedMesh) o.boneTransform(v, vp);
+        vp.applyMatrix4(o.matrixWorld).applyMatrix4(cam.matrixWorldInverse);
+        const [ai, aj] = mToArt(vp.x, vp.y), dz = -vp.z;
+        const px = Math.floor((vp.x - left) * PPM_ * S), py = Math.floor((vp.y - bottom) * PPM_ * S);
+        let seen = false;
+        const covered = (X, Y) => X >= 0 && Y >= 0 && X < WD && Y < HD && (db[(Y * WD + X) * 4 + 3] || db[(Y * WD + X) * 4 + 2] || db[(Y * WD + X) * 4 + 1]);
+        // the depth right under the vertex decides; only a vertex on the very edge looks at its neighbours
+        const R = covered(px, py) ? 0 : 2;
+        for (let dy = -R; dy <= R && !seen; dy++) for (let dx = -R; dx <= R && !seen; dx++) {
+          const X = px + dx, Y = py + dy; if (X < 0 || Y < 0 || X >= WD || Y >= HD) continue;
+          const q = (Y * WD + X) * 4; if (db[q + 3] === 0 && db[q + 2] === 0 && db[q + 1] === 0) continue;
+          if (depthAt(q) >= dz - 0.03) seen = true;
         }
-        for (const [v, R, G, Bl] of set) { known[v] = 1; rgb[v * 3] = R; rgb[v * 3 + 1] = G; rgb[v * 3 + 2] = Bl; }
-        const next = new Set();
-        for (const [v] of set) for (const u of nb[v]) if (!known[u]) next.add(u);
-        front = [...next];
+        uv[v * 3] = ai + 0.5; uv[v * 3 + 1] = aj + 0.5; uv[v * 3 + 2] = seen ? 0 : 1;
+      }
+      g.setAttribute('artUV', new THREE.BufferAttribute(uv, 3));
+    });
+    actors.dispose(fitA);
+  }
+  // per part, the nearest art pixel that is that part (the model and the art never line up exactly, so a
+  // point of the arm that lands on the sleeve's edge in the art still takes sleeve, never the wall behind)
+  // the art's own outline (dark pixels on its edge) is never sampled: the flanks of a turned body land on it
+  const N = aw * ah, nearestOf = new Map(), ok = new Uint8Array(N);
+  for (let k = 0; k < N; k++) {
+    if (!art.rgba[k * 4 + 3]) continue;
+    const i = k % aw, j = (k / aw) | 0;
+    let edge = false;
+    for (let dy = -1; dy <= 1 && !edge; dy++) for (let dx = -1; dx <= 1 && !edge; dx++) {
+      const I = i + dx, J = j + dy; edge = I < 0 || J < 0 || I >= aw || J >= ah || !art.rgba[(J * aw + I) * 4 + 3];
+    }
+    ok[k] = edge && lum(art.rgba[k * 4], art.rgba[k * 4 + 1], art.rgba[k * 4 + 2]) < 60 ? 0 : 1;
+  }
+  for (const g of reps.keys()) {
+    const nr = new Int32Array(N).fill(-1), qq = [];
+    for (let k = 0; k < N; k++) if ((lab[k] === g || under[k] === g) && ok[k]) { nr[k] = k; qq.push(k); }
+    if (!qq.length) for (let k = 0; k < N; k++) if (lab[k] === g || under[k] === g) { nr[k] = k; qq.push(k); }
+    if (!qq.length) continue;
+    for (let h = 0; h < qq.length; h++) {
+      const k = qq[h], i = k % aw, j = (k / aw) | 0;
+      for (const [I, J] of [[i - 1, j], [i + 1, j], [i, j - 1], [i, j + 1]]) {
+        if (I < 0 || J < 0 || I >= aw || J >= ah) continue;
+        const kk = J * aw + I; if (nr[kk] < 0) { nr[kk] = nr[k]; qq.push(kk); }
       }
     }
-    for (let v = 0; v < n; v++) {
-      if (!known[v]) continue;
-      const o4 = v * stride + off;
-      bytes[o4] = sRGBtoLin(rgb[v * 3]); bytes[o4 + 1] = sRGBtoLin(rgb[v * 3 + 1]); bytes[o4 + 2] = sRGBtoLin(rgb[v * 3 + 2]);
+    nearestOf.set(g, nr);
+  }
+  // what the art cannot show (the back, the far side) wears the part's broad colours: each pixel the commonest
+  // colour of its part within two pixels, so a badge or a zip on the front does not turn up on the back
+  const back = new Uint8ClampedArray(N * 4), buckets = new Map();
+  for (let k = 0; k < N; k++) {
+    if (lab[k] < 0) continue;
+    const i = k % aw, j = (k / aw) | 0; buckets.clear();
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const I = i + dx, J = j + dy; if (I < 0 || J < 0 || I >= aw || J >= ah) continue;
+      const kk = J * aw + I; if (lab[kk] !== lab[k] || !ok[kk]) continue;
+      const r = art.rgba[kk * 4], g = art.rgba[kk * 4 + 1], b = art.rgba[kk * 4 + 2], key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+      const e = buckets.get(key) || [0, 0, 0, 0]; e[0]++; e[1] += r; e[2] += g; e[3] += b; buckets.set(key, e);
     }
-    col.data.needsUpdate = true;
-  });
-  actors.dispose(a);
-  return () => { for (const [arr, copy] of restore) arr.set(copy); };
+    let best = null; for (const e of buckets.values()) if (!best || e[0] > best[0]) best = e;
+    if (best) { back[k * 4] = best[1] / best[0]; back[k * 4 + 1] = best[2] / best[0]; back[k * 4 + 2] = best[3] / best[0]; back[k * 4 + 3] = 255; }
+    else back.set(art.rgba.subarray(k * 4, k * 4 + 4), k * 4);
+  }
+  // the back of the head is hair: the top of the head in that column
+  const crown = new Int32Array(aw).fill(-1);
+  for (let i = 0; i < aw; i++) for (let j = 0; j < ah; j++) {
+    const k = j * aw + i; if (lab[k] !== 1 || !ok[k]) continue;
+    crown[i] = k; break;
+  }
+  const colourAt = (g, u, v, hid) => {
+    let i = Math.max(0, Math.min(aw - 1, Math.floor(u))), j = Math.max(0, Math.min(ah - 1, Math.floor(v)));
+    // what the art shows is taken as drawn; the part labels only settle what it hides, or where the model
+    // pokes out past the drawing
+    if (!hid) { const k = j * aw + i; if (art.rgba[k * 4 + 3] && ok[k]) return art.rgba.subarray(k * 4, k * 4 + 3); }
+    if (hid && (g === 1 || g === 2)) {
+      let c = -1; for (let d = 0; d < aw && c < 0; d++) c = crown[i + d] ?? -1, c = c >= 0 ? c : (crown[i - d] ?? -1);
+      if (c >= 0) return art.rgba.subarray(c * 4, c * 4 + 3);
+    }
+    let k = j * aw + i;
+    const front = hid ? back : art.rgba;
+    if (ok[k] && lab[k] === g) return front.subarray(k * 4, k * 4 + 3);
+    if (ok[k] && under[k] === g) return underCol.subarray(k * 4, k * 4 + 3);
+    const nr = nearestOf.get(g); if (!nr || nr[k] < 0) return null;
+    k = nr[k];
+    return lab[k] === g ? front.subarray(k * 4, k * 4 + 3) : underCol.subarray(k * 4, k * 4 + 3);
+  };
+  const paint = (act) => {
+    const W = cell.w * S, H = cell.h * S;
+    renderer.setSize(W, H, false);
+    const ub = pass(cam, uvMat, W, H);
+    const pb2 = pass(cam, partMat, W, H, () => swapColours(act, true), () => swapColours(act, false));
+    const out = new Uint8ClampedArray(cell.w * cell.h * 4), part = new Int16Array(cell.w * cell.h).fill(-1);
+    const tally = new Map(), gt = new Map();
+    for (let y = 0; y < cell.h; y++) for (let x = 0; x < cell.w; x++) {
+      tally.clear(); gt.clear(); let n = 0;
+      for (let sy = 0; sy < S; sy++) {
+        const row = (H - 1 - (y * S + sy)) * W;
+        for (let sx = 0; sx < S; sx++) {
+          const q = (row + x * S + sx) * 4;
+          if (pb2[q + 3] < 100) continue;
+          n++;
+          const g = pb2[q], U = (ub[q] * 256 + ub[q + 1]) / 32 - 16, Vr = ub[q + 2] * 256 + ub[q + 3];
+          const hid = Vr >= 8192, V = (Vr & 8191) / 32 - 16;
+          const c = colourAt(g, U, V, hid); if (!c) continue;
+          const kk = (c[0] << 16) | (c[1] << 8) | c[2];
+          tally.set(kk, (tally.get(kk) || 0) + 1); gt.set(g, (gt.get(g) || 0) + 1);
+        }
+      }
+      if (n < S * S * 0.3 || !tally.size) continue;
+      let best = 0, bc = -1; for (const [kk, c] of tally) if (c > bc) { bc = c; best = kk; }
+      let bg = -1, bgc = -1; for (const [g, c] of gt) if (c > bgc) { bgc = c; bg = g; }
+      const o = (y * cell.w + x) * 4; out[o] = best >> 16; out[o + 1] = (best >> 8) & 255; out[o + 2] = best & 255; out[o + 3] = 255;
+      part[y * cell.w + x] = bg;
+    }
+    return finish(out, part, cell, act);
+  };
+  capture = (c, cm, act) => paint(act);
+  const rows = [], meta = { w: cell.w, h: cell.h, ax: cell.w / 2, ay: cell.h - cell.foot, anims: {} };
+  for (const anim of Object.keys(FIGURE_ANIMS)) {
+    const dirs = [];
+    for (const d of DIRS) { const f = framesOf(look, anim, d, cell, cam); if (!f) break; dirs.push(f); }
+    if (dirs.length !== DIRS.length) continue;
+    meta.anims[anim] = { row: rows.length, frames: dirs[0].length, fps: FIGURE_ANIMS[anim].fps, loop: FIGURE_ANIMS[anim].loop };
+    rows.push(...dirs);
+  }
+  capture = (cl, cm, act, dir) => grab(cl, cm, act, dir);
+  const cols = Math.max(...rows.map((r) => r.length));
+  const sheet = document.createElement('canvas');
+  sheet.width = cols * cell.w; sheet.height = rows.length * cell.h;
+  const ctx = sheet.getContext('2d');
+  rows.forEach((row, r) => row.forEach((img, c) => ctx.putImageData(new ImageData(img, cell.w, cell.h), c * cell.w, r * cell.h)));
+  console.log('puppet', key, JSON.stringify(fit));
+  return { key, meta, png: sheet.toDataURL('image/png'), fit };
+}
+
+/**
+ * The finishing lines: an outline where the figure meets the air, and a dark line where one part lies over
+ * another it is not joined to (an arm across the chest, the near leg over the far one), drawn on the far part,
+ * so a black-clad runner still shows his arms.
+ */
+function finish(out, part, cell, a) {
+  const W = cell.w, H = cell.h, O = PIX.outline, add = [], line = [];
+  for (let Y = 1; Y < H - 1; Y++) for (let X = 1; X < W - 1; X++) {
+    const j = Y * W + X, o = j * 4;
+    if (!out[o + 3]) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const q = ((Y + dy) * W + X + dx) * 4;
+        if (out[q + 3] && lum(out[q], out[q + 1], out[q + 2]) > 40) { add.push(o); break; }
+      }
+      continue;
+    }
+    const p = part[j]; if (p < 0) continue;
+    for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      const k = (Y + dy) * W + X + dx, q = part[k];
+      if (q < 0 || q === p || joined(a, p, q)) continue;
+      // the line goes on the lighter side's neighbour only once: on the pixel whose part sorts higher
+      if (p > q) { line.push(o); break; }
+    }
+  }
+  for (const o of add) { out[o] = O[0]; out[o + 1] = O[1]; out[o + 2] = O[2]; out[o + 3] = 255; }
+  for (const o of line) { const f = PIX.partInk; out[o] *= 1 - f; out[o + 1] *= 1 - f; out[o + 2] *= 1 - f; }
+  return out;
 }
 
 async function bakeFigure(key) {
   const look = FIGS[key];
   const cell = cellOf(look), cam = camFor(cell);
-  const rows = [], meta = { w: cell.w, h: cell.h, ax: cell.w / 2, ay: cell.h - cell.foot, anims: {} };
   const ref = await refOf(key);
-  const unproject = ref ? projectRef(look, ref, REF_VIEW[key]) : null;
+  if (ref) return bakePuppet(key, look, ref);
+  const rows = [], meta = { w: cell.w, h: cell.h, ax: cell.w / 2, ay: cell.h - cell.foot, anims: {} };
   for (const anim of Object.keys(FIGURE_ANIMS)) {
     const dirs = [];
     for (const d of DIRS) {
@@ -701,12 +953,8 @@ async function bakeFigure(key) {
   // part way to the references' value curve so the cast reads as one set
   const raw = [];
   for (const row of rows) for (const img of row) for (let i = 0; i < img.length; i += CH) if (img[i + 3] > 0 && img[i + 4] >= 0) raw.push([img[i], img[i + 1], img[i + 2]]);
-  if (unproject) unproject();
   let C;
-  if (ref) {
-    C = kmeans(ref.px, PIX.refColours);
-    grade = matcher(raw, ref.lums, 1, false);
-  } else {
+  {
     const house = await houseLums();
     grade = house ? matcher(raw.map(punch), house, PIX.house, true) : punch;
     C = kmeans(raw.map(grade), PIX.colours);

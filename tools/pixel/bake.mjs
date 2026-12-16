@@ -8,7 +8,7 @@ const [,, three, only = ''] = process.argv;
 const { server, base } = await serve();
 const { browser, newPage, problems } = await launch(three);
 const { page } = await newPage({ viewport: { width: 400, height: 300 } });
-await page.goto(`${base}/tools/pixel/bake.html${only ? '?only=' + only : ''}`);
+await page.goto(`${base}/tools/pixel/bake.html?${only ? 'only=' + only : ''}${process.env.PIXQ ? '&' + process.env.PIXQ : ''}`);
 await page.waitForFunction('window.READY === true || window.ERR', null, { timeout: 200000 });
 const err = await page.evaluate('window.ERR || null');
 if (err) { console.log('PAGE ERROR', err); process.exit(1); }
@@ -23,7 +23,7 @@ for (const k of keys) {
   fs.writeFileSync(path.join(out, `${k}.png`), Buffer.from(r.png.split(',')[1], 'base64'));
   meta[k] = r.meta;
   fs.writeFileSync(metaFile, JSON.stringify(meta, null, 0));
-  console.log(k, r.meta.w + 'x' + r.meta.h, Object.keys(r.meta.anims).join(','), ((Date.now() - t) / 1000).toFixed(1) + 's');
+  console.log(k, r.meta.w + 'x' + r.meta.h, Object.keys(r.meta.anims).join(','), ((Date.now() - t) / 1000).toFixed(1) + 's', r.fit ? 'fit ' + JSON.stringify(r.fit) : '');
 }
 if (problems.length) console.log(problems.slice(0, 5).join('\n'));
 await browser.close(); server.close();
