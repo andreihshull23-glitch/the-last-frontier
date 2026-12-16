@@ -54,7 +54,7 @@ export const GUNS = {
   arc: {
     id: 'arc', name: 'Arc caster', role: 'Machine breaker', ammo: null, mag: 6, damage: 38, cooldown: 0.6, spread: 0.02,
     range: 460, speed: 1300, noise: 450, recharge: { rate: 1.6, delay: 1.2 }, robotMul: 1.5, chain: 2, chainRange: 190, stun: 1.6, bolt: '#c9a2ff',
-    gunModel: 'gun/blaster-f', cost: 260, after: 6, tier: 3,
+    gunModel: 'gun/blaster-f', cost: 260, after: 5, tier: 3,
     desc: 'Throws lightning that jumps to two more enemies nearby. Machines it touches lock up for a moment. Short reach and a slow-filling cell.',
   },
   scatter: {
