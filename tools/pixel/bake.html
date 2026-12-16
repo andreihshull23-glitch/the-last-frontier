@@ -1,0 +1,410 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pixel baker</title>
+<style>body { margin: 0; background: #222; }</style>
+<canvas id="c"></canvas>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script type="module">
+// Bakes the game's 3D figures into pixel sprite sheets for the 2D game: every figure from the same
+// three-quarter angle, five facings (the other three are mirrored at run time), each animation sampled
+// into frames, rendered large, shrunk by coverage, posterised to the figure's own small palette and
+// outlined. tools/pixel/bake.mjs drives it and writes the sheets to assets/px/.
+import { createAssets } from '../../js/gfx/assets.js';
+import { registerTints } from '../../js/gfx/tints.js';
+import { createActors, LOOKS, drifterLook, lookHeight } from '../../js/gfx/actors.js';
+import { PIX, FIGURE_ANIMS } from '../../js/pix/spec.js';
+
+const q = new URLSearchParams(location.search);
+window.addEventListener('error', (e) => { window.ERR = String(e.message) + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno; });
+window.addEventListener('unhandledrejection', (e) => { window.ERR = String(e.reason && (e.reason.stack || e.reason.message) || e.reason).slice(0, 600); });
+
+const assets = createAssets();
+await assets.load('../../assets/');
+registerTints(assets);
+assets.setTier(2);                         // flat Lambert shading reads better as pixels than the PBR set
+const actors = createActors(assets);
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, preserveDrawingBuffer: true, premultipliedAlpha: false });
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = PIX.exposure;
+renderer.setClearColor(0x000000, 0);
+const scene = new THREE.Scene();
+// light for pixel art: a strong key from the upper left, a cool fill, a warm bounce, so each form has a lit
+// side and a shade side that survive the palette
+scene.add(new THREE.HemisphereLight(0xe4ecff, 0x5a463c, 1.1));
+const key = new THREE.DirectionalLight(0xfff2dc, 1.6); key.position.set(-6, 10, 7); scene.add(key);
+const rim = new THREE.DirectionalLight(0x8fd8ff, 0.5); rim.position.set(6, 4, -6); scene.add(rim);
+
+const S = PIX.ss, PPM = PIX.ppm, EL = PIX.elevation * Math.PI / 180;
+const DIRS = PIX.dirs;              // facings in sim angles (0 east, pi/2 south toward the camera)
+
+/** The figures to bake: every LOOKS entry and Rook. */
+const FIGS = { rook: drifterLook(0, []), ...LOOKS };
+const only = q.get('only') ? q.get('only').split(',') : Object.keys(FIGS);
+
+function cellOf(look) {
+  const h = Math.max(0.6, lookHeight(look));
+  const w = Math.ceil(Math.max(h * 1.35, 1.1) * PPM) + 6;
+  const hh = Math.ceil((h * Math.cos(EL) + 0.9 * Math.sin(EL)) * PPM) + 10;
+  return { w: w + (w & 1), h: hh + (hh & 1), foot: 6 };
+}
+
+function camFor(cell) {
+  const cam = new THREE.OrthographicCamera(-cell.w / 2 / PPM, cell.w / 2 / PPM, (cell.h - cell.foot) / PPM, -cell.foot / PPM, 0.1, 200);
+  cam.position.set(0, Math.sin(EL) * 60, Math.cos(EL) * 60);
+  cam.lookAt(0, 0, 0);
+  return cam;
+}
+
+// ---- one frame: render large, read back, shrink by coverage. Three more passes find where to draw the inner
+// lines a pixel artist would: normals (creases), body parts (each part an id from its main bone, so an arm
+// over the chest, or a leg in front of the other, gets a line) and depth (which of two parts is in front).
+const normalMat = new THREE.MeshNormalMaterial({ skinning: true });
+const partMat = new THREE.MeshBasicMaterial({ vertexColors: true, skinning: true });
+const depthMat = new THREE.MeshDepthMaterial({ skinning: true, depthPacking: THREE.RGBADepthPacking });
+const NEAR = 0.1, FAR = 200;
+function readback(W, H) {
+  const gl = renderer.getContext();
+  const buf = new Uint8Array(W * H * 4);
+  gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+  return buf;
+}
+/** Render with a material over everything, flat (no tone mapping), and read it back. */
+function pass(cam, mat, W, H, before, after) {
+  scene.overrideMaterial = mat;
+  const tm = renderer.toneMapping, enc = renderer.outputEncoding;
+  renderer.toneMapping = THREE.NoToneMapping; renderer.outputEncoding = THREE.LinearEncoding;
+  if (before) before();
+  renderer.render(scene, cam);
+  if (after) after();
+  scene.overrideMaterial = null; renderer.toneMapping = tm; renderer.outputEncoding = enc;
+  return readback(W, H);
+}
+
+/** Body-part groups by bone name; anything else (machines, creatures) is its own bone. */
+const PARTS = [
+  [/^Head/, 1], [/^Neck/, 2], [/^(Chest|Torso|Shoulder)/, 3], [/^(Abdomen|Hips|Body|Root)/, 4],
+  [/^UpperArm\.L/, 5], [/^LowerArm\.L/, 6], [/\.L$/, 7, /^(Wrist|Palm|Index|Middle|Ring|Pinky|Thumb|Fist|Hand)/],
+  [/^UpperArm\.R/, 8], [/^LowerArm\.R/, 9], [/\.R$/, 10, /^(Wrist|Palm|Index|Middle|Ring|Pinky|Thumb|Fist|Hand)/],
+  [/^UpperLeg\.L/, 11], [/^LowerLeg\.L/, 12], [/^(Foot|PT|PoleTarget|Toe)\.?L/, 13],
+  [/^UpperLeg\.R/, 14], [/^LowerLeg\.R/, 15], [/^(Foot|PT|PoleTarget|Toe)\.?R/, 16],
+];
+const JOINED = new Set(['1-2', '1-3', '2-3', '3-4', '3-5', '5-6', '6-7', '3-8', '8-9', '9-10', '4-11', '11-12', '12-13', '4-14', '14-15', '15-16']);
+function partOfBone(rig, i) {
+  const n = rig[i]?.name || '';
+  for (const [re, id, also] of PARTS) if (re.test(n) && (!also || also.test(n))) return id;
+  return 20 + i;
+}
+/** Are two part ids joined (a line between them only where one is well in front)? */
+function joined(a, p, q) {
+  if (p > q) [p, q] = [q, p];
+  if (q < 20) return JOINED.has(p + '-' + q);
+  if (p < 20) return false;
+  const i = p - 20, j = q - 20;
+  return a.rig[i]?.parent === j || a.rig[j]?.parent === i;
+}
+/** Give every mesh of a figure a colour attribute holding its part id (from the heaviest bone). */
+function partColours(a) {
+  a.root.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    const g = o.geometry;
+    if (g.userData.partCol) return;
+    const n = g.attributes.position.count, col = new Float32Array(n * 3);
+    let fixed = 4;
+    if (!o.isSkinnedMesh) { let p = o.parent; while (p && !p.isBone) p = p.parent; if (p) { const i = a.bones.indexOf(p); if (i >= 0) fixed = partOfBone(a.rig, i); } }
+    const si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+    for (let v = 0; v < n; v++) {
+      let id = fixed;
+      if (o.isSkinnedMesh && si && sw) {
+        let bi = 0, bw = -1;
+        const ws = [sw.getX(v), sw.getY(v), sw.getZ(v), sw.getW(v)], is = [si.getX(v), si.getY(v), si.getZ(v), si.getW(v)];
+        for (let k = 0; k < 4; k++) if (ws[k] > bw) { bw = ws[k]; bi = is[k]; }
+        id = partOfBone(a.rig, bi);
+      }
+      col[v * 3] = id / 255;
+    }
+    g.userData.partCol = new THREE.BufferAttribute(col, 3);
+  });
+}
+function swapColours(a, toParts) {
+  a.root.traverse((o) => {
+    if (!o.isMesh || !o.geometry?.userData.partCol) return;
+    const g = o.geometry;
+    if (toParts) { g.userData.ownCol = g.attributes.color || null; g.setAttribute('color', g.userData.partCol); }
+    else { if (g.userData.ownCol) g.setAttribute('color', g.userData.ownCol); else g.deleteAttribute('color'); }
+  });
+}
+
+/** Channels per baked pixel: r, g, b, covered, crease share, part id, depth in metres. */
+const CH = 7;
+function grab(cell, cam, a = null, dir = 0) {
+  const W = cell.w * S, H = cell.h * S;
+  renderer.setSize(W, H, false);
+  renderer.render(scene, cam);
+  const buf = readback(W, H);
+  const nb = pass(cam, normalMat, W, H);
+  const pb = a ? pass(cam, partMat, W, H, () => swapColours(a, true), () => swapColours(a, false)) : null;
+  const db = pass(cam, depthMat, W, H);
+  // crease map at full size
+  const crease = new Uint8Array(W * H);
+  const nv = (i) => [nb[i] / 127.5 - 1, nb[i + 1] / 127.5 - 1, nb[i + 2] / 127.5 - 1];
+  for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
+    const i = (y * W + x) * 4;
+    if (nb[i + 3] < 100) continue;
+    const a = nv(i);
+    for (const j of [i + 4, i + W * 4]) {
+      if (nb[j + 3] < 100) continue;
+      const b = nv(j);
+      if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < PIX.crease) { crease[y * W + x] = 1; break; }
+    }
+  }
+  const depthAt = (i) => NEAR + (db[i + 3] + db[i + 2] / 256 + db[i + 1] / 65536) / 255 * (FAR - NEAR);
+  const out = new Float32Array(cell.w * cell.h * CH);
+  const votes = new Map();
+  for (let y = 0; y < cell.h; y++) for (let x = 0; x < cell.w; x++) {
+    let n = 0, r = 0, g = 0, b = 0, e = 0;
+    votes.clear();
+    for (let sy = 0; sy < S; sy++) {
+      const ry = H - 1 - (y * S + sy), row = ry * W;              // readPixels is bottom-up
+      for (let sx = 0; sx < S; sx++) {
+        const i = (row + x * S + sx) * 4;
+        if (buf[i + 3] > 100) {
+          n++; r += buf[i]; g += buf[i + 1]; b += buf[i + 2]; e += crease[row + x * S + sx];
+          const id = pb ? pb[i] : 4;
+          const v = votes.get(id) || [0, 0]; v[0]++; v[1] += depthAt(i); votes.set(id, v);
+        }
+      }
+    }
+    const o = (y * cell.w + x) * CH;
+    if (n >= S * S * 0.42) {
+      let best = 4, bv = [1, 0];
+      for (const [id, v] of votes) if (v[0] > bv[0] || best === 4 && bv[1] === 0) { best = id; bv = v; }
+      out[o] = r / n; out[o + 1] = g / n; out[o + 2] = b / n; out[o + 3] = 1; out[o + 4] = e / n;
+      out[o + 5] = best; out[o + 6] = bv[1] / bv[0];
+    }
+  }
+  if (a) eyes(out, cell, cam, a, dir);
+  return out;
+}
+
+// ---- eyes: two dark pixels on the face, placed from the head bone, on facings that show the face.
+// At this size a face is otherwise a smudge; the eyes are what make a pixel figure look at you.
+const V = new THREE.Vector3();
+function eyes(out, cell, cam, a, dir) {
+  if (a.cr || a.dead || !a._head) return;
+  const toCam = Math.sin(dir);                         // 1 facing the camera (south), -1 facing away
+  if (toCam < 0.05) return;
+  a._head.getWorldPosition(V);
+  const k = PIX.head * (a.scale || 1);
+  const fx = Math.cos(dir), fz = Math.sin(dir), rx = -fz, rz = fx;
+  const marks = [];
+  for (const side of toCam > 0.85 ? [-1, 1] : [Math.cos(dir) > 0 ? 1 : -1]) {
+    const lat = toCam > 0.85 ? 0.034 : 0.02;
+    const p = new THREE.Vector3(V.x + fx * 0.085 * k + rx * lat * side * k, V.y + 0.075 * k, V.z + fz * 0.085 * k + rz * lat * side * k).project(cam);
+    const x = Math.round((p.x + 1) / 2 * cell.w - 0.5), y = Math.round((1 - p.y) / 2 * cell.h - 0.5);
+    if (x >= 0 && y >= 0 && x < cell.w && y < cell.h) marks.push([x, y]);
+  }
+  for (const [x, y] of marks) { const o = (y * cell.w + x) * CH; if (out[o + 3] > 0) out[o + 4] = -1; }
+}
+
+// ---- driving the figure
+const fresh = (look, dir) => {
+  const a = actors.make(look, {});
+  if (a.gun) a.gun.visible = false;          // guns are sprites of their own in the 2D game
+  actors.place(a, 0, 0, dir);
+  scene.add(a.root);
+  partColours(a);
+  return a;
+};
+/** Pixel heroes have big heads: the head bone grows (PIX.head) so a face still reads at 30 px. */
+function chibi(a) {
+  if (a._head === undefined) { const i = a.rig.findIndex((b) => b.name === "Head"); a._head = i >= 0 ? a.bones[i] : null; }
+  if (a._head && !a.cr) a._head.scale.setScalar(PIX.head);
+}
+const strideOf = (a) => (a.scale || 1) * (a.stride ? a.stride[0] : 1);
+
+/** Frames of one animation at one facing, as float images. */
+function framesOf(look, anim, dir, cell, cam) {
+  const spec = FIGURE_ANIMS[anim];
+  const a = fresh(look, dir);
+  fig = { rig: a.rig };
+  const st = { speed: 0, armed: false, state: 'patrol', parts: 0, facing: dir };
+  const out = [];
+  const step = (t) => { const n = Math.max(1, Math.ceil(t / (1 / 60))); for (let i = 0; i < n; i++) actors.update(a, t / n, st); chibi(a); a.root.updateMatrixWorld(true); };
+  try {
+    if (anim === 'idle' || anim === 'walk' || anim === 'run') {
+      const part = anim;
+      if (anim !== 'idle') st.speed = (anim === 'walk' ? 1.7 : 5.2) * strideOf(a);
+      step(0.6);
+      const D = actors.clipDur(a, part) || 1;
+      const t0 = 0.6;
+      for (let i = 0; i < spec.frames; i++) {
+        // sample on the clip's own clock (a.t), one cycle across the frames
+        out.push(grab(cell, cam, a, dir));
+        step(D / spec.frames);
+      }
+      void t0;
+    } else if (anim === 'roll') {
+      if (!a.map.roll) return null;
+      st.speed = 3;
+      step(0.3);
+      a.roll = 1;
+      for (let i = 0; i < spec.frames; i++) { step(0.3 / spec.frames * (i === 0 ? 0.5 : 1)); out.push(grab(cell, cam, a, dir)); }
+    } else if (anim === 'hit') {
+      step(0.4);
+      if (a.map.hit) { a.oneShot = 'hit'; a.oneT = 0; }
+      a.flash = 1;
+      step(0.12);
+      out.push(grab(cell, cam, a, dir));
+    } else if (anim === 'attack') {
+      step(0.4);
+      if (a.cr) { st.state = 'engage'; st.armed = true; st.windup = 'shot'; st.aimX = Math.cos(dir) * 5; st.aimZ = Math.sin(dir) * 5; }
+      else if (a.map.punch) a.meleeT = 0;
+      else return null;
+      const D = Math.max(0.3, (actors.clipDur(a, 'punch') || 0.6) * 0.8 / 1.3);
+      for (let i = 0; i < spec.frames; i++) { step(D / spec.frames); out.push(grab(cell, cam, a, dir)); }
+    } else if (anim === 'dead') {
+      step(0.4);
+      a.dead = true;
+      const D = Math.max(0.5, a.deathDur || actors.clipDur(a, 'death') || 1.2);
+      for (let i = 0; i < spec.frames; i++) { step(D / (spec.frames - 1) * (i === 0 ? 0.05 : 1)); out.push(grab(cell, cam, a, dir)); }
+      step(0.6); out[out.length - 1] = grab(cell, cam, a, dir);
+    }
+  } finally { actors.dispose(a); }
+  return out;
+}
+
+// ---- palette: the figure's own colours, found by k-means over all its frames
+function lum(r, g, b) { return 0.3 * r + 0.59 * g + 0.11 * b; }
+function punch([r, g, b]) {
+  // brighter and punchier than the render, as pixel art reads: lift the mids, then more colour and contrast
+  const lift = (v) => 255 * Math.pow(v / 255, PIX.gamma);
+  r = lift(r); g = lift(g); b = lift(b);
+  const l = lum(r, g, b);
+  r = l + (r - l) * PIX.sat; g = l + (g - l) * PIX.sat; b = l + (b - l) * PIX.sat;
+  const c = (v) => Math.max(0, Math.min(255, (v - 128) * 1.12 + 128));
+  return [c(r), c(g), c(b)];
+}
+function kmeans(px, k) {
+  if (px.length <= k) return px.slice();
+  // seed along luminance so darks and lights both get entries
+  const sorted = px.slice().sort((a, b) => lum(...a) - lum(...b));
+  let C = Array.from({ length: k }, (_, i) => sorted[Math.floor((i + 0.5) / k * sorted.length)].slice());
+  const sample = px.length > 6000 ? px.filter((_, i) => i % Math.ceil(px.length / 6000) === 0) : px;
+  for (let it = 0; it < 10; it++) {
+    const acc = C.map(() => [0, 0, 0, 0]);
+    for (const p of sample) {
+      let bi = 0, bd = 1e9;
+      for (let j = 0; j < C.length; j++) { const d = dist(p, C[j]); if (d < bd) { bd = d; bi = j; } }
+      const A = acc[bi]; A[0] += p[0]; A[1] += p[1]; A[2] += p[2]; A[3]++;
+    }
+    C = acc.map((A, j) => (A[3] ? [A[0] / A[3], A[1] / A[3], A[2] / A[3]] : C[j]));
+  }
+  return C.map((c) => c.map(Math.round));
+}
+function dist(a, b) {
+  const la = lum(...a), lb = lum(...b);
+  const ca = [a[0] - la, a[1] - la, a[2] - la], cb = [b[0] - lb, b[1] - lb, b[2] - lb];
+  const dc = (ca[0] - cb[0]) ** 2 + (ca[1] - cb[1]) ** 2 + (ca[2] - cb[2]) ** 2;
+  return (la - lb) ** 2 * 1.0 + dc * PIX.chroma;
+}
+function nearest(C, p) { let bi = 0, bd = 1e9; for (let j = 0; j < C.length; j++) { const d = dist(p, C[j]); if (d < bd) { bd = d; bi = j; } } return C[bi]; }
+
+const OUTLINE = PIX.outline;
+
+/** Write one frame into the sheet: palette, the inner lines, the lit edge, then the outline. */
+const VARIANT = { base: 0, crease: 1, part: 2, edge: 3, shine: 4 };
+function shade(c, v) {
+  if (v === 0) return c;
+  if (v === 4) return c.map((x, i) => Math.min(255, x * PIX.shine + [10, 8, 4][i]));
+  const k = v === 2 ? PIX.partInk : v === 1 ? PIX.ink : 0.7;
+  // ink leans cool and purple, as hand-drawn shadow lines do, so it reads as a line, not as dirt
+  return [c[0] * k * 0.92 + 4, c[1] * k * 0.86 + 2, c[2] * k * 1.08 + 10].map((x) => Math.min(255, x));
+}
+let fig = null;   // the actor whose frame is being stamped (for which parts are joined)
+function stamp(ctx, img, cell, ox, oy, C) {
+  const W = cell.w, H = cell.h;
+  const at = (x, y) => (y * W + x) * CH;
+  const on = (x, y) => x >= 0 && y >= 0 && x < W && y < H && img[at(x, y) + 3] > 0;
+  const lumAt = (x, y) => { const i = at(x, y); return lum(...punch([img[i], img[i + 1], img[i + 2]])); };
+  // base palette index per pixel (-1 empty, -2 outline, -3 eye)
+  const idx = new Int16Array(W * H).fill(-1);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = at(x, y);
+    if (img[i + 3] > 0) idx[y * W + x] = img[i + 4] < 0 ? -3 : nearestIdx(C, punch([img[i], img[i + 1], img[i + 2]]));
+    else if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) idx[y * W + x] = -2;
+  }
+  // clean-up: a lone pixel unlike all four neighbours, three of which agree, takes their colour (scan speckle)
+  const fixed = idx.slice();
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const v = idx[y * W + x]; if (v < 0) continue;
+    const nb = [idx[y * W + x - 1], idx[y * W + x + 1], idx[(y - 1) * W + x], idx[(y + 1) * W + x]];
+    if (nb.includes(v) || nb.some((n) => n < 0)) continue;
+    const count = {}; for (const n of nb) count[n] = (count[n] || 0) + 1;
+    const [best, c] = Object.entries(count).sort((p, q) => q[1] - p[1])[0];
+    if (c >= 3) fixed[y * W + x] = +best;
+  }
+  // the variant of each body pixel: an inner line where a part passes over another, a crease, a step from
+  // light to dark cloth, or the lit edge along the top and left of the figure and of each part in front
+  const vari = new Uint8Array(W * H);
+  const N4 = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const v = fixed[y * W + x]; if (v < 0) continue;
+    const i = at(x, y), P = img[i + 5], dp = img[i + 6];
+    let line = 0, lit = false;
+    for (const [dx, dy] of N4) {
+      const X = x + dx, Y = y + dy;
+      if (!on(X, Y)) { if (dx < 0 || dy < 0) lit = true; continue; }
+      const j = at(X, Y), Q = img[j + 5], dq = img[j + 6];
+      if (Q !== P) {
+        const gap = dp - dq;                      // > 0: this pixel is behind its neighbour
+        if (joined(fig, P, Q) ? gap > PIX.partGap : gap > -0.004) line = 2;
+        else if ((dx < 0 || dy < 0) && gap < -PIX.partGap) lit = true;
+      } else if (!line && lumAt(x, y) < lumAt(X, Y) - PIX.colourEdge) line = 3;
+    }
+    if (line) vari[y * W + x] = line;
+    else if (img[i + 4] >= PIX.creaseCover && N4.every(([dx, dy]) => on(x + dx, y + dy))) vari[y * W + x] = 1;
+    else if (lit) vari[y * W + x] = 4;
+  }
+  const id = ctx.createImageData(W, H), D = id.data;
+  for (let j = 0; j < W * H; j++) {
+    const v = fixed[j], o = j * 4;
+    if (v === -1) continue;
+    const c = v === -2 ? OUTLINE : v === -3 ? PIX.eye : shade(C[v], vari[j]);
+    D[o] = c[0]; D[o + 1] = c[1]; D[o + 2] = c[2]; D[o + 3] = 255;
+  }
+  ctx.putImageData(id, ox, oy);
+}
+function nearestIdx(C, p) { let bi = 0, bd = 1e9; for (let j = 0; j < C.length; j++) { const d = dist(p, C[j]); if (d < bd) { bd = d; bi = j; } } return bi; }
+
+async function bakeFigure(key) {
+  const look = FIGS[key];
+  const cell = cellOf(look), cam = camFor(cell);
+  const rows = [], meta = { w: cell.w, h: cell.h, ax: cell.w / 2, ay: cell.h - cell.foot, anims: {} };
+  for (const anim of Object.keys(FIGURE_ANIMS)) {
+    const dirs = [];
+    for (const d of DIRS) {
+      const f = framesOf(look, anim, d, cell, cam);
+      if (!f) break;
+      dirs.push(f);
+    }
+    if (dirs.length !== DIRS.length) continue;
+    meta.anims[anim] = { row: rows.length, frames: dirs[0].length, fps: FIGURE_ANIMS[anim].fps, loop: FIGURE_ANIMS[anim].loop };
+    rows.push(...dirs);
+  }
+  // palette over everything this figure shows
+  const px = [];
+  for (const row of rows) for (const img of row) for (let i = 0; i < img.length; i += CH) if (img[i + 3] > 0) px.push(punch([img[i], img[i + 1], img[i + 2]]));
+  const C = kmeans(px, PIX.colours);
+  const cols = Math.max(...rows.map((r) => r.length));
+  const sheet = document.createElement('canvas');
+  sheet.width = cols * cell.w; sheet.height = rows.length * cell.h;
+  const ctx = sheet.getContext('2d');
+  rows.forEach((row, r) => row.forEach((img, c) => stamp(ctx, img, cell, c * cell.w, r * cell.h, C, look)));
+  return { key, meta, png: sheet.toDataURL('image/png') };
+}
+
+window.bakeFigure = bakeFigure;
+window.FIG_KEYS = only;
+window.READY = true;
+</script>

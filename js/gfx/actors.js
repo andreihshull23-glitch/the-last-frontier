@@ -1290,5 +1290,7 @@ export function createActors(assets) {
     assets.disposeMaterial(a.material);
     if (a.root.parent) a.root.parent.remove(a.root);
   }
-  return { make, update, place, setGun, dispose, muzzle };
+  /** A clip's length in seconds for one of a figure's parts (idle, walk, run, roll, death...), or 0 (the pixel baker). */
+  const clipDur = (a, part) => clipOf(a, part)?.clip.dur ?? 0;
+  return { make, update, place, setGun, dispose, muzzle, clipDur };
 }
