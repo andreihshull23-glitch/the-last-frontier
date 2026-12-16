@@ -17,17 +17,17 @@ const rgb = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 1
 // North and south of the concourse, west to east. x0 and w are in macro cells.
 // Stalls stand shoulder to shoulder, split by partition walls, so the deck is a short walk end to end.
 const BAYS = [
-  { id: 'saloon', side: 'n', x0: 3, w: 4, col: NEON.pink },
-  { id: 'store', side: 'n', x0: 7, w: 3, col: NEON.amber },
-  { id: 'hall', side: 'n', x0: 10, w: 4, col: NEON.cyan },
-  { id: 'gunsmith', side: 'n', x0: 14, w: 3, col: NEON.red },
+  { id: 'saloon', side: 'n', x0: 3, w: 3, col: NEON.pink },
+  { id: 'store', side: 'n', x0: 6, w: 3, col: NEON.amber },
+  { id: 'hall', side: 'n', x0: 9, w: 3, col: NEON.cyan },
+  { id: 'gunsmith', side: 'n', x0: 12, w: 3, col: NEON.red },
   { id: 'stable', side: 's', x0: 3, w: 3, col: NEON.gold },
   { id: 'outfitter', side: 's', x0: 6, w: 3, col: NEON.violet },
   { id: 'clinic', side: 's', x0: 9, w: 3, col: NEON.green },
   { id: 'telegraph', side: 's', x0: 12, w: 2, col: NEON.cyan },
 ];
 const ROW_N = 6, ROW_S = 7;     // the concourse is macro rows 6 and 7
-const EAST = 17;                // the range (north) and the Wall (south) are macro columns 17 to 19
+const EAST = 15;                // the range (north) and the Wall (south) are macro columns 15 to 17
 const BAY_D = 2;                // a stall is two cells deep
 
 // ---- the deck's areas (DECK_AREAS in content.js says when each opens; `spec.areas` lists the open ones) ----
@@ -77,7 +77,7 @@ export const ROOMS = {
     ],
   },
   wall: {
-    cells: [17, 8, 19, 10], side: 'n', door: 74, dw: 3.0, col: C.white, roof: false,
+    cells: [15, 8, 17, 10], side: 'n', door: 66, dw: 3.0, col: C.white, roof: false,
     seats: [[9.4, 2.0, Math.PI / 2]],
     dress: [
       ['box', 6.0, 6.5, 2.4, 0.42, 0.6, '#2a2d40', { c2: '#1a1c2a', solid: true }],
@@ -87,7 +87,7 @@ export const ROOMS = {
     ],
   },
   backroom: {
-    cells: [11, 2, 13, 3], side: 's', door: 49.6, dw: 1.8, col: C.green, roof: true,
+    cells: [9, 2, 11, 3], side: 's', door: 43.6, dw: 1.8, col: C.green, roof: true,
     seats: [[2.2, 2.4, -Math.PI / 2]], spot: [6.0, 5.6],
     dress: [
       ['box', 6.0, 3.4, 4.2, 0.8, 1.6, '#2a2d40', { c2: '#1a1c2a', solid: true }],            // the planning table
@@ -166,8 +166,8 @@ export function generateTown(spec = {}) {
     const tube = box(L, x, WALL_H - 0.16, zc, 0.07, 0.07, d, north ? NEON.cyan : NEON.pink);
     tube.glow = true;
   };
-  for (const xm of [3, 7, 10, 14, EAST]) partition(xm, (ROW_N - BAY_D) * M, ROW_N * M, true);
-  for (const xm of [3, 6, 9, 12]) partition(xm, (ROW_S + 1) * M, (ROW_S + 1 + BAY_D) * M, false);
+  for (const xm of [...BAYS.filter((b) => b.side === 'n').map((b) => b.x0), EAST]) partition(xm, (ROW_N - BAY_D) * M, ROW_N * M, true);
+  for (const b of BAYS.filter((q) => q.side === 's')) partition(b.x0, (ROW_S + 1) * M, (ROW_S + 1 + BAY_D) * M, false);
 
   // ---- floor --------------------------------------------------------------------
   for (let ty = 0; ty < L.h; ty++) for (let tx = 0; tx < L.w; tx++) {
@@ -277,11 +277,12 @@ export function generateTown(spec = {}) {
   // The Low Tide: a long bar, tables, the job board outside
   {
     const F = frames.saloon;
-    stand('saloon', F.W / 2 + 2.2, 5.0, 8.2, 'keeper_saloon');
-    const [bx, bz] = F.T(F.W / 2 + 2.2, F.D - 0.5);
-    box(L, bx, 0, bz, 8.0, 2.4, 0.4, STEEL2, { solid: 'wall' });
-    for (let k = 0; k < 18; k++) glow(bx - 3.6 + k * 0.42, 1.25 + (k % 3) * 0.36, bz + F.out * 0.24, 0.12, 0.3, 0.06, [NEON.pink, NEON.amber, NEON.cyan, NEON.green, NEON.violet][k % 5]);
-    table(...F.T(2.4, 2.4), NEON.pink); table(...F.T(2.2, 5.6), NEON.cyan); table(...F.T(7.6, 2.2), NEON.pink);
+    // the bar keeps east of the back room's doorway (ROOMS.lowtide.door)
+    stand('saloon', F.W / 2 + 2.4, 5.0, 5.6, 'keeper_saloon');
+    const [bx, bz] = F.T(F.W / 2 + 3.4, F.D - 0.5);
+    box(L, bx, 0, bz, 4.8, 2.4, 0.4, STEEL2, { solid: 'wall' });
+    for (let k = 0; k < 11; k++) glow(bx - 2.1 + k * 0.42, 1.25 + (k % 3) * 0.36, bz + F.out * 0.24, 0.12, 0.3, 0.06, [NEON.pink, NEON.amber, NEON.cyan, NEON.green, NEON.violet][k % 5]);
+    table(...F.T(2.0, 2.4), NEON.pink); table(...F.T(1.9, 5.6), NEON.cyan); table(...F.T(7.4, 2.2), NEON.pink);
     const [jx, jz] = F.T(-1.4, -0.75);
     prop('cyber/computer-large', jx, jz, { r: F.r, s: 0.62 });
     sign('JOBS', jx, 3.05, jz + F.out * 0.42, 1.5, 0.42, 0, F.out, NEON.amber);
@@ -418,7 +419,7 @@ export function generateTown(spec = {}) {
   // ---- customers: people standing at the bar, browsing, waiting -------------------------------
   const looksFor = ['townsman', 'townswoman', 'towns2', 'towns3', 'towns5', 'towns6', 'towns7'];
   const patrons = [
-    ['saloon', F0 => F0.W / 2 - 0.9, 3.85, 0], ['saloon', F0 => F0.W / 2 + 4.9, 3.85, 0], ['saloon', () => 4.0, 0.6, 0],
+    ['saloon', F0 => F0.W / 2 - 0.9, 3.85, 0], ['saloon', F0 => F0.W / 2 + 4.0, 3.85, 0], ['saloon', () => 4.0, 0.6, 0],
     ['store', F0 => F0.W / 2 + 1.0, F0 => F0.D - 1.25, Math.PI], ['gunsmith', () => 4.9, F0 => F0.D - 1.3, Math.PI],
     ['clinic', () => 2.5, F0 => F0.D - 3.7, Math.PI], ['outfitter', F0 => F0.W - 1.6, 4.3, Math.PI],
   ];
@@ -431,7 +432,7 @@ export function generateTown(spec = {}) {
 
   // ---- Meridian's liaison office: a shut door and a clean sign ---------------------------
   {
-    const x = (EAST - 2) * M, z = (ROW_S + 1) * M;
+    const x = (EAST - 0.6) * M, z = (ROW_S + 1) * M;
     box(L, x, 0, z - 0.06, 1.5, 2.5, 0.12, '#c8cede', { c2: '#8a90a8' });
     glow(x, 2.56, z - 0.14, 1.7, 0.06, 0.05, NEON.white);
     sign('MERIDIAN', x, 3.3, z - 0.3, 3.6, 0.7, 0, -1, NEON.white);
@@ -473,7 +474,7 @@ export function generateTown(spec = {}) {
   // ---- the concourse ---------------------------------------------------------------------------
   const zN = ROW_N * M, zS = (ROW_S + 1) * M, zc = (zN + zS) / 2, xE = (EAST + 3) * M;
   // street lights on the partitions between stalls
-  for (const [xm, north] of [[7, true], [10, true], [14, true], [6, false], [9, false], [12, false]]) {
+  for (const [xm, north] of BAYS.filter((b) => b.x0 > 3).map((b) => [b.x0, b.side === 'n'])) {
     const x = xm * M, z = north ? zN + 0.4 : zS - 0.4;
     prop('cyber/light-street-1', x, z, { r: north ? 0 : Math.PI, s: 0.82 });
     glow(x, 4.3, z + (north ? 0.8 : -0.8), 0.3, 0.06, 0.5, '#e8f4ff');
@@ -495,13 +496,12 @@ export function generateTown(spec = {}) {
     if (k % 3 === 1) prop('cyber/cable-small', x, zc - 1.5 + (k % 4), { y: WALL_H + 0.1, solid: false });
   }
   // signs on the stretch of bare wall between the feed terminal and the Wall
-  lit('cyber/sign-4', 13.8 * M, zS - 0.08, { y: 2.3, r: Math.PI, s: 0.9 });
-  lit('cyber/sign-small-1', 16.2 * M, zS - 0.08, { y: 2.7, r: Math.PI }); lit('cyber/sign-small-3', 16.2 * M, zS - 0.08, { y: 1.75, r: Math.PI });
+  lit('cyber/sign-small-1', (EAST - 0.12) * M, zS - 0.08, { y: 2.7, r: Math.PI }); lit('cyber/sign-small-3', (EAST - 0.12) * M, zS - 0.08, { y: 1.75, r: Math.PI });
   lit('cyber/sign-small-2', 1.6 * M, (ROW_N - 1) * M + 0.08, { y: 2.5, s: 1.4 });
   // freight and clutter where it is out of the way: against partitions and the bare wall
   for (const [m, x, z, y, r] of [
     ['scifi/prop-barrel-large', 6 * M + 0.1, zS - 0.6, 0, 0], ['scifi/prop-crate3', 12 * M - 0.1, zS - 0.6, 0.5, 0.3],
-    ['scifi/prop-crate4', 15.0 * M, zS - 0.7, 0.6, 0.2], ['scifi/prop-crate3', 15.0 * M + 1.2, zS - 0.6, 0.5, 0.6],
+    ['scifi/prop-crate4', (EAST + 2.45) * M, zS - 0.7, 0.6, 0.2], ['scifi/prop-crate3', (EAST + 2.45) * M + 1.1, zS - 0.6, 0.5, 0.6],
     ['scifi/prop-barrel-large', 13.2 * M, zS - 0.6, 0, 0],
   ]) prop(m, x, z, { y, r });
   for (const [x, z] of [[30, zN + 0.4], [46, zS - 0.4]]) prop('scifi/prop-vent-big', x, z, { solid: false, y: 0.02 });
@@ -509,8 +509,8 @@ export function generateTown(spec = {}) {
   prop('cyber/tv-3', xE - 0.6, zc, { r: -Math.PI / 2, s: 0.8 });
   light(xE - 1.4, 3, zc, NEON.cyan, 10);
   // a bench against the bare wall
-  box(L, 15.8 * M, 0, zS - 0.5, 2.2, 0.42, 0.6, STEEL, { c2: STEEL2, solid: true });
-  glow(15.8 * M, 0.05, zS - 0.5, 2.3, 0.04, 0.7, NEON.violet);
+  box(L, (EAST + 0.55) * M, 0, zS - 0.5, 2.2, 0.42, 0.6, STEEL, { c2: STEEL2, solid: true });
+  glow((EAST + 0.55) * M, 0.05, zS - 0.5, 2.3, 0.04, 0.7, NEON.violet);
 
   // ---- the range, beside the gun counter ----------------------------------------------------------
   {
@@ -555,10 +555,10 @@ export function generateTown(spec = {}) {
 
   // ---- people who walk the deck -----------------------------------------------------------------------
   const walkers = [
-    { look: 'townsman', route: [[14, 26], [40, 25.5], [66, 26.5], [50, 30]] },
-    { look: 'townswoman', route: [[62, 30.5], [36, 30], [16, 29], [44, 26]] },
-    { look: 'towns2', route: [[74, 18], [74, 28], [54, 30.5], [30, 25.5]] },
-    { look: 'towns3', route: [[74, 30.5], [70, 30], [26, 26], [58, 26]] },
+    { look: 'townsman', route: [[14, 26], [40, 25.5], [60.8, 26.5], [48, 30]] },
+    { look: 'townswoman', route: [[57.6, 30.5], [36, 30], [16, 29], [43.2, 26]] },
+    { look: 'towns2', route: [[67.2, 18], [67.2, 28], [51.2, 30.5], [30, 25.5]] },
+    { look: 'towns3', route: [[67.2, 30.5], [64, 30], [26, 26], [54.4, 26]] },
   ];
   walkers.slice(0, 2 + Math.min(2, Math.floor(prosperity / 2))).forEach((wk, k) => {
     L.npcs.push({ role: 'townsfolk', name: 'Someone on the deck', x: P(wk.route[0][0]), y: P(wk.route[0][1]), a: 0, look: wk.look, route: wk.route.map(([x, y]) => [P(x), P(y)]), idx: k });
@@ -570,11 +570,11 @@ export function generateTown(spec = {}) {
   {
     const zc2 = (ROW_N + ROW_S + 1) * M / 2;
     const ISLANDS = [
-      [16, [['rack', 0, 0, 0], ['crate-wood', 1.0, 0.1, 0], ['cardboard', -0.85, 0.2, 0.3]]],
-      [27, [['trashcan', 0, 0, 0], ['trashbag', 1.35, 0.1, 0.4], ['cardboard', -1.25, 0.05, -0.2]]],
-      [38, [['crate-wood', 0, 0.15, Math.PI / 2], ['bar-stool', -0.75, -0.55, 0], ['bar-stool', 0.75, -0.55, 0]]],
-      [49, [['rack', -0.55, 0, 0], ['rack', 0.5, 0, 0], ['crate-ammo', 0, 0.8, 0]]],
-      [60, [['generator', 0, 0, 0], ['jerrycan', 0.85, 0.1, 0.3], ['cardboard', -0.75, 0.1, 0]]],
+      [15, [['rack', 0, 0, 0], ['crate-wood', 1.0, 0.1, 0], ['cardboard', -0.85, 0.2, 0.3]]],
+      [25, [['trashcan', 0, 0, 0], ['trashbag', 1.35, 0.1, 0.4], ['cardboard', -1.25, 0.05, -0.2]]],
+      [35, [['crate-wood', 0, 0.15, Math.PI / 2], ['bar-stool', -0.75, -0.55, 0], ['bar-stool', 0.75, -0.55, 0]]],
+      [45, [['rack', -0.55, 0, 0], ['rack', 0.5, 0, 0], ['crate-ammo', 0, 0.8, 0]]],
+      [54, [['generator', 0, 0, 0], ['jerrycan', 0.85, 0.1, 0.3], ['cardboard', -0.75, 0.1, 0]]],
     ];
     L.islands = [];
     for (const [x, list] of ISLANDS) for (const [m, dx, dz, r] of list) L.islands.push({ m: 'ph/' + m, x: x + dx, z: zc2 + dz, r });

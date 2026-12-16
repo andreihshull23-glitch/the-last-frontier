@@ -38,7 +38,7 @@ await page.evaluate(() => window.LF_DEBUG.quality(2));
 await page.waitForTimeout(800);
 
 // the route, in metres: along the south wall past three pillars, round the corner, through the back room's door
-const ROUTE = [[8, 30], [44, 30], [49.5, 23], [49.5, 17.5], [49.5, 12.6]];
+const ROUTE = [[8, 30], [38, 30], [43.6, 23], [43.6, 17.5], [43.6, 12.6]];
 // frame intervals in ms, from a fixed seed so before and after see the same frames
 function timings(kind, n) {
   let s = 12345;
