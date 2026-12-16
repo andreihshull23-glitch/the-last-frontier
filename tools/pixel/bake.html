@@ -478,7 +478,7 @@ function nearestIdx(C, p) { let bi = 0, bd = 1e9; for (let j = 0; j < C.length; 
 
 // ---- reference art: a figure drawn by hand, cut from its plain background
 const REFS = {};
-const REF_KEYS = ['rook', 'trooper', 'heavy', 'deputy', 'foreman', 'guard', 'scout', 'enforcer', 'crusher', 'overseer', 'keeper_stable', 'bandit', 'gunman', 'dynamiter', 'brute', 'keeper_telegraph', 'agent', 'warden', 'marshal', 'keeper_saloon', 'rider', 'keeper_gunsmith'];
+const REF_KEYS = ['rook', 'trooper', 'heavy', 'deputy', 'foreman', 'guard', 'scout', 'enforcer', 'crusher', 'overseer', 'keeper_stable', 'bandit', 'gunman', 'dynamiter', 'brute', 'keeper_telegraph', 'agent', 'warden', 'marshal', 'keeper_saloon', 'rider', 'keeper_gunsmith', 'keeper_clinic', 'keeper_store', 'clerk', 'undertaker'];
 async function refOf(key) {
   if (key in REFS) return REFS[key];
   const im = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = `ref/${key}.png`; });
