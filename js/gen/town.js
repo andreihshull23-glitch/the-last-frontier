@@ -565,6 +565,20 @@ export function generateTown(spec = {}) {
   });
 
   L.zones.push({ name: DECK_AREAS.market.name, x0: P(10), y0: P(zN), x1: P(EAST * M), y1: P(zS) });
+  // ---- islands down the middle of the concourse: a hawker's rack, the bins, a stand with stools, stock, a generator ----
+  // (L.islands: dressLevel stamps them, solid, and keeps them clear of anyone standing there)
+  {
+    const zc2 = (ROW_N + ROW_S + 1) * M / 2;
+    const ISLANDS = [
+      [16, [['rack', 0, 0, 0], ['crate-wood', 1.0, 0.1, 0], ['cardboard', -0.85, 0.2, 0.3]]],
+      [27, [['trashcan', 0, 0, 0], ['trashbag', 1.35, 0.1, 0.4], ['cardboard', -1.25, 0.05, -0.2]]],
+      [38, [['crate-wood', 0, 0.15, Math.PI / 2], ['bar-stool', -0.75, -0.55, 0], ['bar-stool', 0.75, -0.55, 0]]],
+      [49, [['rack', -0.55, 0, 0], ['rack', 0.5, 0, 0], ['crate-ammo', 0, 0.8, 0]]],
+      [60, [['generator', 0, 0, 0], ['jerrycan', 0.85, 0.1, 0.3], ['cardboard', -0.75, 0.1, 0]]],
+    ];
+    L.islands = [];
+    for (const [x, list] of ISLANDS) for (const [m, dx, dz, r] of list) L.islands.push({ m: 'ph/' + m, x: x + dx, z: zc2 + dz, r });
+  }
   L.zones.push({ name: DECK_AREAS.lift.name, x0: P(4), y0: P(zN - M), x1: P(9), y1: P(zS + M), exit: true });
 
   buildRooms(L, areas, { light, glow, sign, prop, lit, rack, shopSpot });

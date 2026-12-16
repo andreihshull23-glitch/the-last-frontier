@@ -16,14 +16,14 @@ const TM = TILE / PX;
 export const SHOT_H = 1.0;
 
 export const CLUTTER = {
-  deck: { models: ['crt', 'radio', 'cardboard', 'bar-stool', 'jerrycan', 'trashbag', 'tyre', 'wet-sign', 'barrel-rust'], per: 7 },
+  deck: { models: ['crt', 'radio', 'cardboard', 'bar-stool', 'jerrycan', 'trashbag', 'tyre', 'wet-sign', 'barrel-rust'], per: 5 },
   lowtide: null,
-  stacks: { models: ['trashbag', 'trashbag', 'trashcan', 'cardboard', 'tyre', 'barrier', 'utility-box', 'utility-box-2', 'power-box', 'jerrycan', 'barrel-rust', 'aircon'], per: 6 },
-  works: { models: ['barrel', 'barrel-blue', 'jerrycan', 'tool-chest', 'generator', 'propane', 'cardboard', 'power-box'], per: 9 },
-  foundry: { models: ['barrel-rust', 'jerrycan', 'tool-chest', 'generator', 'lpg', 'power-box'], per: 9 },
-  ship: { models: ['crate-plastic', 'tool-chest', 'power-box', 'camera'], per: 12 },
-  mine: { models: ['barrel-rust', 'tyre', 'jerrycan', 'cardboard'], per: 10 },
-  hollow: { models: ['barrel-rust', 'tyre', 'trashbag'], per: 14, tint: 'hollow' },
+  stacks: { models: ['trashbag', 'trashbag', 'trashcan', 'cardboard', 'tyre', 'barrier', 'utility-box', 'utility-box-2', 'power-box', 'jerrycan', 'barrel-rust', 'aircon'], per: 4 },
+  works: { models: ['barrel', 'barrel-blue', 'jerrycan', 'tool-chest', 'generator', 'propane', 'cardboard', 'power-box'], per: 6 },
+  foundry: { models: ['barrel-rust', 'jerrycan', 'tool-chest', 'generator', 'lpg', 'power-box'], per: 6 },
+  ship: { models: ['crate-plastic', 'tool-chest', 'power-box', 'camera'], per: 8 },
+  mine: { models: ['barrel-rust', 'tyre', 'jerrycan', 'cardboard'], per: 7 },
+  hollow: { models: ['barrel-rust', 'tyre', 'trashbag'], per: 10, tint: 'hollow' },
 };
 
 export const WRECKS = {
@@ -152,11 +152,26 @@ export function dressLevel(L, seed) {
   L.clutter = []; L.wrecks = [];
   const place = placeOf(L);
   const C = CLUTTER[place], W = WRECKS[place];
-  if (!C && !W) return L;
+  const islands = L.islands || [];
+  if (!C && !W && !islands.length) return L;
   seed = (seed >>> 0) & 0xffff;
   const before = reachable(L);
   const saved = { flags: L.flags.slice(), hgt: L.hgt.slice() };
   const placed = [];   // [{ list, entry, tiles, height }]
+  // islands: clutter a generator put out in the open on purpose (L.islands: { m, x, z, r }), kept clear of
+  // anything that can be used and of the people standing about
+  for (const it of islands) {
+    const b = PH_BOX[it.m.replace(/^ph\//, '')];
+    if (!b) continue;
+    const clear = (x, y) => Math.hypot(x / PX - it.x, y / PX - it.z) > 1.4;
+    if (!(L.items || []).every((q) => clear(q.x, q.y)) || !(L.npcs || []).every((q) => clear(q.x, q.y))) continue;
+    const tiles = footTiles(L, it.x, it.z, it.r || 0, b[0], b[3], b[2], b[5]);
+    if (anySolid(L, tiles)) continue;
+    stampTiles(L, tiles, b[4]);
+    const entry = { m: it.m, x: +it.x.toFixed(3), z: +it.z.toFixed(3), r: +(it.r || 0).toFixed(4) };
+    L.clutter.push(entry);
+    placed.push({ list: L.clutter, entry, tiles, height: b[4] });
+  }
   // wrecks: a figure posed against the wall, a body lying along it
   if (W) {
     // each wreck needs its own width of wall and its depth of floor plus a walkway past it

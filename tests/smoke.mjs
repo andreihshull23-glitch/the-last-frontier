@@ -262,8 +262,8 @@ if (want('levels')) {
   const tour = [
     ['story:relays', 3, '44-relays', 'near'],
     ['story:mine', 4, '40-mine', 'near'],
-    ['story:hollow', 5, '41-hollow', 'near'],
-    ['story:foundry', 6, '45-foundry', 'boss'],
+    ['story:hollow', 6, '41-hollow', 'near'],
+    ['story:foundry', 5, '45-foundry', 'boss'],
     ['story:foreman', 7, '42-foreman', 'boss'],
     ['story:site9', 2, '43-site9', 'objective'],
   ];

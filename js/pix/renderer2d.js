@@ -14,6 +14,7 @@ import { placeOf, hash } from '../gen/dress.js';
 import { drawHUD, toast } from '../hud.js';
 import { drawFigure, figureHeight } from './sprites.js';
 import { PIX } from './spec.js';
+import { propOf, propSprite, floorDetail, wallDetail, TOPK } from './decor.js';
 
 const TAU = Math.PI * 2;
 const PPM = PIX.ppm;                 // pixels a metre
@@ -139,6 +140,27 @@ export function createRenderer2D(canvas, hudCanvas, sprites) {
     }
     for (const l of L.lights || []) W.lights.push({ x: l.x * PPM, y: l.z * PPM, h: l.y || 1.5, c: l.c || [1, 0.8, 0.6], r: (l.r || 8) * PPM * 0.55, kind: l.kind || 'lamp', ph: Math.random() * TAU });
     W.wrecks = (L.wrecks || []).map((w) => ({ ...w }));
+    // the clutter and the kit props: drawn as sprites of their own, in place of the blocks their tiles would make
+    W.dress = [];
+    const dressOne = (m, x, z, rot, s, seed) => {
+      const p = propOf(m, s);
+      if (!p) return;
+      const side = Math.abs(Math.sin(rot || 0)) > 0.7;
+      const w = side ? p.d : p.w, d = side ? p.w : p.d;
+      W.dress.push({ p, x, z, rot: rot || 0, seed, d });
+      // the tiles under it stop being drawn as raised blocks (never a building's wall: only low, non-rock tiles)
+      const T = TILE / PX;                                   // metres a tile
+      for (let ty = Math.floor((z - d / 2 - 0.25) / T); ty <= Math.floor((z + d / 2 + 0.25) / T); ty++) {
+        for (let tx = Math.floor((x - w / 2 - 0.25) / T); tx <= Math.floor((x + w / 2 + 0.25) / T); tx++) {
+          const i = tileAt(tx, ty);
+          if (i < 0 || (L.flags[i] & ROCK) || L.hgt[i] > Math.max(14, p.h * 10 + 4)) continue;
+          const cx = (tx + 0.5) * T, cz = (ty + 0.5) * T;
+          if (Math.abs(cx - x) <= w / 2 + 0.25 && Math.abs(cz - z) <= d / 2 + 0.25) W.solidTop[i] = 0;
+        }
+      }
+    };
+    for (const c of L.clutter || []) dressOne(c.m, c.x, c.z, c.r, 1, hash(Math.round(c.x * 2), Math.round(c.z * 2), 61));
+    for (const pc of L.pieces || []) if (pc.m[0] !== '@' && (pc.y || 0) < 0.3) dressOne(pc.m, pc.x, pc.z, pc.r, pc.s, hash(Math.round(pc.x * 2), Math.round(pc.z * 2), 62));
     // the city: lit windows on the street faces, clutter on the roofs
     W.windows = place === 'stacks' ? ['#ff3fa4', '#3fe0ff', '#ffd27a', '#e8a33d', '#9fdcff'] : place === 'deck' ? ['#ffb35c', '#e8a33d'] : place === 'works' || place === 'ship' ? ['#9fdcff', '#d8f4ff'] : place === 'foundry' ? ['#ff8a3a'] : null;
     W.roofs = place !== 'hollow' && place !== 'mine';
@@ -169,6 +191,11 @@ export function createRenderer2D(canvas, hudCanvas, sprites) {
         const g2 = t.createLinearGradient(0, Y, 0, Y + TP * 0.9);
         g2.addColorStop(0, 'rgba(0,0,0,0.45)'); g2.addColorStop(1, 'rgba(0,0,0,0)');
         t.fillStyle = g2; t.fillRect(X, Y, Math.ceil(TP), Math.ceil(TP));
+      }
+      if (!W.solidTop[i] && !(L.flags[i] & WATER)) {
+        let near = false;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const j = tileAt(tx + dx, ty + dy); if (j >= 0 && W.solidTop[j]) near = true; }
+        floorDetail(t, W.place, X, Y, Math.ceil(TP), tx, ty, near, pal.wet);
       }
       if (pal.wet && hash(tx >> 1, ty >> 1, 5) > 0.86 && !W.solidTop[i]) {
         t.fillStyle = 'rgba(90,110,170,0.22)';
@@ -774,6 +801,16 @@ export function createRenderer2D(canvas, hudCanvas, sprites) {
       if (!any) continue;
       push((ty + 1) * TP - 0.01, () => drawWallRow(ty, tx0, tx1));
     }
+    // the clutter: each a sprite standing on its front edge
+    for (const dr of W.dress) {
+      const X = dr.x * PPM - r.cam.x, Yf = (dr.z * PPM + dr.d * PPM * TOPK / 2) - r.cam.y;
+      if (X < -80 || Yf < -40 || X > buf.width + 80 || Yf > buf.height + 120) continue;
+      push(Yf + r.cam.y - 0.5, () => {
+        const sp = propSprite(dr.p, dr.rot, PPM, dr.seed);
+        if (dr.p.art.style !== 'flat' && dr.p.art.style !== 'fence') { g.fillStyle = 'rgba(0,0,0,0.3)'; g.beginPath(); g.ellipse(Math.round(X), Math.round(Yf), sp.w * 0.5, Math.max(2, Math.min(8, sp.d * 0.5)), 0, 0, TAU); g.fill(); }
+        g.drawImage(sp.c, Math.round(X - sp.w / 2), Math.round(Yf - sp.h + 1));
+      });
+    }
     // things that can be used, and what lies on the floor
     for (const it of s.interactables) {
       const X = it.x * K - r.cam.x, Y = it.y * K - r.cam.y;
@@ -845,7 +882,9 @@ export function createRenderer2D(canvas, hudCanvas, sprites) {
         if (!rock && H > 30 && hash(tx, ty, 21) > 0.82) { g.fillStyle = 'rgba(255,255,255,0.05)'; g.fillRect(X0 + 4, Yb - H + 8, w - 8, H - 16); }
         if (rock) for (let k = 0; k < 4; k++) { g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(X0 + Math.floor(hash(tx, k, ty) * w), Yb - H + Math.floor(hash(k, tx, ty) * H), 3, 2); }
       }
-      if (open && !rock && H > 30 && W.windows) {
+      const deco = open && !rock && hash(tx, ty, 77) < (W.windows && H > 30 ? 0.4 : 0.7);
+      if (deco) wallDetail(g, W.place, X0, Yb - H, w, H, tx, ty);
+      if (open && !rock && H > 30 && W.windows && !deco) {
         // windows on a street face: two to a tile, some lit in the place's colours
         for (let k = 0; k < 2; k++) {
           const hv = hash(tx * 2 + k, ty, 31);
