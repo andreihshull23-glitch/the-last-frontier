@@ -181,7 +181,7 @@ export function createControls(stage, hooks) {
         else if (b.id === 'jump') edge.jump = true;
         else edge[b.id] = true;
       } else if (x < size.w * 0.4 && !touch.move) touch.move = { id: e.pointerId, ox: x, oy: y, x, y };
-      else if (!touch.look) touch.look = { id: e.pointerId, x, y };
+      else if (!touch.look) touch.look = { id: e.pointerId, x, y, ox: x, oy: y };
       e.preventDefault();
       return;
     }
@@ -253,6 +253,12 @@ export function createControls(stage, hooks) {
   stage.addEventListener('contextmenu', (e) => e.preventDefault());
   stage.addEventListener('wheel', onWheel, { passive: false });
 
+  /** The pixel game on a touch screen: a drag on the right side aims like a stick, from where it began. */
+  function touchAim() {
+    if (!touch.look) return null;
+    const dx = touch.look.x - touch.look.ox, dy = touch.look.y - touch.look.oy, l = Math.hypot(dx, dy);
+    return l > 12 ? { x: dx / l, y: dy / l } : null;
+  }
   function stick() {
     if (!touch.move) return null;
     const dx = touch.move.x - touch.move.ox, dy = touch.move.y - touch.move.oy;
@@ -320,7 +326,7 @@ export function createControls(stage, hooks) {
       fwd: Math.max(-1, Math.min(1, fwd)), right: Math.max(-1, Math.min(1, right)),
       lookX: look.x, lookY: look.y, turn, pitch,
       freeCursor: free ? { x: mouse.x, y: mouse.y } : null,
-      aimStick: g ? { x: g.rx, y: g.ry } : null,
+      aimStick: g ? { x: g.rx, y: g.ry } : freeAim ? touchAim() : null,
       fire: edge.fire, alt: edge.alt, dodge: edge.dodge, reload: edge.reload, heal: edge.heal, throw: edge.throw, pulse: edge.pulse, jump: edge.jump, hack: edge.hack,
       interactPressed: edge.interact, interactHeld: interactKey || touch.act !== null || padUse,
       fireHeld: mouse.down || touch.fire !== null || padFire, sprint, slot, swap,

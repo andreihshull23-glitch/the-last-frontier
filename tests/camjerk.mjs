@@ -19,7 +19,7 @@ await ctx.addInitScript(() => {
   window.__tick = (ts) => { const cbs = q.splice(0); for (const cb of cbs) cb(ts); return cbs.length; };
 });
 console.log('loading');
-await page.goto(`${base}/?debug`);
+await page.goto(`${base}/?debug&3d`);
 await page.waitForFunction(() => window.LF_DEBUG && window.LF_DEBUG.app.mode === 'title', null, { timeout: 120000 });
 await page.click('[data-act="new"]');
 await page.waitForSelector('.crawl-text');

@@ -11,7 +11,7 @@ const [,, three] = process.argv;
 const { server, base } = await serve();
 const { browser, newPage } = await launch(three);
 const { page } = await newPage({ viewport: { width: 640, height: 360 } });
-await page.goto(`${base}/?debug`);
+await page.goto(`${base}/?debug&3d`);
 await page.waitForFunction(() => window.LF_DEBUG && window.LF_DEBUG.app.mode === 'title' && window.LF_DEBUG.renderer()?.measureWreck, null, { timeout: 120000 });
 const want = new Set();
 for (const W of Object.values(WRECKS)) for (const d of W.list) want.add(`${d.look}/${d.pose}`);

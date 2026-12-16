@@ -10,7 +10,7 @@ const { page } = await newPage({ viewport: { width: 1280, height: 720 } });
 const shot = (n) => page.screenshot({ path: path.join(out, n + '.png') });
 const D = (fn, a) => page.evaluate(fn, a);
 const check = (ok, what) => { console.log((ok ? '· ok ' : '· FAIL ') + what); if (!ok) process.exitCode = 1; };
-await page.goto(`${base}/?debug`);
+await page.goto(`${base}/?debug&3d`);
 await page.waitForFunction(() => window.LF_DEBUG && window.LF_DEBUG.app.mode === 'title', null, { timeout: 120000 });
 await page.click('[data-act="new"]');
 await page.waitForSelector('.crawl-text');

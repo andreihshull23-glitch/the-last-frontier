@@ -25,7 +25,7 @@ const check = (ok, what) => { if (!ok) { failed++; console.log('✗', what); } e
 
 async function open(options = {}) {
   const { ctx, page } = await newPage({ viewport: { width: 1280, height: 720 }, ...options });
-  await page.goto(`${base}/?debug`);
+  await page.goto(`${base}/?debug&3d`);
   await page.waitForFunction(() => window.LF_DEBUG && window.LF_DEBUG.app.mode === 'title', null, { timeout: 120000 });
   return { ctx, page };
 }
@@ -358,7 +358,7 @@ if (want('pad')) {
   const { ctx, page } = await newPage({ viewport: { width: 1280, height: 720 } });
   await page.addInitScript(fakePad);
   // the standalone page wraps index.html for an ordinary browser tab
-  await page.goto(`${base}/play.html?debug`);
+  await page.goto(`${base}/play.html?debug&3d`);
   await page.waitForFunction(() => window.LF_DEBUG && window.LF_DEBUG.app.mode === 'title', null, { timeout: 120000 });
   check(await page.locator('h1.title').count() === 1, 'play.html shows the title screen');
   await shot(page, '50-standalone-title');

@@ -16,7 +16,7 @@ const shot = (name) => page.screenshot({ path: path.join(out, name + '.png') });
 async function begin() {
   // forget the last scene's campaign, so New starts one without asking
   await page.evaluate(() => { try { localStorage.clear(); } catch { /* none */ } }).catch(() => {});
-  await page.goto(`${base}/?debug`);
+  await page.goto(`${base}/?debug&3d`);
   await page.waitForFunction(() => window.LF_DEBUG && window.LF_DEBUG.app.mode === 'title', null, { timeout: 120000 });
   await page.click('[data-act="new"]');
   await page.waitForSelector('.crawl-text');

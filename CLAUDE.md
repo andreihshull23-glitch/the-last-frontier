@@ -2,9 +2,19 @@
 
 (The repository and some internal names, such as the save format `last-frontier-save` and storage keys, keep the old working title "The Last Frontier". Do not change those: existing saves depend on them.)
 
-A cyberpunk extraction roguelike that runs in the browser, seen from behind the runner's shoulder. Vanilla ES modules with no build step. The only dependency is three.js r128, loaded from cdnjs as a classic script before the modules. It is published as a claude.ai Artifact: `index.html`, `js/**` and `assets/*.json`.
+A cyberpunk extraction roguelike that runs in the browser, drawn in pixel art (the older 3D shoulder-camera build is still there under `?3d`). Vanilla ES modules with no build step. The only dependency is three.js r128, loaded from cdnjs as a classic script before the modules. It is published as a claude.ai Artifact: `index.html`, `js/**`, `assets/*.json` and `assets/px/*`.
 
 The core is the route (`ROUTE` in `content.js`): the Spire is three strata deep, and each trip on the freight lift goes down one. At every lift stop Rook picks a door (the chapter that is due, a fight, an elite floor, a safehouse), the last floor is the stratum's boss, then it is back up to Mercy Deck. Beating a boss opens the next stratum (`c.depth`). Chapters finished on the way count even if Rook goes down. Going down loses the trip's finds, the kit worn and the creds carried (not what is in the QuikCred kiosk, `c.vault`). Rules: `beginRoute`, `routeOptions`, `routeFloor`, `advanceRoute`, `restRoute`, settled as kind `route` in `resolveExpedition`; `main.js` shows the doors (`ui` screen `route`) when a floor's lift is reached. The old single missions (`availableMissions`, `beginExpedition`) remain for tests and `LF_DEBUG.ride`. The setting and story are in `docs/STORY.md`; `docs/DESIGN.md` predates the cyberpunk rewrite. Many identifiers keep their older Western names (`town`, `canyon`, `saloon`, `horse`, `ride`): the name says what the code does, the text on screen says what it is now.
+
+## The pixel build (default)
+
+The game draws in pixel art by default, top-down at a slight angle with the cursor as the aim (twin-stick on a controller, a right-side drag on a touch screen); `?3d` keeps the old shoulder-camera renderer, and every 3D test script opens `?debug&3d`. Same sim, rules, levels and HUD; only the drawing and the aim change.
+
+- `js/pix/renderer2d.js` (`createRenderer2D`) has the 3D renderer's interface (`draw`, `consume`, `updateCamera`, `aimPoint`, `project`, `locate`, `liftCam`...). 46 px a metre, tiles 23 px, drawn to a small buffer and scaled up by a whole number. Floors are cached in chunks per place palette (`PAL`, `GROUND_LOOK`); raised tiles are wall rows (front face, windows, roof clutter) sorted with figures, props and pickups by y; light is a multiplied buffer of `L.lights`, flashes, bullets and a light on Rook. `controls.setFreeAim(true)` stops pointer lock.
+- Figures are sprite sheets in `assets/px/<look>.png` with `assets/px/figures.json` (`js/pix/sprites.js` loads and draws them; `js/pix/spec.js` lists facings, animations and frames). `tools/pixel/bake.mjs <three.min.js> [looks]` runs `tools/pixel/bake.html` in Playwright: each figure's 3D model and clips, posed per facing and frame, with the hand-drawn reference in `tools/pixel/ref/<look>.png` painted onto it (the model is fitted to the art, every vertex takes the art pixel it lies under, hidden ones the smoothed colour of their part). A look without a reference is baked from its vertex colours. Then `python3 -I tools/pixel/pack.py` turns the sheets into palette PNGs (about a fifth of the size). Check with `tools/pixel/compare.py`, `turn.py` and `strip.py`.
+- References are drawn front-on, arms clear of the body (crossed arms carry onto the side views).
+- `node tests/pixel.mjs <outDir> <three.min.js>` screenshots the title, the deck and a fight in the pixel build.
+- `index.html` and the HUD switch their title faces to Pixelify Sans (`:root.pixel`, `pixelFonts()` in `hud.js`); body and system text stay as they were, for reading.
 
 ## Run and test
 

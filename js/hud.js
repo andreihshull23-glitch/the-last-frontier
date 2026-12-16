@@ -7,8 +7,13 @@ import { PLAYER, CLOCK, clockTime, nightFactor, objectiveList, objectiveDone, un
 
 // The HUD speaks in the tower's voice (index.html's design system): square clinical type, cyan on dark glass.
 // Only Mercy Deck's own label takes the deck's condensed title-card face, in tungsten.
-export const FONT_DISPLAY = '"Chakra Petch", "Arial Narrow", "Helvetica Neue", sans-serif';
-export const FONT_DECK = '"Big Shoulders Display", "Arial Narrow", Impact, sans-serif';
+export let FONT_DISPLAY = '"Chakra Petch", "Arial Narrow", "Helvetica Neue", sans-serif';
+export let FONT_DECK = '"Big Shoulders Display", "Arial Narrow", Impact, sans-serif';
+/** The pixel build's titles: one pixel face for the tower's labels and the deck's. */
+export function pixelFonts() {
+  FONT_DISPLAY = '"Pixelify Sans", "Chakra Petch", sans-serif';
+  FONT_DECK = '"Pixelify Sans", "Big Shoulders Display", sans-serif';
+}
 const TUNGSTEN = '#ffb562';
 export const FONT_MONO = '"IBM Plex Mono", ui-monospace, Menlo, monospace';
 const U = 1 / PX;

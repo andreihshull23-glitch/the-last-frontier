@@ -10,7 +10,7 @@ import { createAssets } from './gfx/assets.js';
 import { createRenderer, webglAvailable } from './gfx/renderer.js';
 import { createRenderer2D } from './pix/renderer2d.js';
 import { loadSprites } from './pix/sprites.js';
-import { toast } from './hud.js';
+import { toast, pixelFonts } from './hud.js';
 import { createControls } from './controls.js';
 import { createAudio } from './audio.js';
 import { createSaveManager } from './save.js';
@@ -39,6 +39,7 @@ const insetProbe = document.getElementById('inset-probe');
 const debug = new URLSearchParams(location.search).has('debug');
 // the pixel game is the game; ?3d keeps the old shoulder-camera renderer for comparison
 const pixel = !new URLSearchParams(location.search).has('3d');
+if (pixel) { pixelFonts(); document.documentElement.classList.add('pixel'); }
 
 const app = {
   campaign: null, sim: null, mode: 'boot', acc: 0, last: 0, endT: 0, resolved: false, runSaveT: 0, ambienceT: 0, stepT: 0,
@@ -887,7 +888,7 @@ function restoreRun(json) {
   return restoreSim(state, generateLevel(state.config.level));
 }
 
-const CANVAS_FONTS = ['700 20px "Chakra Petch"', '600 20px "Chakra Petch"', '800 20px "Big Shoulders Display"', '500 12px "IBM Plex Mono"', '700 12px "IBM Plex Mono"'];
+const CANVAS_FONTS = ['700 20px "Pixelify Sans"', '700 20px "Chakra Petch"', '600 20px "Chakra Petch"', '800 20px "Big Shoulders Display"', '500 12px "IBM Plex Mono"', '700 12px "IBM Plex Mono"'];
 async function boot(hotData = {}) {
   ui.show('loading', { progress: 0 });
   if (!pixel && (!webglAvailable() || !window.THREE)) {

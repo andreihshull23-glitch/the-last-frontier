@@ -5,7 +5,7 @@ const [,, three, out] = process.argv;
 const { server, base } = await serve();
 const { browser, newPage } = await launch(three);
 const { page } = await newPage({ viewport: { width: 1000, height: 600 } });
-await page.goto(`${base}/?debug`);
+await page.goto(`${base}/?debug&3d`);
 await page.waitForFunction(() => window.LF_DEBUG && window.LF_DEBUG.app.mode === 'title', null, { timeout: 120000 });
 await page.click('[data-act="new"]');
 await page.waitForSelector('.crawl-text');

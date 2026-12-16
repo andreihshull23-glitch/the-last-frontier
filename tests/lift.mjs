@@ -7,7 +7,7 @@ const { server, base } = await serve();
 const { browser, newPage, problems } = await launch(three);
 const { page } = await newPage({ viewport: { width: 1280, height: 720 } });
 const shot = (n) => page.screenshot({ path: path.join(out, n + '.png') });
-await page.goto(`${base}/?debug`);
+await page.goto(`${base}/?debug&3d`);
 await page.waitForFunction(() => window.LF_DEBUG && window.LF_DEBUG.app.mode === 'title', null, { timeout: 120000 });
 await page.waitForTimeout(1500); await shot('title-1');
 await page.waitForTimeout(9000); await shot('title-2');

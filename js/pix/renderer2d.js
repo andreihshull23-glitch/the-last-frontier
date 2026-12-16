@@ -53,7 +53,7 @@ const GROUND_LOOK = {
   [GROUND.grate]: { grate: true }, [GROUND.glow]: { c: '#1c3a44', glow: '#3fe0ff' },
   [GROUND.water]: { c: '#1d3a48', water: true }, [GROUND.paving]: { tiles: true },
   [GROUND.deck]: { plates: true }, [GROUND.hull]: { plates: true }, [GROUND.hollow]: { c: '#231c2a', vein: true },
-  [GROUND.grass]: { c: '#2e3a2a' }, [GROUND.trail]: { worn: true }, [GROUND.gravel]: { grit: true },
+  [GROUND.grass]: { tint: '#2e3a2a', tk: 0.3 }, [GROUND.trail]: { worn: true }, [GROUND.gravel]: { grit: true },
 };
 
 export function createRenderer2D(canvas, hudCanvas, sprites) {
@@ -83,7 +83,8 @@ export function createRenderer2D(canvas, hudCanvas, sprites) {
     c.width = c.height = n;
     const t = c.getContext('2d');
     const look = GROUND_LOOK[ground] || {};
-    const base = mixC(hex(look.c || pal.floor), hex(pal.alt), v === 0 ? 0.6 : 0);
+    const own = look.tint ? mixC(hex(pal.floor), hex(look.tint), look.tk) : hex(look.c || pal.floor);
+    const base = mixC(own, hex(pal.alt), v === 0 ? 0.3 : 0);
     t.fillStyle = rgb(base); t.fillRect(0, 0, n, n);
     const img = t.getImageData(0, 0, n, n), d = img.data;
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
@@ -709,6 +710,7 @@ export function createRenderer2D(canvas, hudCanvas, sprites) {
       if (X < -120 || Y < -60 || X > buf.width + 120 || Y > buf.height + 200) continue;
       const seen = isVisible(sim, e.x, e.y);
       const f = figState(e.id);
+      f.X = X; f.Y = Y; f.seen = seen; f.at = r.frame;
       const want = e.atk?.phase === 'windup' || e.state === 'dash' ? e.atk.angle : e.facing;
       f.face = turnTo(f.face, want, dt * 12);
       f.flash = Math.max(0, f.flash - dt);
@@ -927,6 +929,13 @@ export function createRenderer2D(canvas, hudCanvas, sprites) {
     if (P) {
       const vr = visionRadius(sim) * K;
       glowAt(P.X, P.Y - 20, Math.min(vr, 260) * (0.6 + dk * 0.4), [1, 0.92, 0.8], 0.28 + dk * 0.25);
+      glowAt(P.X, P.Y - 24, 44, [1, 0.96, 0.9], 0.32);   // close in, so Rook reads against a dark floor
+    }
+    // everyone in sight catches a little of it too
+    for (const e of s.enemies) {
+      if (e.dead) continue;
+      const fg = W.figs.get(e.id);
+      if (fg && fg.seen && fg.at === r.frame) glowAt(fg.X, fg.Y - 24, 36, [1, 0.95, 0.9], 0.18);
     }
     for (const f of flashes) { f.t -= dt; if (f.t > 0) glowAt(f.x - r.cam.x, f.y - r.cam.y, f.r, f.c.map((v) => v / 255), 0.9 * f.k * (f.t / f.max)); }
     for (let i = flashes.length - 1; i >= 0; i--) if (flashes[i].t <= 0) flashes.splice(i, 1);

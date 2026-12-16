@@ -11,7 +11,7 @@ const D = (fn, arg) => page.evaluate(fn, arg);
 const wait = async (sec) => { const t = await D(() => window.LF_DEBUG.state().t); await page.waitForFunction((x) => window.LF_DEBUG.state().t > x, t + sec, { timeout: 240000 }); };
 const shot = (name) => page.screenshot({ path: path.join(out, `echo-${name}.png`) });
 const check = (ok, what) => { console.log((ok ? '· ok ' : '· FAIL ') + what); if (!ok) process.exitCode = 1; };
-await page.goto(`${base}/?debug`);
+await page.goto(`${base}/?debug&3d`);
 await page.waitForFunction(() => window.LF_DEBUG && window.LF_DEBUG.app.mode === 'title', null, { timeout: 120000 });
 await page.click('[data-act="new"]');
 await page.waitForSelector('.crawl-text');

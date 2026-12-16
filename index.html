@@ -5,7 +5,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <!-- Fonts, all under the SIL Open Font License: Big Shoulders Display for the deck's title cards, Chakra Petch for the tower and WARDEN, Barlow for reading, IBM Plex Mono for system text. -->
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=Big+Shoulders+Display:wght@700;800;900&family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=Big+Shoulders+Display:wght@700;800;900&family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&family=Pixelify+Sans:wght@400..700&display=swap">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
   /* ==========================================================================================
@@ -78,7 +78,13 @@
     --btn-track: .1em;
     --eyebrow: var(--c-cyan);
     color-scheme: dark;
+  }  /* the pixel build: titles, buttons and the tower's labels in a pixel face (body and system text stay plain for reading) */
+  :root.pixel {
+    --f-display: "Pixelify Sans", "Big Shoulders Display", Impact, sans-serif;
+    --f-tower: "Pixelify Sans", "Chakra Petch", "Segoe UI", sans-serif;
   }
+  :root.pixel .title { font-size: calc(var(--t-hero) * .8); }
+
   .mood-deck {
     --bg: #100c0a;
     --bg-glow: radial-gradient(110% 70% at 12% -8%, rgba(255, 168, 86, .13), transparent 60%), radial-gradient(70% 50% at 100% 100%, rgba(63, 224, 255, .05), transparent 70%);

@@ -16,7 +16,7 @@ const wait = async (dt) => {
   await page.waitForFunction((tt) => window.LF_DEBUG.state().t >= tt, t, { timeout: 240000 });
 };
 const shot = (name) => page.screenshot({ path: path.join(out, `boss-${name}.png`) });
-await page.goto(`${base}/?debug`);
+await page.goto(`${base}/?debug&3d`);
 await page.waitForFunction(() => window.LF_DEBUG && window.LF_DEBUG.app.mode === 'title', null, { timeout: 120000 });
 await page.click('[data-act="new"]');
 await page.waitForSelector('.crawl-text');
