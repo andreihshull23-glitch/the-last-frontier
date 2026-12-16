@@ -20,7 +20,7 @@ import { DECK_AREAS } from './content.js';
 import { makeRng, mixSeed } from './rng.js';
 
 export const SAVE_FORMAT = 'last-frontier-save';
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 export const REP_MIN = -5;
 export const REP_MAX = 5;
 export const BOUNTY_REWARD = 60;
@@ -1432,6 +1432,9 @@ export function fromSavePayload(payload) {
     let ch = Math.round(num(raw.chapter, 0));
     // Version 3 added two chapters: "Cut the Strings" after Site 9 and "The Foundry" after the Hollow.
     if (payload.version < 3) ch += (ch >= 3 ? 1 : 0) + (ch >= 5 ? 1 : 0);
+    // Version 4 put The Foundry before What They Dug Up. A save between the two had the Hollow done and the
+    // foundry not: it goes on with the foundry (the Hollow comes round again after, now in the story's order).
+    if (payload.version < 4 && ch === 6) ch = 5;
     c.chapter = clamp(ch, 0, CHAPTERS.length);
     c.pendingChoice = raw.pendingChoice === 'ledger' ? 'ledger' : null;
   }
